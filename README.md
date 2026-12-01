@@ -248,7 +248,7 @@ The order keeps a first run safe. Bootstrap puts admin accounts, key + TOTP SSH 
 >
 > **Kubernetes cluster.** Set `container_platform: kubernetes` and add all nodes to the inventory. Every node is hardened identically, and the Kubernetes-aware roles adapt: [security_scanning](roles/security_scanning/README.md) adds a monthly [kube-bench 🡽](https://github.com/aquasecurity/kube-bench) CIS audit, [Wazuh](roles/wazuh_agent/README.md) adds realtime integrity monitoring for cluster credentials, [BunkerWeb](roles/bunkerweb/README.md#kubernetes) protects cluster Services, and [k8s_storage](roles/k8s_storage/README.md) prepares the nodes for Longhorn replicated volumes, with firewall rules between nodes generated automatically.
 >
-> **Management services** (syslog collector, MinIO/SFTP backup targets, Wazuh manager, Mattermost, Infisical) run as Docker Compose stacks on dedicated hosts, and Prometheus + Grafana on the [monitoring server](roles/monitoring_server/README.md) — each has a ready-to-use guide linked under [Architecture](#architecture). All are optional: a single-host deployment needs none of them, and there is no minimum cluster size.
+> **Management services** (syslog collector, REST server/SFTP backup targets, Wazuh manager, Mattermost, Infisical) run as Docker Compose stacks on dedicated hosts, and Prometheus + Grafana on the [monitoring server](roles/monitoring_server/README.md) — each has a ready-to-use guide linked under [Architecture](#architecture). All are optional: a single-host deployment needs none of them, and there is no minimum cluster size.
 
 </details>
 
@@ -468,7 +468,7 @@ If you are new to server administration or security, this section introduces the
 >
 > A backup that exists only on the server it protects will be destroyed by the same event that destroys the original — ransomware encrypts everything it can reach, an insider with root can delete both, a hardware failure takes both. Effective disaster recovery requires three properties:
 >
-> - **Off-site storage** on a separate system that a compromised host cannot reach with its own credentials — S3-compatible storage (AWS, Backblaze B2, self-hosted MinIO), SFTP, or attached storage; see [backup](roles/backup/README.md) .
+> - **Off-site storage** on a separate system that a compromised host cannot reach with its own credentials — an append-only REST server (self-hosted, which a compromised host cannot delete from), S3-compatible storage (AWS, Backblaze B2), SFTP, or attached storage; see [backup](roles/backup/README.md) .
 > - **Encryption before transit.** Restic encrypts all backup data client-side using a passphrase stored in `secrets.yml` — the storage provider never sees unencrypted data.
 > - **A regular, automated schedule** via systemd timers, with email alerts when a run fails and when no backup has succeeded within `backup_max_age_hours` — silence is not treated as success.
 >

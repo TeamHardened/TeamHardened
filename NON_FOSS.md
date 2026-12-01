@@ -64,9 +64,9 @@ Used as Packer build targets and as deployment destinations. None are required �
 |---|---|---|
 | **Linode / Akamai** | `packer/builds/linode/`, `packer-build.yml` | Proprietary IaaS; requires paid account |
 | **Hetzner Cloud** | `packer/builds/hetzner/`, `packer-build.yml` | Proprietary IaaS; requires paid account |
-| **AWS S3** | `roles/backup/` — Restic repository backend | Proprietary object storage; requires paid account; [MinIO 🡽](https://min.io/) (AGPL) is a self-hosted S3-compatible alternative |
+| **AWS S3** | `roles/backup/` — Restic repository backend | Proprietary object storage; requires paid account; restic's own REST server ([samples/rest-server-backup](samples/rest-server-backup/README.md), BSD-2-Clause) is a self-hosted, append-only alternative |
 | **Backblaze B2** | `roles/backup/` — Restic repository backend | Proprietary object storage; requires paid account |
-| **Wasabi** | `roles/backup/README.md` — Restic repository backend | Proprietary S3-compatible storage; [MinIO 🡽](https://min.io/) as above |
+| **Wasabi** | `roles/backup/README.md` — Restic repository backend | Proprietary S3-compatible storage; the REST server as above |
 
 Restic (the backup tool) supports local paths, SFTP, and rclone in addition to S3-compatible backends. A local or SFTP repository requires no proprietary service.
 

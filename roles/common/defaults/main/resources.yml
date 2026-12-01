@@ -119,7 +119,7 @@ resource_sample_estimates:
   samples/wazuh-server: { memory_mb: 8000, disk_mb: 50000 } # its README's minimum
   samples/honeypot: { memory_mb: 150, disk_mb: 1000 } # Cowrie and OpenCanary
   samples/syslog-collector: { memory_mb: 300, disk_mb: 10000 } # the collected logs (estimate)
-  samples/minio-backup: { memory_mb: 600, disk_mb: 3000 } # plus the backups it holds (estimate)
+  samples/rest-server-backup: { memory_mb: 300, disk_mb: 1000 } # the pruner's peak; plus the backups it holds (estimate)
   samples/sftp-backup: { memory_mb: 100, disk_mb: 1000 } # plus the backups it holds (estimate)
 resource_project_default: { memory_mb: 500, disk_mb: 3000 }
 

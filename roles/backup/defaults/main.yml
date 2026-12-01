@@ -33,10 +33,10 @@ backup_restic_repo: ""
   #   requires: vault_backup_aws_access_key_id (B2 key ID),
   #             vault_backup_aws_secret_access_key (B2 application key)
   #
-  # MinIO — FOSS self-hosted S3-compatible object storage:
-  #   "s3:https://minio.example.com/my-bucket"
-  #   Same credentials format as AWS S3. Run MinIO on any host.
-  #   https://min.io/  (AGPL)
+  # restic's REST server — self-hosted, append-only (samples/rest-server-backup):
+  #   "rest:http://100.x.x.x:8000/{{ inventory_hostname }}/"
+  #   requires: vault_backup_rest_password (this host's login; its name is
+  #   backup_rest_username below), and backup_repository_append_only: true
   #
   # SFTP — any SSH server; no proprietary account required:
   #   "sftp:backupuser@backup-host.example.com:/backups/{{ inventory_hostname }}"
@@ -56,6 +56,27 @@ backup_sources:
   - "{{ projects_dir }}" # Compose project files and git repos
   - /etc # System configuration
   - /var/log # Audit and security logs
+
+# -----------------------------------------------------------------------------
+# §doc backup.append-only-setting — A repository that refuses deletion
+# An append-only repository (restic's REST server, samples/rest-server-backup)
+# Learn: roles/backup/README.md#append-only-repositories
+# -----------------------------------------------------------------------------
+
+# true when the repository refuses deletes (restic's REST server with
+# --append-only): this host can add snapshots but never remove one, so an
+# intruder on it cannot wipe its history. The host then cannot prune either:
+# its daily prune is left out, and the role adds the backup server's own key
+# (vault_backup_prune_key_password) to the repository, which the server
+# prunes with. Without that key nothing prunes, and the repository grows.
+backup_repository_append_only: false
+
+# The login for a REST server repository (rest:): the name, and the
+# password in secrets.yml as vault_backup_rest_password (each host its own,
+# in host_vars/<host>/secrets.yml). With --private-repos the server lets a
+# login reach only the repository named after it, so the repository URL ends
+# in /<this name>/.
+backup_rest_username: "{{ inventory_hostname }}"
 
 # -----------------------------------------------------------------------------
 # §doc backup.settings — Retention, schedules, alerts, volumes, consistency

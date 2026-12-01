@@ -47,6 +47,7 @@
     group: root
     mode: "0644"
   notify: Reload systemd
+  when: not (backup_repository_append_only | bool)
 
 - name: Deploy restic-prune timer unit
   ansible.builtin.template:
@@ -56,6 +57,7 @@
     group: root
     mode: "0644"
   notify: Reload systemd
+  when: not (backup_repository_append_only | bool)
 
 - name: Deploy restic-check service unit
   ansible.builtin.template:
@@ -115,8 +117,26 @@
     state: started
     enabled: true
     daemon_reload: true
-  loop:
-    - restic-backup.timer
-    - restic-prune.timer
-    - restic-check.timer
-    - restic-stale-check.timer
+  loop: "{{ ['restic-backup.timer', 'restic-check.timer', 'restic-stale-check.timer']
+            + ([] if backup_repository_append_only | bool else ['restic-prune.timer']) }}"
+
+# §doc backup.append-only — No prune from a host that cannot delete
+# An append-only repository refuses the prune's deletes, so a prune from
+# this host would only fail and alert every day; the backup server prunes
+# it instead (tasks/repository.yml, "The backup server's key").
+- name: Stop the prune of an append-only repository
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: [restic-prune.timer, restic-prune.service]
+  failed_when: false # not there on a host that never pruned
+  when: backup_repository_append_only | bool
+
+- name: Remove the prune units of an append-only repository
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}"
+    state: absent
+  loop: [restic-prune.timer, restic-prune.service]
+  notify: Reload systemd
+  when: backup_repository_append_only | bool

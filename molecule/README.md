@@ -550,3 +550,5 @@ Debian 13 and Rocky Linux 10 converge the base role's `host-alert` and the backu
 | The weekly check passes and pruning leaves `restic_forget`'s `keep-last` (2) snapshots | The retention policy works |
 | A backup with a wrong password fails and raises an alert; an overdue last success raises another | Failed and silently stopped backups are both noticed |
 | `backup_enabled: false`: no `restic-*` units left, `/etc/restic` gone, the snapshots still in the repository | Turning backups off removes the credentials, never the backups |
+| Against restic's REST server, append-only (side effect, run twice): the repository has exactly two keys, the host's and the pruner's; no prune units; no key left in `/run` | The backup server can prune without the host's password, and the host does not try to |
+| A delete through the REST server fails with `403` and removes nothing; the pruner's key, on the server's side, prunes | An intruder on the host cannot wipe its history, and old snapshots still go |

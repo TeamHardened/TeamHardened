@@ -7,7 +7,7 @@ Compose projects to start from: each directory holds a `docker-compose.yml`, the
 | [wordpress](wordpress/README.md) | A hardened WordPress site behind the WAF, installed and claimed for you; the example profiles' first project | the hardened host | yes (`molecule/first_site`) |
 | [honeypot](honeypot/README.md) | Cowrie (an SSH honeypot on the internet) and OpenCanary (a tripwire on the VPN), that send nothing out, feed CrowdSec bans and raise alerts | its own host, ideally | yes (`molecule/honeypot`) |
 | [syslog-collector](syslog-collector/README.md) | Receives the hosts' TLS-encrypted syslog, so their logs survive a host compromise | a separate log server | no |
-| [minio-backup](minio-backup/README.md) | An S3-compatible MinIO backend for the hosts' Restic-encrypted backups | a separate machine | no |
+| [rest-server-backup](rest-server-backup/README.md) | restic's REST server, append-only, so an intruder on a host cannot delete its backups; it prunes them itself | a separate machine | no |
 | [sftp-backup](sftp-backup/README.md) | An SFTP backend, the alternative Restic backup destination | a separate machine | no |
 | [wazuh-server](wazuh-server/README.md) | The Wazuh manager, indexer and dashboard that the `wazuh_agent` role reports to, for correlation across hosts | a dedicated server | no |
 | [mattermost](mattermost/README.md) | A self-hosted chat for the webhook alerts, instead of a third-party service | the hardened host | no |

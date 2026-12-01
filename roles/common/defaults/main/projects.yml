@@ -106,7 +106,7 @@ projects: []
 #                                      # all projects automatically — do not list them here.
 #                                      # e.g. [webdev, contractor1]
 #   public_ports: []                   # e.g. [{port: 443, proto: tcp, comment: "HTTPS"}]
-#   peer_ports: []                     # e.g. [{port: 9000, proto: tcp, comment: "Restic S3 API"}]
+#   peer_ports: []                     # e.g. [{port: 8000, proto: tcp, comment: "restic REST"}]
 #   egress_ports: []                   # e.g. [{port: 443, proto: tcp, dest: any, comment: "HTTPS"}]
 #   egress_dns: true                   # false: no DNS either (a honeypot)
 #   secrets: []                        # e.g. [db_password]: each made once at random on the
@@ -181,22 +181,24 @@ projects: []
 #       alert_level: all
 #
 # ---------------------------------------------------------------------------
-# MinIO — S3-compatible object storage as a Restic backup backend (AGPL-3.0)
-# See samples/minio-backup/ for the full compose file and setup guide.
+# restic's REST server — an append-only Restic backup target (BSD-2-Clause)
+# See samples/rest-server-backup/ for the full compose file and setup guide.
 # ---------------------------------------------------------------------------
-# - name: minio-backup
-#   repo: "https://github.com/YOUR-ORG/minio-backup-compose.git"
+# - name: rest-server-backup
+#   repo: "https://github.com/YOUR-ORG/rest-server-backup.git"
 #   branch: main
 #   compose_file: docker-compose.yml
 #   update_enabled: true
-#   rollback_wait_seconds: 30
-#   public_ports: []                 # never expose S3 API to the internet
+#   secrets: [prune_password]        # the pruner's restic key, made here
+#   public_ports: []                 # never expose the backups to the internet
 #   peer_ports:
-#     - { port: 9000, proto: tcp, comment: "Restic S3 API from backup clients" }
+#     - { port: 8000, proto: tcp, comment: "restic REST from backup clients" }
 #   egress_ports: []                 # storage server — receives connections, needs no external egress
 #
+# → on each backed-up host:
 # → backup_enabled: true
-# → backup_restic_repo: "s3:http://100.x.x.x:9000/restic-bucket"
+# → backup_restic_repo: "rest:http://100.x.x.x:8000/{{ inventory_hostname }}/"
+# → backup_repository_append_only: true
 #
 # ---------------------------------------------------------------------------
 # SFTP server — SSH file transfer as a Restic backup backend

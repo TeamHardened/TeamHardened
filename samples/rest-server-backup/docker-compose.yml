@@ -1,0 +1,108 @@
+---
+# restic's REST server — an append-only backup target for the hosts' restic
+# backups (BSD-2-Clause)
+#
+# Runs on a SEPARATE machine from the hosts it backs up (a backup server,
+# NAS or spare host). Restic encrypts on each host before anything is sent:
+# this server stores only ciphertext.
+#
+# Append-only: a host can add snapshots but never delete or overwrite one, so
+# an intruder on a backed-up host (ransomware, a vandal) cannot destroy its
+# backups. Old snapshots are removed here instead, by the pruner below, with
+# a restic key of this server's own.
+#
+# On a host this playbook provisions, run it as a projects entry:
+#
+#   projects:
+#     - name: rest-server-backup
+#       repo: "https://github.com/YOUR-ORG/rest-server-backup.git"  # these files
+#       secrets: [prune_password]       # the pruner's restic key, made here
+#       peer_ports:
+#         - { port: 8000, proto: tcp, comment: "restic REST from backup clients" }
+#
+# Setup, and what each backed-up host needs: README.md beside this file.
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # The REST server — what the hosts talk to
+  # ---------------------------------------------------------------------------
+  rest-server:
+    image: restic/rest-server:0.15.0@sha256:5922067eb6f1ed8a632bc56101677ab4968a3b88a28806423e95ebb5eeecdebb
+    restart: unless-stopped
+    environment:
+      # --append-only: no deletes or overwrites (lock files excepted, which
+      #   restic removes after each run).
+      # --private-repos: each login reaches only the repository named after
+      #   it (/<login>/), so one host cannot read or fill another's.
+      OPTIONS: "--append-only --private-repos"
+      # The logins: bcrypt hashes, one line per host, kept in this repository
+      # (README.md: "Adding a host"). Never the passwords themselves.
+      PASSWORD_FILE: /etc/rest-server/htpasswd
+    volumes:
+      - repos:/data
+      - ./htpasswd:/etc/rest-server/htpasswd:ro
+    ports:
+      # Every interface: the backed-up hosts connect here. The firewall
+      # (the projects entry's peer_ports) admits only them.
+      - "8000:8000"
+    # A container starts with a dozen Linux capabilities; the server needs
+    # none of them (it runs as the owner of its data), so an attacker who got
+    # into it could not use them either.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    # Answering 401 to a request without a login: up, and refusing
+    # strangers. One CMD-SHELL string: Podman would split a CMD argument
+    # that holds spaces.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8000/ 2>&1 | grep -q 'HTTP/1.1 401'"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  # ---------------------------------------------------------------------------
+  # The pruner — removes snapshots outside the retention policy, daily
+  # ---------------------------------------------------------------------------
+  # The hosts cannot (append-only), so this does, straight on the stored
+  # files. It opens each repository with its own restic key (the generated
+  # prune_password), which each host's backup role adds to its repository:
+  # this server never holds a host's own password, and a key can be revoked
+  # (restic key remove). Repositories without that key yet are skipped.
+  pruner:
+    image: restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/prune/prune.sh"]
+    environment:
+      # When it runs (24-hour clock, this host's time zone): away from the
+      # backed-up hosts' backups (02:30) and checks (Sunday 04:00), which
+      # would otherwise wait for its lock.
+      PRUNE_AT: "05:30"
+      # The same retention as the backed-up hosts' default (restic_forget,
+      # roles/backup/defaults/main.yml).
+      PRUNE_KEEP: "--keep-last 7 --keep-daily 14 --keep-weekly 8 --keep-monthly 6"
+      RESTIC_CACHE_DIR: /cache
+    volumes:
+      - repos:/data
+      - cache:/cache
+      - ./prune.sh:/prune/prune.sh:ro
+    secrets: [prune_password]
+    # It reads and writes local files only: no network at all.
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs: [/tmp]
+
+volumes:
+  repos:
+  cache:
+
+secrets:
+  prune_password:
+    # On a host of this playbook, the generated secret replaces this file.
+    # Elsewhere, create it: openssl rand -hex 20 > prune_password.txt
+    file: ./prune_password.txt

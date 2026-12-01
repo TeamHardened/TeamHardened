@@ -10,8 +10,15 @@ RESTIC_REPOSITORY={{ backup_restic_repo }}
 RESTIC_PASSWORD_FILE=/etc/restic/password
 
 {% if vault_backup_aws_access_key_id | default('') | length > 0 %}
-# S3-compatible storage credentials (Wasabi, B2, MinIO, AWS S3).
+# S3-compatible storage credentials (Wasabi, B2, AWS S3).
 # Only present when backup_restic_repo uses an s3: or b2: URI.
 AWS_ACCESS_KEY_ID={{ vault_backup_aws_access_key_id }}
 AWS_SECRET_ACCESS_KEY={{ vault_backup_aws_secret_access_key }}
+{% endif %}
+
+{% if vault_backup_rest_password | default('') | length > 0 %}
+# restic's REST server login (rest: repositories): restic reads these instead
+# of a user:password in the repository URL, which would show in logs.
+RESTIC_REST_USERNAME={{ backup_rest_username }}
+RESTIC_REST_PASSWORD={{ vault_backup_rest_password }}
 {% endif %}

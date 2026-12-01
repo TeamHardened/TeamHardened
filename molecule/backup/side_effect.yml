@@ -1,0 +1,168 @@
+---
+# =============================================================================
+# molecule/backup/side_effect.yml — an append-only REST server repository
+#
+# restic's REST server (the samples/rest-server-backup target) runs in each
+# container, --append-only --private-repos, and the backup role is run again
+# against it with backup_repository_append_only. Checked:
+#   1. the role adds the server's pruner key beside the host's, once, and
+#      keeps it in /run only while it works
+#   2. the host's own prune is gone (timer and units)
+#   3. a backup through the REST server works, and a delete is refused
+#   4. the pruner's key prunes on the server's side
+# =============================================================================
+
+- name: Side effect — the backup role against an append-only REST server
+  hosts: all
+  become: true
+  vars:
+    rest_version: "0.15.0"
+    rest_sha256: 822e3d7211077305ec358a8c6548ef46307ae53f71bc6a4a6da72ac53e35e007
+    rest_password: "molecule-rest-login-0123"
+    prune_key: "molecule-prune-key-0123456789"
+    test_vars: &test_vars
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      alert_email_from: alerts@molecule.test
+      alert_email: ops@molecule.test
+      alert_email_ops: ""
+      alert_email_subject_prefix: "[MOLECULE]"
+      container_platform: "{{ 'podman' if inventory_hostname == 'backup-debian13' else 'docker' }}"
+      backup_enabled: true
+      backup_restic_repo: "rest:http://127.0.0.1:8000/{{ inventory_hostname }}/"
+      backup_repository_append_only: true
+      vault_backup_restic_password: "molecule-restic-password-0123"
+      vault_backup_rest_password: "{{ rest_password }}"
+      vault_backup_prune_key_password: "{{ prune_key }}"
+  tasks:
+    # ---- the server ----------------------------------------------------------
+    - name: Install htpasswd
+      ansible.builtin.package:
+        name: "{{ 'apache2-utils' if ansible_facts.os_family == 'Debian' else 'httpd-tools' }}"
+        state: present
+
+    - name: Download the REST server release
+      ansible.builtin.get_url:
+        url: "https://github.com/restic/rest-server/releases/download/v{{ rest_version }}/rest-server_{{ rest_version }}_linux_amd64.tar.gz"
+        dest: /tmp/rest-server.tar.gz
+        checksum: "sha256:{{ rest_sha256 }}"
+        mode: "0644"
+
+    - name: Unpack the REST server
+      ansible.builtin.unarchive:
+        src: /tmp/rest-server.tar.gz
+        dest: /usr/local/bin
+        remote_src: true
+        extra_opts: [--strip-components=1, --wildcards, "*/rest-server"]
+        creates: /usr/local/bin/rest-server
+
+    - name: Create the server's data directory and this host's login
+      ansible.builtin.shell: |
+        set -eu
+        mkdir -p /srv/rest
+        htpasswd -bBc /srv/rest/.htpasswd {{ inventory_hostname }} '{{ rest_password }}'
+      changed_when: true
+
+    - name: Start the REST server, append-only, one private repository per login
+      ansible.builtin.command:
+        argv: [systemd-run, --unit=rest-server-test, /usr/local/bin/rest-server,
+               --path, /srv/rest, --listen, "127.0.0.1:8000", --append-only, --private-repos]
+      changed_when: true
+
+    - name: Wait for the REST server
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 8000
+        timeout: 30
+
+    # ---- the backup role against it ------------------------------------------
+    - name: Run the backup role against the REST server
+      ansible.builtin.include_role:
+        name: backup
+      vars: *test_vars
+
+    - name: Run the backup role again (the key must not be added twice)
+      ansible.builtin.include_role:
+        name: backup
+      vars: *test_vars
+
+    - name: Look at the prune units and the role's leftovers
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /etc/systemd/system/restic-prune.timer
+        - /etc/systemd/system/restic-prune.service
+        - /run/restic-prune-key
+      register: left
+
+    - name: Assert the host's prune is gone and the key file was removed
+      ansible.builtin.assert:
+        that: left.results | selectattr('stat.exists') | list | length == 0
+        fail_msg: "still there: {{ left.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+
+    - name: Count the repository's keys, read on the server's side
+      ansible.builtin.shell: |
+        set -o pipefail
+        printf '%s' '{{ prune_key }}' > /root/prune-key
+        restic -r /srv/rest/{{ inventory_hostname }} --password-file /root/prune-key key list --json | grep -o '"id"' | wc -l
+      args:
+        executable: /bin/bash
+      register: keys
+      changed_when: false
+
+    - name: Assert the repository has the host's key and the pruner's, once
+      ansible.builtin.assert:
+        that: keys.stdout | int == 2
+        fail_msg: "the repository has {{ keys.stdout }} keys; expected the host's and the pruner's"
+
+    # ---- backups, a refused delete, a server-side prune ----------------------
+    - name: Back up twice through the REST server
+      ansible.builtin.shell: |
+        set -eu
+        systemctl start restic-backup.service
+        sleep 2
+        systemctl start restic-backup.service
+      changed_when: true
+
+    - name: Try to delete the older snapshot as the host
+      ansible.builtin.shell: |
+        set -a; . /etc/restic/env; set +a
+        restic forget --keep-last 1 --group-by paths 2>&1
+      register: delete
+      changed_when: false
+      failed_when: false
+
+    - name: Count the snapshots as the host
+      ansible.builtin.shell: |
+        set -eu -o pipefail
+        set -a; . /etc/restic/env; set +a
+        restic snapshots --json | grep -o '"short_id"' | wc -l
+      args:
+        executable: /bin/bash
+      register: count_host
+      changed_when: false
+
+    # Not the exit code: Debian 13's restic exits 0 when the server refuses
+    # the removal (it reports "unable to remove snapshot/..." and goes on).
+    - name: Assert the delete was refused and nothing was removed
+      ansible.builtin.assert:
+        that:
+          - "'403' in delete.stdout"
+          - count_host.stdout | int >= 2
+        fail_msg: "rc={{ delete.rc }}, {{ count_host.stdout }} snapshots: {{ delete.stdout_lines[-5:] }}"
+
+    - name: Prune on the server's side with the pruner's key
+      ansible.builtin.shell: |
+        set -eu -o pipefail
+        restic -r /srv/rest/{{ inventory_hostname }} --password-file /root/prune-key \
+          forget --prune --keep-last 1 --group-by paths > /dev/null
+        restic -r /srv/rest/{{ inventory_hostname }} --password-file /root/prune-key \
+          snapshots --json | grep -o '"short_id"' | wc -l
+      args:
+        executable: /bin/bash
+      register: count_server
+      changed_when: true
+
+    - name: Assert the server's prune left one snapshot per path
+      ansible.builtin.assert:
+        that: count_server.stdout | int == 1
+        fail_msg: "{{ count_server.stdout }} snapshots after the server's prune"

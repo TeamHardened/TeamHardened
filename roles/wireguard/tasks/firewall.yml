@@ -20,7 +20,7 @@
 # private key and the peer's public key. Only peers listed in wg0.conf can
 # produce valid packets — the authentication is cryptographic, not IP-based.
 #
-# This rule allows cross-host services (syslog on 6514, MinIO on 9000,
+# This rule allows cross-host services (syslog on 6514, restic's REST server on 8000,
 # node_exporter on 9100, Mattermost on 8065) to be reached on their WireGuard
 # IPs without per-port UFW rules. Services should bind to wireguard_ip rather
 # than 0.0.0.0 so they are reachable only through the encrypted mesh.

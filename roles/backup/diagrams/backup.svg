@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 790 335" width="790" role="img" aria-labelledby="title desc">
   <title id="title">How a backup leaves the host</title>
-  <desc id="desc">What is backed up: the project files, the container volumes (Docker’s, or each Podman project’s), /etc and /var/log, plus backup_sources. restic, on the host, deduplicates and encrypts everything before it leaves, with the password in /etc/restic, root-only and also kept in the vault. The repository (S3, B2, SFTP, MinIO or a local disk) sees only ciphertext. Timers run the backup and the prune (the retention policy) daily and a check weekly. A failed backup, prune or check, or no successful backup for 36 hours, raises an alert through host-alert. The risk to know: the host’s credentials can also delete snapshots, so root on the host can wipe the history. Restore from any machine with the repository address and the password from your vault.</desc>
+  <desc id="desc">What is backed up: the project files, the container volumes (Docker’s, or each Podman project’s), /etc and /var/log, plus backup_sources. restic, on the host, deduplicates and encrypts everything before it leaves, with the password in /etc/restic, root-only and also kept in the vault. The repository (S3, B2, SFTP, a REST server or a local disk) sees only ciphertext. Timers run the backup and the prune (the retention policy) daily and a check weekly. A failed backup, prune or check, or no successful backup for 36 hours, raises an alert through host-alert. The risk to know: the host’s credentials can also delete snapshots, so root on the host can wipe the history, unless the repository is append-only (a REST server, pruned on its own side). Restore from any machine with the repository address and the password from your vault.</desc>
   <style>
     /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
     .panel { fill: #f8fafc; stroke: #d0d7de; }
@@ -78,7 +78,7 @@
   <path class="line" d="M242 95 H298" marker-end="url(#arrow)"/>
   <rect class="neutral" x="570" y="40" width="200" height="110" rx="8"/>
   <text class="ink title" x="580" y="61">Repository</text>
-  <text class="muted small" x="580" y="79">S3, B2, SFTP, MinIO,</text>
+  <text class="muted small" x="580" y="79">S3, B2, SFTP, REST,</text>
   <text class="muted small" x="580" y="94">a local disk</text>
   <text class="muted small" x="580" y="116">sees only ciphertext</text>
   <path class="line" d="M512 95 H568" marker-end="url(#arrow)"/>

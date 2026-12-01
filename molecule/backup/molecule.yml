@@ -8,7 +8,10 @@
 # test creates where Podman and Docker keep them; no container runtime is
 # installed. The verify playbook runs real backups, restores a volume and
 # compares it, checks the repository, applies the retention policy, raises
-# the failure and stale-backup alerts, and turns backups off.
+# the failure and stale-backup alerts, and turns backups off. side_effect.yml
+# then runs restic's REST server, append-only, in each container and the
+# role against it: the pruner's key added once, no prune from the host, a
+# delete refused, a prune on the server's side.
 #
 # Run from the project root:
 #   molecule test -s backup
@@ -90,3 +93,18 @@ provisioner:
 
 verifier:
   name: ansible
+
+# side_effect after verify (Molecule's default runs it before): verify works
+# on the local repository the converge set up.
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - side_effect
+    - destroy

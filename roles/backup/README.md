@@ -15,7 +15,7 @@ Restic backs up the server every night, projects' data included, encrypted befor
 <details>
 <summary>How a backup leaves the host</summary>
 
-What is backed up: the project files, the container volumes (Docker’s, or each Podman project’s), /etc and /var/log, plus backup_sources. restic, on the host, deduplicates and encrypts everything before it leaves, with the password in /etc/restic, root-only and also kept in the vault. The repository (S3, B2, SFTP, MinIO or a local disk) sees only ciphertext. Timers run the backup and the prune (the retention policy) daily and a check weekly. A failed backup, prune or check, or no successful backup for 36 hours, raises an alert through host-alert. The risk to know: the host’s credentials can also delete snapshots, so root on the host can wipe the history. Restore from any machine with the repository address and the password from your vault.
+What is backed up: the project files, the container volumes (Docker’s, or each Podman project’s), /etc and /var/log, plus backup_sources. restic, on the host, deduplicates and encrypts everything before it leaves, with the password in /etc/restic, root-only and also kept in the vault. The repository (S3, B2, SFTP, a REST server or a local disk) sees only ciphertext. Timers run the backup and the prune (the retention policy) daily and a check weekly. A failed backup, prune or check, or no successful backup for 36 hours, raises an alert through host-alert. The risk to know: the host’s credentials can also delete snapshots, so root on the host can wipe the history, unless the repository is append-only (a REST server, pruned on its own side). Restore from any machine with the repository address and the password from your vault.
 
 </details>
 
@@ -33,7 +33,7 @@ Restic copies files as they are at that moment. A database written to during the
 
 ### The host can delete its own history
 
-The credentials on the server that write backups can also delete them (pruning old snapshots needs that), so an intruder with root, or ransomware, can wipe the history too. See [Trade-offs](#trade-offs) for repositories that refuse deletion.
+The credentials on the server that write backups can also delete them (pruning old snapshots needs that), so an intruder with root, or ransomware, can wipe the history too. A repository that refuses deletion takes that away: the host only adds, and the backup server prunes ([append-only repositories](#append-only-repositories)).
 
 ## How this project hardens it
 
@@ -44,8 +44,9 @@ The credentials on the server that write backups can also delete them (pruning o
 | Backups read at the destination | restic's [client-side encryption](#how-encryption-works); [the password, root-only](tasks/packages.yml#L46 "§doc backup.credentials") |
 | Data that was never in the backup | [container volumes backed up](templates/restic-backup.sh.j2#L65 "§doc backup.sources") with the project files, `/etc` and `/var/log` |
 | An inconsistent copy of a running database | [projects stopped for the backup](templates/restic-backup.sh.j2#L14 "§doc backup.stop") (optional), or dumps |
-| A failing or silently stopped backup | [failure and overdue alerts](tasks/systemd.yml#L89 "§doc backup.alerts"); [a weekly repository check](tasks/systemd.yml#L23 "§doc backup.timers") |
+| A failing or silently stopped backup | [failure and overdue alerts](tasks/systemd.yml#L91 "§doc backup.alerts"); [a weekly repository check](tasks/systemd.yml#L23 "§doc backup.timers") |
 | An unbounded or vanishing history | [the retention policy](templates/restic-prune.service.j2#L28 "§doc backup.retention") |
+| An intruder on the host deleting its backups | an [append-only repository](defaults/main.yml#L61 "§doc backup.append-only-setting"): [no prune from the host](tasks/systemd.yml#L123 "§doc backup.append-only"), [the backup server's own key](tasks/repository.yml#L37 "§doc backup.prune-key") prunes |
 | Credentials left on a host that no longer backs up | [removed when backups are turned off](tasks/remove.yml#L2 "§doc backup.disable"), the repository kept |
 
 ### Security measures in detail
@@ -101,7 +102,7 @@ The credentials on the server that write backups can also delete them (pruning o
 >
 > The second matters most: a backup whose timer was disabled, or whose host was off, never fails, it just stops. Each success records its time, and a daily check alerts when that is too old. Alerts go through `host-alert`: logged, a summary emailed to the security list, the failed unit's log kept on the server.
 >
-> **Configurable:** `backup_max_age_hours`. **In the code:** [the alerts](tasks/systemd.yml#L89 "§doc backup.alerts").
+> **Configurable:** `backup_max_age_hours`. **In the code:** [the alerts](tasks/systemd.yml#L91 "§doc backup.alerts").
 
 </details>
 
@@ -176,9 +177,23 @@ Volumes live in the cluster (for example Longhorn); this role backs up the node'
 
 ### Enabling
 
-1. Choose a repository and set `backup_enabled: true` and [`backup_restic_repo`](defaults/main.yml#L13 "§doc backup.enable-setting"): `s3:s3.amazonaws.com/bucket`, `b2:bucket:/path`, `sftp:user@host:/path`, `rclone:remote:path` or a local path.
-2. Add `vault_backup_restic_password` (`openssl rand -base64 30`) to `secrets.yml`, and for S3 or B2 `vault_backup_aws_access_key_id` and `vault_backup_aws_secret_access_key`. For SFTP, put **root's** SSH key in the backup account's `authorized_keys` (restic runs as root).
+1. Choose a repository and set `backup_enabled: true` and [`backup_restic_repo`](defaults/main.yml#L13 "§doc backup.enable-setting"): `s3:s3.amazonaws.com/bucket`, `b2:bucket:/path`, `sftp:user@host:/path`, `rest:http://host:8000/<name>/` ([append-only](#append-only-repositories)), `rclone:remote:path` or a local path.
+2. Add `vault_backup_restic_password` (`openssl rand -base64 30`) to `secrets.yml`, for S3 or B2 `vault_backup_aws_access_key_id` and `vault_backup_aws_secret_access_key`, and for a REST server `vault_backup_rest_password`. For SFTP, put **root's** SSH key in the backup account's `authorized_keys` (restic runs as root).
 3. Run the playbook with `--tags backup`: the repository is created on the first run.
+
+### Append-only repositories
+
+restic's REST server can run **append-only**: the host may add snapshots, and every delete or overwrite is refused (`403 Forbidden`). An intruder with root on the host, or ransomware, then cannot touch the backups taken before the break-in. [samples/rest-server-backup](../../samples/rest-server-backup/README.md) is such a server, with a separate login and repository for each host.
+
+The host cannot prune either, so with `backup_repository_append_only: true` this role leaves the daily prune out, and the backup server prunes instead, with a restic key of its own (`vault_backup_prune_key_password`). A repository can have several keys, each a password that opens it; the role adds the server's beside the host's, so the server never holds the host's password, and the key can be revoked (`restic key list`, then `restic key remove <ID>`). Without that key nothing prunes, and every run warns.
+
+```yaml
+backup_restic_repo: "rest:http://100.x.x.x:8000/{{ inventory_hostname }}/"
+backup_repository_append_only: true
+# secrets.yml: vault_backup_rest_password (this host's login, in host_vars), vault_backup_prune_key_password
+```
+
+The protection moves the risk rather than removing it: the server's key opens every repository it was added to, so the backup server is now the machine to guard. Keep it for backups alone.
 
 ### Restoring
 
@@ -199,14 +214,15 @@ Restore a volume to `/tmp/restore` now and then and look at it: it is the only p
 
 ## Where it lives in the code
 
-- **Settings you change:** [the repository and the sources](defaults/main.yml#L13 "§doc backup.enable-setting"), [retention (`restic_forget`), schedules, the stale-backup alert](defaults/main.yml#L61 "§doc backup.settings") (`defaults/main.yml`); on or off, exclusions, compression, volumes and stopping projects ([shared](../common/defaults/main/backup.yml), `roles/common`); the password and cloud keys (`secrets.yml`).
-- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc backup.overview") · [the repository required](tasks/main.yml#L29 "§doc backup.validate") · [credentials](tasks/packages.yml#L46 "§doc backup.credentials") · [the repository created](tasks/repository.yml#L14 "§doc backup.init") · [timers](tasks/systemd.yml#L23 "§doc backup.timers") · [alerts](tasks/systemd.yml#L89 "§doc backup.alerts") · [turning it off](tasks/remove.yml#L2 "§doc backup.disable")
+- **Settings you change:** [the repository and the sources](defaults/main.yml#L13 "§doc backup.enable-setting"), [an append-only repository](defaults/main.yml#L61 "§doc backup.append-only-setting"), [retention (`restic_forget`), schedules, the stale-backup alert](defaults/main.yml#L82 "§doc backup.settings") (`defaults/main.yml`); on or off, exclusions, compression, volumes and stopping projects ([shared](../common/defaults/main/backup.yml), `roles/common`); the password and cloud keys (`secrets.yml`).
+- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc backup.overview") · [the repository required](tasks/main.yml#L29 "§doc backup.validate") · [credentials](tasks/packages.yml#L46 "§doc backup.credentials") · [the repository created](tasks/repository.yml#L14 "§doc backup.init") · [the backup server's key](tasks/repository.yml#L37 "§doc backup.prune-key") · [no prune from the host](tasks/systemd.yml#L123 "§doc backup.append-only") · [timers](tasks/systemd.yml#L23 "§doc backup.timers") · [alerts](tasks/systemd.yml#L91 "§doc backup.alerts") · [turning it off](tasks/remove.yml#L2 "§doc backup.disable")
 - **Templates:** [the sources](templates/restic-backup.sh.j2#L65 "§doc backup.sources") · [stopping the projects](templates/restic-backup.sh.j2#L14 "§doc backup.stop") · [retention](templates/restic-prune.service.j2#L28 "§doc backup.retention")
 - **Tests:** the [backup scenario](../../molecule/README.md#moleculebackup--backups-that-restore-backup-role) backs up a Podman-style and a Docker-style volume, restores and compares it, checks, prunes, raises both alerts and turns backups off.
 
 ## Trade-offs
 
-- **The host can delete its backups.** Its credentials allow `forget` and `prune`. Against an intruder with root or ransomware, use a repository that refuses deletion: [rest-server 🡽](https://github.com/restic/rest-server) with `--append-only`, or an S3 bucket with Object Lock (B2: file lock), and prune from a separate trusted machine. This role does not set that up.
+- **The host can delete its backups**, unless the repository is [append-only](#append-only-repositories): its credentials allow `forget` and `prune`. An S3 bucket with Object Lock (B2: file lock) is another repository that refuses deletion; this role sets up only the REST server's.
+- **An append-only repository's backup server holds a key to every repository it prunes.** Whoever takes it over can read and delete those backups.
 - **Live copies of databases** may not restore cleanly unless projects are stopped or dump themselves.
 - **A local repository on the same disk** protects against mistakes, not against losing the disk or the host. And with a repository on a removable disk, if the disk is not mounted the first run creates a new, empty repository on the root file system.
 - **Losing the password loses every backup.**
