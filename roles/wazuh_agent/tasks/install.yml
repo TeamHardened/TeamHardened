@@ -221,7 +221,7 @@
       - wazuh_agent_version | length > 0
     fail_msg: >-
       wazuh_agent_version must be set (quoted) in settings.yml
-      to the exact version of your Wazuh manager, e.g. "4.14.8" — see
+      to the exact version of your Wazuh manager, e.g. "4.14.10" — see
       the images in samples/wazuh-server/docker-compose.yml .
 
 - name: Install Wazuh agent package

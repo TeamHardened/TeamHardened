@@ -29,7 +29,7 @@ platforms:
   # README says.
   - name: wazuh-manager
     groups: [wazuh_manager]
-    image: "wazuh/wazuh-manager:4.14.8"
+    image: "wazuh/wazuh-manager:4.14.10"
     pre_build_image: true
     hostname: wazuh.manager
     # The image's entrypoint is s6-overlay's /init, which starts the manager's
