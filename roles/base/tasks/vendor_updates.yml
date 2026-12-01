@@ -114,7 +114,7 @@
 # the script emails a failure alert when it is terminated. The limit also
 # covers the AIDE baseline refresh the security_scanning role runs after an
 # upgrade (ExecStartPost), so it gets AIDE's own limit on top
-# (aide_init_timeout_minutes, worked out for this host with auto): on a slow
+# (aide_timeout_minutes, worked out for this host with auto): on a slow
 # server that refresh alone can take longer than the hour.
 - name: Deploy vendor package systemd services
   ansible.builtin.copy:
@@ -130,7 +130,7 @@
       [Service]
       Type=oneshot
       ExecStart=/usr/local/sbin/vendor-package-update.sh {{ item.mode }}
-      TimeoutStartSec={{ 60 + ((aide_init_timeout_effective_minutes | int) if (aide_enabled | bool) else 0) }}min
+      TimeoutStartSec={{ 60 + ((aide_timeout_effective_minutes | int) if (aide_enabled | bool) else 0) }}min
       StandardOutput=journal
       StandardError=journal
     owner: root

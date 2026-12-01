@@ -1,0 +1,38 @@
+#!/bin/bash
+# /usr/local/sbin/scan-timeout-alert
+{# §doc scan.timeout-alert — The alert when a scan hits its limit #}
+# Raises an alert when systemd stopped a scheduled scan at its time limit.
+# Run by the scan's unit after every run (ExecStopPost=, tasks/timer.yml):
+# systemd puts why the run ended in SERVICE_RESULT, and only "timeout" is
+# reported here. A scan that finished reports for itself, whatever it found.
+# Managed by Ansible — do not edit manually.
+#
+# Why: a scan stopped at its limit checked nothing, and the scan's own
+# script, killed with it, cannot say so. Without this alert the host would
+# simply go unchecked.
+#
+#   scan-timeout-alert <unit>
+#
+# Testing: SERVICE_RESULT=timeout HOST_ALERT_DRY_RUN=1 scan-timeout-alert
+# security-scan-aide.service prints the email instead of raising it.
+
+set -uo pipefail
+
+unit=${1:?usage: scan-timeout-alert <unit>}
+case "$unit" in *[!A-Za-z0-9@._:-]*) echo "bad unit name" >&2; exit 2 ;; esac
+[ "${SERVICE_RESULT:-}" = timeout ] || exit 0
+
+host={{ server_hostname | quote }}
+limit=$(systemctl show -P TimeoutStartUSec "$unit" 2>/dev/null)
+
+{
+    printf '%s ran longer than its time limit (%s) on %s, and systemd stopped it.\n' "$unit" "${limit:-unknown}" "$host"
+    printf 'The scan did not finish, so it checked nothing this time. The next\n'
+    printf 'scheduled run tries again; if it is stopped too, the host is unchecked.\n\n'
+    printf 'Investigate: journalctl -u %s\n' "$unit"
+    printf 'A scan that hangs (running at full CPU without reading files) is a\n'
+    printf 'fault in the scanner; one that is only slow needs a longer limit (for\n'
+    printf 'the AIDE check: aide_timeout_minutes, then run the playbook).\n\n'
+    journalctl -u "$unit" -n 20 --no-pager 2>&1
+} | host-alert --tag security-scan --severity err \
+        --subject "$unit stopped at its time limit on $host"

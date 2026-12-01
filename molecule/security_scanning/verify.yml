@@ -87,7 +87,7 @@
       failed_when: false
 
     # The first baseline (converge) and that check each record how long the
-    # whole scan took, for the playbook's limit (aide_init_timeout_minutes: auto).
+    # whole scan took, for the playbook's limit (aide_timeout_minutes: auto).
     - name: Read the recorded AIDE scans
       ansible.builtin.command: cat /var/lib/host-resources/durations
       register: durations
@@ -151,6 +151,42 @@
         - "{{ projects_accounts_home }}/ct-molecule"
         - /var/log/sudo-io/molecule
         - /var/log/audit/molecule-planted-log.1
+
+    # -------------------------------------------------------------------------
+    # 3b. A check that runs past its time limit is stopped, with an alert
+    # -------------------------------------------------------------------------
+    # The real unit, with its limit cut to 3 seconds by a drop-in in /run:
+    # the check cannot finish in that, so systemd must stop it, the unit's
+    # ExecStopPost= must raise the alert, and the AIDE lock must be free.
+    - name: Run the AIDE check with a 3-second limit
+      ansible.builtin.shell: |
+        set -u
+        printf 'limit: %s\n' "$(systemctl show -P TimeoutStartUSec security-scan-aide.service)"
+        d=/run/systemd/system/security-scan-aide.service.d
+        mkdir -p "$d"; printf '[Service]\nTimeoutStartSec=3s\n' > "$d/molecule.conf"
+        systemctl daemon-reload
+        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        systemctl start security-scan-aide.service
+        printf 'result: %s\n' "$(systemctl show -P Result security-scan-aide.service)"
+        rm -rf "$d"; systemctl daemon-reload
+        sleep 2
+        printf 'lock: %s\n' "$(flock -n /run/aide.lock true && echo free || echo held)"
+        printf 'aide: %s\n' "$(pgrep -x aide > /dev/null && echo running || echo gone)"
+        journalctl -t security-scan SYSLOG_FACILITY=19 --since "$t" -o cat --no-pager | grep '^ALERT id='
+      register: aide_timeout
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the check was stopped at its limit and the alert raised
+      ansible.builtin.assert:
+        that:
+          - "aide_timeout.stdout is search('limit: 30min')"   # aide_timeout_minutes' floor
+          - "'result: timeout' in aide_timeout.stdout"
+          - "'lock: free' in aide_timeout.stdout"
+          - "'aide: gone' in aide_timeout.stdout"
+          - >-
+            aide_timeout.stdout is search('subject="security-scan-aide.service stopped at its time limit on ')
+        fail_msg: "{{ aide_timeout.stdout_lines }} {{ aide_timeout.stderr_lines }}"
 
     # -------------------------------------------------------------------------
     # 4. The rootkit scan runs from its service

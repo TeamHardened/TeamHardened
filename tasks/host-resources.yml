@@ -148,6 +148,6 @@
       This host hashes {{ host_hash_mbps }} MB/s ({{ 'as fast as a small VPS or faster'
       if host_slowness | float <= 1 else ('%.1f' | format(100 / ([host_hash_mbps | float, 0.1] | max)))
       ~ ' times slower than a small VPS' }}). Limits for this run: connection and sudo
-      {{ ansible_timeout | default(30) }} s; AIDE baseline {{ aide_init_timeout_effective_minutes }} min
+      {{ ansible_timeout | default(30) }} s; AIDE baseline {{ aide_timeout_effective_minutes }} min
       (on a first run worked out again once the packages are installed); a project's start
       {{ projects_start_timeout_effective_minutes }} min.

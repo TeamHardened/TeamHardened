@@ -11,6 +11,16 @@
     group: root
     mode: "0750"
 
+# Raises the alert when a scan is stopped at its time limit (tasks/timer.yml).
+- name: Deploy the scan time-limit alert
+  ansible.builtin.template:
+    src: scan-timeout-alert.j2
+    dest: /usr/local/sbin/scan-timeout-alert
+    owner: root
+    group: root
+    mode: "0750"
+    validate: bash -n %s
+
 - name: Deploy AIDE check script
   ansible.builtin.template:
     src: aide-check.sh.j2

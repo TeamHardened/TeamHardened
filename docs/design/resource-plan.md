@@ -15,7 +15,7 @@ A larger fixed limit only moves the problem: an hour is far too long to wait for
 
 ## The design
 
-**Every limit defaults to `auto`.** `aide_init_timeout_minutes`, `projects_start_timeout_minutes` and `connection_timeout_seconds` are `auto` unless the deployment's `settings.yml` sets a number, which always wins (and so does `ansible_timeout` in `hosts.yml`).
+**Every limit defaults to `auto`.** `aide_timeout_minutes`, `projects_start_timeout_minutes` and `connection_timeout_seconds` are `auto` unless the deployment's `settings.yml` sets a number, which always wins (and so does `ansible_timeout` in `hosts.yml`).
 
 **Measure.** At the start of every run, the playbook's pre_tasks ([tasks/host-resources.yml](../../tasks/host-resources.yml)) hash 1 MB buffers with SHA-512 for one second, in Python. Hashing is the main cost of an AIDE scan, which hashes every file several times over. It reads no disk and writes nothing, so it can run on every run. A busy host measures slower than it is, which only makes the limits longer.
 
@@ -30,7 +30,7 @@ The pre_tasks read the file on the next run.
 
 | Limit | With records | Without (a first run) | Bounds |
 |---|---|---|---|
-| AIDE baseline and refresh | 3 × the longest AIDE scan recorded | 3 × (MB in use on the local file systems ÷ MB/s hashed) ÷ 2 | 30 minutes to a day |
+| AIDE baseline, refresh and daily check | 3 × the longest AIDE scan recorded | 3 × (MB in use on the local file systems ÷ MB/s hashed) ÷ 2 | 30 minutes to a day |
 | A project's start | 3 × the longest start recorded | 60 minutes × how many times slower than a small VPS (100 MB/s) the host hashes, at most 6 | 60 minutes to 12 hours |
 | Ansible's connection and sudo wait | — | 30 seconds × the same factor | 30 to 120 seconds |
 | The package updater | an hour plus the AIDE limit, when AIDE is on | | |

@@ -10,6 +10,7 @@
 #   log          log file the output is appended to
 #   on_calendar  when it runs, in systemd's calendar syntax
 #   enabled      false removes the units
+#   timeout_minutes  (optional) stop the scan after this long, with an alert
 #
 # Why timers and not cron: no role installs a cron daemon, and minimal
 # Rocky/AlmaLinux and openSUSE servers may have none. A cron entry nothing
@@ -17,6 +18,17 @@
 # needs only systemd, and Persistent=true runs a scan the server missed
 # while it was off. The heavy scans run at low CPU and disk priority, so a
 # weekly scan cannot slow the server's services.
+#
+# §doc scan.timeout — A time limit, with an alert
+# A oneshot unit has no time limit of its own. A scan that never ends keeps
+# its unit "activating", and the timer starts no new run while it is: the
+# scan silently stops happening (a Rocky lab host's daily AIDE check hung
+# for hours, stuck in an AIDE bug). With timeout_minutes, systemd stops the
+# scan at that limit (TimeoutStartSec=, the whole run for a oneshot unit;
+# every process in it is killed, so a lock it held is released), and
+# ExecStopPost= runs scan-timeout-alert after every run, which raises an
+# alert only when systemd says the run ended at the limit. A scan that
+# finished, whatever it found, reports for itself.
 # =============================================================================
 
 - name: "Deploy the scan service and timer: {{ scan.name }}"
@@ -37,6 +49,10 @@
         ExecStart=/bin/sh -c '{{ scan.command }} >> {{ scan.log }} 2>&1'
         Nice=10
         IOSchedulingClass=idle
+        {% if scan.timeout_minutes | default(0) | int > 0 %}
+        TimeoutStartSec={{ scan.timeout_minutes | int }}min
+        ExecStopPost=-/usr/local/sbin/scan-timeout-alert %n
+        {% endif %}
     - ext: timer
       content: |
         # Managed by Ansible (security_scanning role)

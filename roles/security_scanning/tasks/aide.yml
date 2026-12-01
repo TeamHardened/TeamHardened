@@ -155,7 +155,7 @@
     path: "{{ security_scanning_aide_db_path }}"
   register: security_scanning_aide_db
 
-# The time limit below, with aide_init_timeout_minutes: auto, comes from
+# The time limit below, with aide_timeout_minutes: auto, comes from
 # how much the disk holds (roles/common/vars/main.yml): by now the packages
 # and images are in place, far more than when the run started, so the mounts
 # are read again.
@@ -165,7 +165,7 @@
     filter: ['ansible_mounts']
   when:
     - not security_scanning_aide_db.stat.exists
-    - aide_init_timeout_minutes | string == 'auto'
+    - aide_timeout_minutes | string == 'auto'
 
 # §doc scan.aide-baseline — The baseline, built once
 # Under the lock the check and the refresh take (aide-check.sh.j2): two
@@ -189,7 +189,7 @@
   changed_when: true
   # async allows the playbook to continue while the long-running init
   # finishes; past the limit Ansible stops it and fails
-  async: "{{ aide_init_timeout_effective_minutes | int * 60 }}"
+  async: "{{ aide_timeout_effective_minutes | int * 60 }}"
   poll: 30
 
 # aide --init writes to security_scanning_aide_db_new_path (database_out in
@@ -209,6 +209,10 @@
     group: root
     mode: "0750"
 
+# The check's time limit is the playbook's AIDE limit (aide_timeout_minutes;
+# with auto, three times the longest scan recorded here): enough for the
+# check to wait for one other scan holding the lock (a refresh after
+# updates) and then run its own.
 - name: Schedule the daily aide integrity check
   ansible.builtin.include_tasks: timer.yml
   vars:
@@ -219,6 +223,7 @@
       log: /var/log/aide/aide-check.log
       on_calendar: "{{ aide_schedule }}"
       enabled: true
+      timeout_minutes: "{{ aide_timeout_effective_minutes }}"
 
 - name: Create AIDE log directory
   ansible.builtin.file:

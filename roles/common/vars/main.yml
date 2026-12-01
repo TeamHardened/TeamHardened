@@ -193,7 +193,7 @@ dns_containers_via_host: >-
 
 # §doc common.limits — Time limits sized to the host
 # The time limits in effect (derived; do not set them): the number in
-# aide_init_timeout_minutes or projects_start_timeout_minutes when one is
+# aide_timeout_minutes or projects_start_timeout_minutes when one is
 # set, else (auto) one worked out for this host:
 #   - from how long the job took here before (record-duration, the last 10
 #     runs): three times the longest, which follows the host as it grows;
@@ -227,9 +227,9 @@ host_disk_used_mb: >-
 host_slowness: >-
   {{ [[100 / ([host_hash_mbps | default(100) | float, 0.1] | max), 1] | max, 6] | min }}
 
-aide_init_timeout_effective_minutes: >-
-  {%- if aide_init_timeout_minutes | string != 'auto' -%}
-    {{ aide_init_timeout_minutes | int }}
+aide_timeout_effective_minutes: >-
+  {%- if aide_timeout_minutes | string != 'auto' -%}
+    {{ aide_timeout_minutes | int }}
   {%- else -%}
     {%- set rec = (host_durations | default({}))['aide-scan'] | default([]) -%}
     {%- if rec | length > 0 -%}
