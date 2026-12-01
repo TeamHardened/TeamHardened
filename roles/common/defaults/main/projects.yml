@@ -93,7 +93,8 @@ projects: []
 #                                      # additions. BunkerWeb's own services in them are
 #                                      # ignored (this host's WAF serves the project).
 #   update_enabled: true               # include in periodic auto-update cycle
-#   rollback_wait_seconds: 30          # seconds to wait before health check
+#   rollback_wait_seconds: 30          # least seconds a recreated service gets to be healthy;
+#                                      # longer when its health check needs it
 #   # --- Kubernetes nodes (container_platform: kubernetes) ---
 #   kubernetes:                        # the Service your cluster runs for it
 #     namespace: my-app

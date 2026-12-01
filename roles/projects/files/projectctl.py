@@ -1211,9 +1211,53 @@ def start_service(name, svc, timeout, cfg=None):
     return ok and wait_healthy(name, svc, timeout)
 
 
+# §doc projects.health-wait — Waiting for the health check's own verdict
+# A service with a health check is judged by the engine: healthy at its first
+# passing check, unhealthy after `retries` failures in a row once its
+# start_period is over. The first check runs only one interval after the
+# start (30 seconds unless the file says otherwise), so a wait shorter than
+# that ended before any check, and a healthy release was rolled back as
+# "not healthy". The wait is therefore at least as long as the check needs to
+# reach a verdict: start_period, then one more check than `retries`, each an
+# interval plus its timeout (Docker's and Podman's defaults where the file
+# sets none: 30 s, 30 s, 3 retries). rollback_wait_seconds stays the
+# minimum. A healthy service still ends the wait at its first passing check;
+# only a broken one takes the whole time to be rolled back.
+HEALTH_DEFAULTS = {"Interval": 30, "Timeout": 30, "Retries": 3, "StartPeriod": 0}
+
+
+def health_budget(name, svc):
+    """Seconds the service's health check may take to reach a verdict, or 0
+    (no health check, or its settings could not be read)."""
+    res = compose(name, "ps", "--all", "--quiet", svc, check=False)
+    ids = res.stdout.split()
+    if not ids:
+        return 0
+    out = engine(project(name)["account"], "inspect", "--format", "{{json .Config.Healthcheck}}",
+                 ids[0], check=False)
+    try:
+        hc = json.loads(out.stdout.strip() or "null")
+    except ValueError:
+        return 0
+    if not isinstance(hc, dict) or not hc.get("Test") or hc["Test"][0] == "NONE":
+        return 0
+
+    def value(key):
+        v = hc.get(key) or 0
+        # Durations are nanoseconds; 0 or missing means the engine's default.
+        v = v / 1e9 if key != "Retries" else v
+        return v if v > 0 else HEALTH_DEFAULTS[key]
+
+    return int(value("StartPeriod")
+               + (value("Retries") + 1) * (value("Interval") + value("Timeout")))
+
+
 def wait_healthy(name, svc, timeout):
-    """True once healthy (HEALTHCHECK) or running (none); False otherwise."""
-    deadline = time.monotonic() + timeout
+    """True once healthy (HEALTHCHECK) or running (none); False otherwise.
+    Waits `timeout` seconds, or longer when the health check needs it."""
+    start = time.monotonic()
+    deadline = start + timeout
+    budget_known = False
     while True:
         st = service_status(name, svc)
         if st:
@@ -1228,8 +1272,15 @@ def wait_healthy(name, svc, timeout):
             if state in ("exited", "dead"):
                 log("    %s exited (code %s)" % (svc, code))
                 return False
+            if health and not budget_known:
+                budget_known = True
+                budget = health_budget(name, svc)
+                if budget > timeout:
+                    deadline = start + budget
+                    log("    waiting up to %ds for %s's health check (start_period, interval,"
+                        " timeout, retries)" % (budget, svc))
         if time.monotonic() >= deadline:
-            log("    TIMEOUT: %s not healthy within %ds" % (svc, timeout))
+            log("    TIMEOUT: %s not healthy within %ds" % (svc, int(deadline - start)))
             return False
         time.sleep(3)
 
