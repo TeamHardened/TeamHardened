@@ -60,6 +60,10 @@ ansible-playbook launch.yml -i inventories/production --ask-vault-pass
 # Change SSH port on an already-provisioned host (then update ansible_port in hosts.ini)
 ansible-playbook change-ssh-port.yml -i inventories/production -e new_ssh_port=2222 --ask-vault-pass
 
+# Install security fixes on every host now, restart what used the old code
+# (optionally -e '{"emergency_packages": ["openssh-server"]}'; --check only reports)
+ansible-playbook emergency-patch.yml -i inventories/production --ask-vault-pass
+
 # Run a single role
 ansible-playbook playbook.yml -i inventories/production --tags <role_name> --ask-vault-pass
 

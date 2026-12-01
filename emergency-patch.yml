@@ -1,0 +1,161 @@
+---
+# =============================================================================
+# emergency-patch.yml — install security fixes on every host NOW, put them
+# into effect, and report what still needs a reboot.
+#
+# WHY A SEPARATE PLAYBOOK:
+# The hosts patch themselves daily (base role), but "daily" can be too slow
+# when an exploit for a widely used service is public: the updaters run at
+# night, with a random delay. This runs the same updates at once, on every
+# host in the inventory (or the ones -l names), and leaves nothing pending
+# but the reboots, which it lists. It changes no setting: it is safe to run
+# at any time, as often as needed.
+#
+# WHAT IT DOES, per host:
+#   1. Prints the installed version of each package in emergency_packages
+#      (triage: which hosts run the vulnerable version?).
+#   2. Installs the security updates (the distribution's security channel,
+#      and on Debian its point releases, as the daily updater does).
+#   3. Upgrades the packages in emergency_packages to the newest version
+#      the repositories have, security-flagged or not: a fix sometimes
+#      ships before its advisory, or outside the security channel.
+#   4. Runs the vendor package updater (Docker, Tailscale, ...), unless the
+#      vendor packages are pinned (vendor_packages_update_policy).
+#   5. Runs restart-check: services left on replaced code are restarted
+#      (update_restart_policy: restart), and one alert says what is left.
+#   6. Prints the versions again, and what still needs a restart or reboot.
+#
+# USAGE:
+#   ansible-playbook emergency-patch.yml -i inventories/production --ask-vault-pass
+#   ansible-playbook emergency-patch.yml -i inventories/production --ask-vault-pass \
+#     -e '{"emergency_packages": ["openssh-server", "openssh"]}'
+#   ansible-playbook emergency-patch.yml -i inventories/production --ask-vault-pass -l web1
+# Names that a host does not have installed are skipped there, so one list
+# can name the package as each distribution calls it (openssh-server on
+# Debian and Ubuntu, openssh-server and openssh on Rocky and openSUSE).
+#
+# Reboots stay yours: a reboot logs the run out, and the next connection
+# needs your TOTP code (scripts/ansible-connect.py). The last task lists the
+# hosts that need one. More: docs/security-updates.md .
+# =============================================================================
+
+- name: Emergency patch
+  hosts: all
+  become: true
+  # The shared settings' defaults (vendor_packages_update_policy); the
+  # deployment's own settings come with its inventory.
+  roles:
+    - common
+
+  vars:
+    emergency_packages: []
+    # "<name> <version>" for each package named, or "(not installed)".
+    _versions_script: |
+      for p in "$@"; do
+        if command -v dpkg-query >/dev/null; then
+          v=$(dpkg-query -W -f '${Status} ${Version}' "$p" 2>/dev/null | sed -n 's/^install ok installed //p')
+        else
+          v=$(rpm -q --qf '%{EPOCH}:%{VERSION}-%{RELEASE}\n' "$p" 2>/dev/null | grep -v 'not installed' | sed 's/^(none)://')
+        fi
+        printf '%s %s\n' "$p" "${v:-(not installed)}"
+      done
+
+  tasks:
+    - name: Check emergency_packages is a list of package names
+      ansible.builtin.assert:
+        that:
+          - emergency_packages is sequence and emergency_packages is not string
+          - emergency_packages | select('match', '^[A-Za-z0-9][A-Za-z0-9.+_-]*$') | list | length == emergency_packages | length
+        fail_msg: >-
+          emergency_packages must be a list of package names, given as JSON:
+          -e '{"emergency_packages": ["openssh-server"]}'
+        quiet: true
+
+    # The names are passed to the script as arguments, never pasted into it.
+    - name: Read the installed versions before patching
+      ansible.builtin.command:
+        argv: "{{ ['/bin/bash', '-c', _versions_script, 'versions'] + emergency_packages }}"
+      register: _before
+      changed_when: false
+      check_mode: false
+      when: emergency_packages | length > 0
+
+    # --- 2. The distribution's security updates -------------------------------
+    - name: Install the security updates (Debian/Ubuntu)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        apt-get update -q
+        # The same origins as the daily run (/etc/apt/apt.conf.d/50unattended-upgrades).
+        unattended-upgrade -v
+      args:
+        executable: /bin/bash
+      register: _security_apt
+      changed_when: "_security_apt.stdout is search('Packages that will be upgraded: \\S')"
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Install the security updates (Rocky/AlmaLinux) # noqa: package-latest -- upgrading is the point
+      ansible.builtin.dnf:
+        name: "*"
+        state: latest
+        security: true
+        update_cache: true
+      when: ansible_facts.os_family == 'RedHat'
+
+    - name: Install the security patches (openSUSE)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        zypper --non-interactive refresh
+        zypper --non-interactive patch --category security
+      args:
+        executable: /bin/bash
+      register: _security_zypper
+      changed_when: "_security_zypper.stdout is search('^The following', multiline=true)"
+      # 102/103: patches installed, a reboot or a zypper restart needed.
+      failed_when: _security_zypper.rc not in [0, 102, 103]
+      when: ansible_facts.os_family == 'Suse'
+
+    # --- 3. Named packages to their newest version -------------------------------
+    - name: Upgrade the named packages that are installed # noqa: package-latest -- upgrading is the point
+      vars:
+        _installed: >-
+          {{ (_before.stdout_lines | default([]))
+             | reject('search', '\(not installed\)$') | map('split', ' ') | map('first') | list }}
+      ansible.builtin.package:
+        name: "{{ _installed }}"
+        state: latest
+      when: _installed | length > 0
+
+    # --- 4. Vendor packages ----------------------------------------------------------
+    - name: Run the vendor package updater
+      ansible.builtin.command: /usr/local/sbin/vendor-package-update.sh update
+      register: _vendor
+      changed_when: "_vendor.stdout is search('→')"
+      when: vendor_packages_update_policy == 'auto'
+
+    # --- 5 and 6. Restarts, and what is left -------------------------------------
+    - name: Restart the services left on replaced code
+      ansible.builtin.systemd:
+        name: restart-check.service
+        state: started
+
+    - name: Read the installed versions after patching
+      ansible.builtin.command:
+        argv: "{{ ['/bin/bash', '-c', _versions_script, 'versions'] + emergency_packages }}"
+      register: _after
+      changed_when: false
+      check_mode: false
+      when: emergency_packages | length > 0
+
+    - name: Read what still needs a restart or reboot
+      ansible.builtin.command: /usr/local/sbin/restart-check --dry-run
+      register: _pending
+      changed_when: false
+      check_mode: false
+
+    - name: Report each host's versions and what is left
+      ansible.builtin.debug:
+        msg: >-
+          {{ ((['versions before → after:'] + _before.stdout_lines | zip(_after.stdout_lines)
+                | map('join', '  →  ') | list)
+               if emergency_packages | length > 0 else [])
+             + _pending.stdout_lines }}

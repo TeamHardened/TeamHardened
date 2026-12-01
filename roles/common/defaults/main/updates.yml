@@ -146,11 +146,13 @@ standalone_tools_update_policy: auto
 # host cannot install an older pin — bump it after reviewing the newest one.
 # 0.75.0: latest release on 2026-10-04, published 2026-10-01, well after the
 # malicious 0.69.4 (CVE-2026-33634). Never pin 0.69.4.
+# renovate: datasource=github-releases depName=aquasecurity/trivy
 trivy_version: "0.75.0"
 
 # kube-bench (only with kube_bench_enabled: true on Kubernetes nodes).
 # Checksums: kube-bench_0.16.0_checksums.txt from the v0.16.0 GitHub release
 #   curl -sL https://github.com/aquasecurity/kube-bench/releases/download/v0.16.0/kube-bench_0.16.0_checksums.txt | grep linux_
+# renovate: datasource=github-releases depName=aquasecurity/kube-bench
 kube_bench_version: "0.16.0"
 kube_bench_sha256_amd64: "82dbc7e598740dc9344d41f8ad0b8210d57c4c00bdb2c5f1d8a69a2b98baddcf"
 kube_bench_sha256_arm64: "64500561f5fcaa3f86fe951ed26bbfc28f7bbf3d2eac13843abfd2924955d10b"
@@ -159,6 +161,7 @@ kube_bench_sha256_arm64: "64500561f5fcaa3f86fe951ed26bbfc28f7bbf3d2eac13843abfd2
 # on the first kube_control_plane host). Checksums: the .sha256sum files
 # next to each archive:
 #   curl -sL https://get.helm.sh/helm-v3.21.4-linux-amd64.tar.gz.sha256sum
+# renovate: datasource=github-releases depName=helm/helm
 helm_version: "3.21.4"
 helm_sha256_amd64: "61f88ab166748cb19604d7884cb100ae9ccb13804ddeb98e08af167eacbb6a14"
 helm_sha256_arm64: "b54c04b4e0b2540bbdc08c17a121dab70e9a2ed0de5705528fec68a5fd3b85a7"
@@ -171,6 +174,7 @@ helm_sha256_arm64: "b54c04b4e0b2540bbdc08c17a121dab70e9a2ed0de5705528fec68a5fd3b
 # detached .sig against Proton's key D51E64D3E63EDC3EEF7864CEE2C75D68E6234B07;
 # they equal the asset digests GitHub reports for the release. The signature
 # is checked on every install as well (both modes).
+# renovate: datasource=github-releases depName=ProtonMail/proton-bridge
 protonmail_bridge_version: "3.27.0"
 protonmail_bridge_sha256_deb: "4ae1f9a38392379a08ab6cfb61b44078a339f55d1d366bbba0a0d9acf901e900" # protonmail-bridge_3.27.0-1_amd64.deb
 protonmail_bridge_sha256_rpm: "edfdf032eadd2bc6c6a49279e5c2e6921d5955ea9d4f013b99094ce7cb73a08d" # protonmail-bridge-3.27.0-1.x86_64.rpm
@@ -181,6 +185,7 @@ protonmail_bridge_sha256_rpm: "edfdf032eadd2bc6c6a49279e5c2e6921d5955ea9d4f013b9
 # the "SHA256 Checksums" list in the 2026.9.3 release notes
 # (https://github.com/cloudflare/cloudflared/releases/tag/2026.9.3), confirmed
 # by sha256sum of the downloaded binaries on 2026-10-04.
+# renovate: datasource=github-releases depName=cloudflare/cloudflared
 cloudflared_suse_version: "2026.9.3"
 cloudflared_suse_sha256_amd64: "77e26d8d900e0b8469f416239d14b5f296525fdf79fee6f511ef55609e3fbac2" # cloudflared-linux-amd64
 cloudflared_suse_sha256_arm64: "aaeb2d7d0da3614634c7e03ab13487a1522c2e79165ed2929cfe23d5e95b326d" # cloudflared-linux-arm64
@@ -194,6 +199,7 @@ cloudflared_suse_sha256_arm64: "aaeb2d7d0da3614634c7e03ab13487a1522c2e79165ed292
 # manager-first: (1) upgrade the manager, (2) set this to the same version,
 # (3) re-run the playbook (--tags wazuh_agent). The weekly vendor-package check
 # emails you when a newer agent exists, as a reminder to do exactly that.
+# renovate: datasource=github-releases depName=wazuh/wazuh
 wazuh_agent_version: "4.14.10"
 
 # --- Longhorn (k8s_storage) -----------------------------------------------
@@ -201,4 +207,5 @@ wazuh_agent_version: "4.14.10"
 # Longhorn Helm chart version to install after cluster bootstrap (the role
 # prints the command). A release at least 7 days old, as for every
 # third-party release in this project: v1.13.0 was published 2026-09-29.
+# renovate: datasource=github-releases depName=longhorn/longhorn
 longhorn_chart_version: "1.13.0"

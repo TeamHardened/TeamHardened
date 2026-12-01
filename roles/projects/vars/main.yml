@@ -79,6 +79,7 @@ projects_docker_compose_bin_path:
   Debian: /usr/libexec/docker/cli-plugins/docker-compose
   RedHat: /usr/libexec/docker/cli-plugins/docker-compose
   Suse: /usr/lib/docker/cli-plugins/docker-compose
+# renovate: datasource=github-releases depName=docker/compose extractVersion=^(?<version>v.+)$
 projects_compose_release: v2.40.3
 projects_compose_sha256:
   x86_64: dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372

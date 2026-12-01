@@ -168,6 +168,10 @@ ansible-playbook playbook.yml -i inventories/production --check --diff --ask-vau
 # Run a single role (pre_tasks are tagged "always" so derived facts exist; never add --skip-tags always)
 ansible-playbook playbook.yml -i inventories/production --tags <role_name> --ask-vault-pass
 
+# A security fix out now: install it on every host at once, restart what used
+# the old code, and list the hosts that need a reboot (docs/security-updates.md)
+ansible-playbook emergency-patch.yml -i inventories/production --ask-vault-pass
+
 # Change a secret: decrypts into your $EDITOR (vi when unset; EDITOR=nano for nano)
 # and encrypts it again when you save and quit
 ansible-vault edit inventories/production/group_vars/all/secrets.yml
@@ -443,6 +447,8 @@ If you are new to server administration or security, this section introduces the
 > - **Container images.** [Projects update themselves](roles/projects/README.md#updates-and-rollback) from verified images, with rollback when a health check fails, and [weekly SBOM CVE scans](roles/sbom_scan/README.md#weekly-sbom-cve-scan--running-docker-containers) check every running container, on Podman, Docker or Kubernetes, against distribution-specific vulnerability data, with an [immediate alert for CRITICAL/HIGH findings](roles/sbom_scan/README.md#criticalhigh-cve-immediate-alert) because critical CVEs cannot wait for the weekly digest.
 >
 > - **Restarts.** An installed fix runs only once the program using it restarts: [the services left on old code are restarted](roles/base/README.md#restarts-after-updates) after every update run, and an alert says when a new kernel needs a reboot.
+>
+> What the hosts cannot update themselves (the versions this repository pins), how fast to respond to an advisory, and what to do while a fix is pending: [Keeping up with security fixes](docs/security-updates.md).
 >
 > Occasionally an update breaks something, but the cost of *not* patching is consistently higher: the 2017 WannaCry ransomware exploited a vulnerability patched two months earlier — every infected system was one that had not applied the update.
 

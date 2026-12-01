@@ -1,0 +1,133 @@
+// =============================================================================
+// renovate.json5 — a reviewed pull request for each new release of what this
+// repository pins
+//
+// WHY: the hosts update their distribution and vendor packages themselves
+// (base role), but every version written HERE waits for a maintainer: the
+// WAF's and the monitoring server's images, the standalone tools, the
+// samples. In November 2026 the pinned BunkerWeb image still carried an
+// nginx with two critical HTTP/2 flaws after BunkerWeb had released the
+// fix, because nothing here said a new release existed. Renovate (https://docs.renovatebot.com/)
+// reads the pins below and opens one pull request per new release, on
+// GitHub, GitLab, Forgejo, Gitea or Bitbucket alike (run it as the hosted
+// app, or self-hosted on a schedule).
+//
+// WHAT A PULL REQUEST STILL NEEDS FROM YOU (Renovate cannot do these):
+//   - an image tag: `ci/check-image-digests.sh update <image:tag>`, then
+//     review and commit ci/image-digests.lock (the CI digest check fails
+//     the pull request until you do: the lockfile is the reviewed record);
+//   - a tool with a checksum (kube-bench, Helm, Proton Mail Bridge,
+//     cloudflared on openSUSE, Docker Compose): the new sha256 values, from
+//     the source each pin's comment names;
+//   - the Wazuh agent: upgrade the manager first (roles/wazuh_agent/README.md);
+//   - the role's Molecule scenario, and a CHANGELOG entry.
+// Procedure and response times: docs/security-updates.md .
+//
+// WHAT IT LEAVES TO OTHERS: GitHub Actions and ci/requirements.txt have
+// Dependabot (.github/dependabot.yml); the hosts' packages update on the
+// hosts.
+// =============================================================================
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  // Only the managers below; the others would duplicate Dependabot.
+  enabledManagers: ["custom.regex", "docker-compose"],
+  // A release must be 7 days old, as every third-party release in this
+  // project: a malicious or broken one is usually found and pulled within
+  // days (the Trivy releases of March 2026 were). A vendor's security
+  // release may be taken sooner by hand, after the checks in
+  // docs/security-updates.md .
+  minimumReleaseAge: "7 days",
+  internalChecksFilter: "strict",
+  // All the files that name one image change in one pull request.
+  separateMinorPatch: false,
+  prHourlyLimit: 4,
+  labels: ["dependencies"],
+  "docker-compose": {
+    // The samples, pinned "tag@sha256:digest": both are updated together.
+    managerFilePatterns: ["/^samples/.+/docker-compose\\.ya?ml$/"],
+  },
+  customManagers: [
+    {
+      // The images roles deploy: roles/*/vars/main.yml, `image: "<name>:<tag>"`.
+      customType: "regex",
+      description: "Images the roles deploy",
+      managerFilePatterns: ["/^roles/[^/]+/vars/main\\.yml$/"],
+      matchStrings: ["image: \"(?<depName>[a-z0-9][a-z0-9./_-]*):(?<currentValue>[A-Za-z0-9][A-Za-z0-9._-]*)\""],
+      datasourceTemplate: "docker",
+    },
+    {
+      // The same images in the CI vulnerability scans (one list item each)
+      // and in the Molecule tests that pull them.
+      customType: "regex",
+      description: "Images scanned in CI and pulled in tests",
+      managerFilePatterns: [
+        "/^\\.(github|forgejo|gitea)/workflows/security-scan\\.yml$/",
+        "/^\\.gitlab-ci\\.yml$/",
+        "/^molecule/.+\\.yml$/",
+      ],
+      matchStrings: [
+        "- \"(?<depName>(?:bunkerity|prom|grafana)/[a-z0-9._-]+):(?<currentValue>[A-Za-z0-9][A-Za-z0-9._-]*)\"",
+        "image: (?:docker\\.io/)?(?<depName>bunkerity/[a-z0-9._-]+):(?<currentValue>[A-Za-z0-9][A-Za-z0-9._-]*)\\s",
+        "image: \"(?<depName>[a-z0-9][a-z0-9./_-]*):(?<currentValue>[A-Za-z0-9][A-Za-z0-9._-]*)@(?<currentDigest>sha256:[a-f0-9]{64})\"",
+      ],
+      datasourceTemplate: "docker",
+    },
+    {
+      // Bitbucket's scan steps name the image in a step name and a command.
+      customType: "regex",
+      description: "Images scanned in Bitbucket Pipelines",
+      managerFilePatterns: ["/^bitbucket-pipelines\\.yml$/"],
+      matchStrings: [
+        "(?:Trivy CVE scan: |--output \\S+ )(?<depName>(?:bunkerity|prom|grafana)/[a-z0-9._-]+):(?<currentValue>[A-Za-z0-9][A-Za-z0-9._-]*)",
+      ],
+      datasourceTemplate: "docker",
+    },
+    {
+      // Versions annotated where they are set (roles/common/defaults/main/updates.yml,
+      // roles/projects/vars/main.yml):
+      //   # renovate: datasource=github-releases depName=<owner>/<repo>
+      //   <name>_version: "1.2.3"
+      customType: "regex",
+      description: "Annotated version pins",
+      managerFilePatterns: ["/^roles/.+\\.yml$/"],
+      matchStrings: [
+        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>\\S+)(?: extractVersion=(?<extractVersion>\\S+))?\\n[a-z_]+: \"?(?<currentValue>[^\"\\s]+)\"?",
+      ],
+      extractVersionTemplate: "{{#if extractVersion}}{{{extractVersion}}}{{else}}^v?(?<version>.+)${{/if}}",
+    },
+  ],
+  packageRules: [
+    {
+      // MariaDB stays on its 11.8 long-term series (supported until 2028).
+      matchDepNames: ["mariadb"],
+      allowedVersions: "/^11\\.8\\./",
+    },
+    {
+      // headscale publishes each image as "0.29.8" and "v0.29.8": keep the
+      // form in use.
+      matchDepNames: ["headscale/headscale"],
+      allowedVersions: "/^[0-9]/",
+    },
+    {
+      // Helm stays on version 3, which the WAF's chart is tested with.
+      matchDepNames: ["helm/helm"],
+      allowedVersions: "<4",
+    },
+    {
+      // The Wazuh agent must never be newer than the manager: one pull
+      // request for both, and a reminder of the order.
+      matchDepNames: ["wazuh/wazuh", "wazuh/wazuh-manager", "wazuh/wazuh-indexer", "wazuh/wazuh-dashboard"],
+      groupName: "Wazuh",
+      prBodyNotes: ["Upgrade the Wazuh manager first, then the agents: roles/wazuh_agent/README.md#upgrading"],
+    },
+    {
+      // Each BunkerWeb image is released together.
+      matchDepNames: ["/^bunkerity//"],
+      groupName: "BunkerWeb",
+    },
+    {
+      matchDepNames: ["/^prom//", "grafana/grafana"],
+      groupName: "Monitoring server",
+    },
+  ],
+}
