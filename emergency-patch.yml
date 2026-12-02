@@ -42,6 +42,13 @@
 - name: Emergency patch
   hosts: all
   become: true
+  # zypper (openSUSE) gives up at once when another zypper holds its lock:
+  # on a host already provisioned, the daily security patch run or the
+  # vendor updater (base role) may be running when this runs.
+  # ZYPP_LOCK_TIMEOUT makes every zypper the play starts wait up to 10
+  # minutes for the lock instead; other programs ignore the variable.
+  environment:
+    ZYPP_LOCK_TIMEOUT: "600"
   # The shared settings' defaults (vendor_packages_update_policy); the
   # deployment's own settings come with its inventory.
   roles:
