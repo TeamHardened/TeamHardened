@@ -1,5 +1,5 @@
 ---
-# Package details for openSUSE Leap 16.0. node_exporter is in the main
+# Package details for openSUSE Leap 16. node_exporter is in the main
 # repo-oss repository as golang-github-prometheus-node_exporter, so it is
 # signed by openSUSE and updated with the rest of the OS.
 

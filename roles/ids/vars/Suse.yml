@@ -1,6 +1,6 @@
 ---
 # =============================================================================
-# OS-specific variables for the ids role on openSUSE Leap 16.0.
+# OS-specific variables for the ids role on openSUSE Leap 16.
 # =============================================================================
 
 # --- fail2ban ----------------------------------------------------------------
@@ -16,14 +16,15 @@ ids_fail2ban_service: fail2ban
 ids_fail2ban_auth_log: /var/log/secure
 
 # --- Suricata ----------------------------------------------------------------
-# Suricata is NOT in the openSUSE Leap 16.0 repositories. The suricata tasks
+# Suricata is NOT in the openSUSE Leap 16 repositories (16.0, nor 16.1:
+# checked 2026-12-02). The suricata tasks
 # are skipped with a warning rather than adding an unvetted third-party
 # repository for a root-privileged packet parser.
 ids_suricata_packages:
   - suricata
 ids_suricata_bin: /usr/sbin/suricata
 ids_suricata_update_bin: /usr/bin/suricata-update
-ids_suricata_available: false # Not in openSUSE Leap 16.0
+ids_suricata_available: false # Not in openSUSE Leap 16
 
 # --- Samhain -----------------------------------------------------------------
 # Samhain may be available via OBS (https://build.opensuse.org) under the

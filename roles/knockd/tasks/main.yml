@@ -60,7 +60,8 @@
 # On openSUSE, knockd may require the 'security:tools' OBS repository if it is
 # not present in the standard oss/non-oss channels. If this task fails, add
 # the repository manually then re-run:
-#   zypper addrepo https://download.opensuse.org/repositories/security:tools/openSUSE_Leap_16.0/ security-tools
+#   zypper addrepo https://download.opensuse.org/repositories/security:tools/openSUSE_Leap_<version>/ security-tools
+#   (<version> as in /etc/os-release: 16.0, 16.1)
 #   zypper install knockd
 - name: Install knockd (openSUSE Leap)
   community.general.zypper:

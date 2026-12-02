@@ -50,7 +50,7 @@
           Ubuntu: ["26.04"]
           Rocky: ["10"]
           AlmaLinux: ["10"]
-          openSUSE Leap: ["16.0"]
+          openSUSE Leap: ["16.0", "16.1"]
 
     - name: Verify supported distribution
       ansible.builtin.assert:
@@ -59,7 +59,7 @@
         fail_msg: >-
           Unsupported base image: {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}.
           Supported releases: Debian 13, Ubuntu 26.04 LTS, Rocky Linux 10,
-          AlmaLinux 10, openSUSE Leap 16.0. Pick a supported base image
+          AlmaLinux 10, openSUSE Leap 16.1 (16.0 until October 2027). Pick a supported base image
           (linode_image / hcloud_base_image / ISO URL) and rebuild.
           (unsupported_distro_enabled: true in the deployment's settings.yml
           bypasses this at your own risk.)
@@ -71,7 +71,7 @@
           ⚠️  WARNING: building a golden image from unsupported
           {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }} because
           unsupported_distro_enabled is true. Supported releases: Debian 13,
-          Ubuntu 26.04 LTS, Rocky Linux / AlmaLinux 10, openSUSE Leap 16.0.
+          Ubuntu 26.04 LTS, Rocky Linux / AlmaLinux 10, openSUSE Leap 16.1.
       when:
         - not (_distro_supported | bool)
         - unsupported_distro_enabled | default(false) | bool

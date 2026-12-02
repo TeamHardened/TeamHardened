@@ -57,7 +57,7 @@ container_platform: podman # podman | docker | kubernetes | docker_root
 
 # The play stops before changing anything if the target is not one of the
 # supported releases (Debian 13, Ubuntu 26.04 LTS, Rocky Linux / AlmaLinux 10,
-# openSUSE Leap 16.0 — see "Supported Target Distributions" in README.md).
+# openSUSE Leap 16.1 — see "Supported Target Distributions" in README.md).
 # Package names, vendor repository paths and security defaults change between
 # releases, so on an untested release a role can fail part-way through or,
 # worse, silently skip a security control.

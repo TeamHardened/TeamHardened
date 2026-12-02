@@ -151,7 +151,7 @@
       - "WARNING: {{ ssh_totp_package }} could not be installed on {{ ansible_facts.distribution }}."
       - "TOTP second-factor authentication will NOT be active until this package"
       - "is installed. On openSUSE, enable the OBS security repository:"
-      - "  zypper addrepo https://download.opensuse.org/repositories/security/openSUSE_Leap_16.0/ security"
+      - "  zypper addrepo https://download.opensuse.org/repositories/security/openSUSE_Leap_{{ ansible_facts.distribution_version }}/ security"
       - "  zypper install {{ ssh_totp_package }}"
       - "Then re-run: ansible-playbook playbook.yml --tags ssh"
   when:

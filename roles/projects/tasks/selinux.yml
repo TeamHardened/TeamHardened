@@ -55,6 +55,13 @@
              | select('match', '^' ~ (item | regex_escape) ~ '\s+all files\s+\S+:container_file_t:')
              | list)
       changed_when: true
+      # A failed add is tried once more, and a rule already written counts
+      # as added: semanage once crashed on Leap 16.1 (ssh role, totp.yml).
+      register: _projects_fcontext_add
+      retries: 1
+      delay: 5
+      until: _projects_fcontext_add.rc == 0 or 'already defined' in _projects_fcontext_add.stderr
+      failed_when: _projects_fcontext_add.rc != 0 and 'already defined' not in _projects_fcontext_add.stderr
 
     # -R: the whole tree; -v prints "Relabeled <file>" for each file it
     # relabels, so the task reports a change only when one was needed. It

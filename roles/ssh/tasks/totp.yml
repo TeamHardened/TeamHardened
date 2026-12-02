@@ -220,6 +220,17 @@
              | select('match', '^' ~ (_ssh_totp_fcontext | regex_escape) ~ '\s+all files\s+\S+:auth_home_t:')
              | list)
       changed_when: true
+      # Seen once on openSUSE Leap 16.1 (December 2026): semanage died
+      # with a segmentation fault (in libc, rc -11) ten seconds into
+      # rebuilding the policy for the first rule of a full run, and the
+      # same command succeeded when run again; not reproduced since. So a
+      # failed add is tried once more, and a rule the crashed run had
+      # already written ("already defined") counts as added.
+      register: _ssh_fcontext_add
+      retries: 1
+      delay: 5
+      until: _ssh_fcontext_add.rc == 0 or 'already defined' in _ssh_fcontext_add.stderr
+      failed_when: _ssh_fcontext_add.rc != 0 and 'already defined' not in _ssh_fcontext_add.stderr
 
 # Owned by the admin, 0700: the module refuses a secret others can read, and
 # runs as the admin to write it. Created for every active admin, enrolled or

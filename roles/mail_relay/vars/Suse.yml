@@ -1,6 +1,7 @@
 ---
-# openSUSE Leap 16.0 — Postfix packaging facts (checked 2026-10-05 against
-# postfix-3.10.2-160000.3.1 from repo-oss).
+# openSUSE Leap 16 — Postfix packaging facts (checked 2026-10-05 against
+# postfix-3.10.2-160000.3.1 on 16.0, and 2026-12-02 against
+# postfix-3.11.3-160100.2.1 and cyrus-sasl 2.1.28 on 16.1, from repo-oss).
 
 # On openSUSE the LOGIN mechanism ships in cyrus-sasl and PLAIN in
 # cyrus-sasl-plain; both are needed (Microsoft's servers offer LOGIN only).

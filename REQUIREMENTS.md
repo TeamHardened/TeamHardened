@@ -15,7 +15,7 @@ Every run of the playbook checks the server against these figures and warns when
 These cover the defaults: rootless Podman, the security tools that are on out of the box (AIDE, rkhunter, chkrootkit, Lynis, Logwatch, ClamAV, fail2ban, Samhain, auditd, syslog-ng, Postfix), and the WordPress sample the profiles start with, with its WAF (~0.6–0.7 GB of memory, ~4–6 GB of images, estimates from the WAF's figures below). Add [what each project costs](#what-each-project-costs) and the [optional features](#options-that-significantly-increase-requirements) you turn on.
 
 **Operating system:** one of the [supported releases](README.md#requirements)
-(Debian 13, Ubuntu Server 26.04 LTS, Rocky Linux 10 / AlmaLinux 10, openSUSE Leap 16.0).
+(Debian 13, Ubuntu Server 26.04 LTS, Rocky Linux 10 / AlmaLinux 10, openSUSE Leap 16.1).
 The playbook stops on any other release unless `unsupported_distro_enabled` is set.
 
 **CPU on Rocky Linux 10:** the x86_64 build of Rocky Linux 10 (like RHEL 10)

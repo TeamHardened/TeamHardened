@@ -1,5 +1,5 @@
 ---
-# OS-specific variables for the auditd role on openSUSE Leap 16.0.
+# OS-specific variables for the auditd role on openSUSE Leap 16.
 
 # Package that provides the auditd daemon on SUSE/openSUSE.
 # The package is named "audit" (same as RHEL), which includes auditd,

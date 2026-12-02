@@ -21,7 +21,7 @@ The playbook is designed to provision any of the following distributions:
 | Debian 13 "Trixie" | Debian | AppArmor | 2028 (2030 LTS) |
 | Ubuntu Server 26.04 LTS | Debian/Ubuntu | AppArmor | 2031 (2036 Pro) |
 | Rocky Linux 10 / AlmaLinux 10 | RHEL | SELinux | 2035 |
-| openSUSE Leap 16.0 | SUSE | SELinux | 2027 |
+| openSUSE Leap 16.1 | SUSE | SELinux | 2028 |
 
 **Release check:** `playbook.yml` pre_tasks ("Verify supported distribution") fail on any release not in this table, with upgrade/rebuild instructions, unless `unsupported_distro_enabled: true` (`settings.yml`) downgrades it to a warning. When adding or dropping a release, update this table, the README table, that check's `_supported_releases` map, and the Molecule platforms together.
 

@@ -8,7 +8,7 @@
 # Supported distributions:
 #   Debian 13, Ubuntu 26.04 LTS  (ansible_facts.os_family: Debian)
 #   Rocky Linux 10, AlmaLinux 10 (ansible_facts.os_family: RedHat)
-#   openSUSE Leap 16.0           (ansible_facts.os_family: Suse)
+#   openSUSE Leap 16.1           (ansible_facts.os_family: Suse)
 #
 # After installing Docker CE (common to all modes), this role delegates to a
 # mode-specific sub-task file chosen by container_platform:

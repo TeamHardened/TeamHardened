@@ -21,7 +21,7 @@ It never loads the final `-e 2` (which would lock the rules until the next reboo
 
 ## Running them
 
-You need one throwaway VM per distribution you want to cover (Debian 13, Ubuntu 26.04, Rocky Linux 10, openSUSE Leap 16.0), reachable over SSH with a key, as an account with passwordless sudo. Never a server you use: the test replaces the kernel's audit rules while it runs.
+You need one throwaway VM per distribution you want to cover (Debian 13, Ubuntu 26.04, Rocky Linux 10, openSUSE Leap 16.1), reachable over SSH with a key, as an account with passwordless sudo. Never a server you use: the test replaces the kernel's audit rules while it runs.
 
 ```bash
 # inventory: one line per VM

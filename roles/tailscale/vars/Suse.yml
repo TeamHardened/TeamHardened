@@ -2,7 +2,7 @@
 # Package repository configuration for openSUSE Leap.
 #
 # Tailscale provides a zypper-compatible repository for openSUSE Leap.
-# The repository URL includes the full distribution version (e.g. "16.0")
+# The repository URL includes the full distribution version (e.g. "16.1")
 # and the CPU architecture, so it resolves to the correct package set. The
 # signing key is verified against the pinned fingerprint below and imported
 # into the RPM database before the repository is added; zypper is told not
@@ -13,7 +13,7 @@
 # https://pkgs.tailscale.com/stable/opensuse/leap/<version>/tailscale.repo
 # (written here rather than downloading that .repo file, which is itself
 # unverified and could point baseurl/gpgkey anywhere).
-# ansible_facts.distribution_version (e.g. "16.0") selects the release; $basearch
+# ansible_facts.distribution_version (e.g. "16.1") selects the release; $basearch
 # is expanded by zypper at refresh time (x86_64 or aarch64). The metadata
 # lives one level down, in the per-architecture directory — the bare
 # version directory has no repodata/ and returns 404.
@@ -34,8 +34,8 @@ tailscale_gpg_url: >-
 #            not publish its repository key fingerprint (requested in
 #            https://github.com/tailscale/tailscale/issues/13284). Computed
 #            from the download on 2026-10-04; the same key is served for
-#            Debian, Ubuntu, RHEL 10 and openSUSE Leap 16.0 and signs the live
-#            repository metadata.
+#            Debian, Ubuntu, RHEL 10 and openSUSE Leap 16.0 (and 16.1,
+#            checked 2026-12-02) and signs the live repository metadata.
 #   checked: 2026-10-04 (corroborated: no)
 tailscale_gpg_fingerprints:
   - 2596A99EAAB33821893C0A79458CA832957F5868

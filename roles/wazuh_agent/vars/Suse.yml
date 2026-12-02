@@ -2,6 +2,6 @@
 # Wazuh does not publish an official zypper repository for openSUSE Leap.
 # Wazuh's RPM packages target RHEL-family and SUSE Linux Enterprise (SLES) —
 # SLES 15 packages may install on openSUSE Leap 15.x but are untested by
-# upstream on Leap 16.0. Enable the RHEL-style repo manually if you want to
+# upstream on Leap 16. Enable the RHEL-style repo manually if you want to
 # attempt it; see https://documentation.wazuh.com/current/installation-guide/
 wazuh_agent_wazuh_available: false

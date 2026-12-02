@@ -60,9 +60,9 @@ Expand (▶) sections below to read what each does and why it matters.
 | Debian 13 "Trixie" | Debian | AppArmor | [2028 (2030 LTS) 🡽](https://wiki.debian.org/LTS) |
 | Ubuntu Server 26.04 LTS | Debian/Ubuntu | AppArmor | [2031 (2036 Pro) 🡽](https://ubuntu.com/about/release-cycle) |
 | Rocky Linux 10 / AlmaLinux 10 | RHEL | SELinux | 2035 ([Rocky 🡽](https://rockylinux.org/download "planned EOL"), [Alma 🡽](https://wiki.almalinux.org/release-notes/)) |
-| openSUSE Leap 16.0 | SUSE | SELinux | 2027 |
+| openSUSE Leap 16.1 | SUSE | SELinux | [2028 🡽](https://en.opensuse.org/Lifetime) |
 
-Each row is the newest long-term release of its distribution. Support EOL is the end of free security updates, linked to the vendor's schedule; the bracketed date is the paid or community extension (Debian LTS, Ubuntu Pro).
+Each row is the newest long-term release of its distribution. Support EOL is the end of free security updates, linked to the vendor's schedule; the bracketed date is the paid or community extension (Debian LTS, Ubuntu Pro). openSUSE Leap 16.0 is still accepted until its own end of life, in October 2027; upgrade such a host in place to 16.1 before then.
 
 The playbook refuses to run on any other release (including older releases of these distributions) and explains how to upgrade or rebuild. To run anyway at your own risk, set `unsupported_distro_enabled: true` in `settings.yml` — every run then prints a warning instead of stopping.
 

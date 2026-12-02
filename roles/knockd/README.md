@@ -39,9 +39,9 @@ An opened port closes itself after `port_knocking_autoclose_seconds` (30): the r
 |---|---|
 | Scanners and bots attacking SSH | [SSH closed except after the open sequence](templates/knockd.conf.j2#L35 "§doc knockd.sequence") |
 | A knock replayed long after it was seen | [auto-close](templates/knockd.conf.j2#L46 "§doc knockd.autoclose"), or the [close sequence](templates/knockd.conf.j2#L70 "§doc knockd.close-sequence") |
-| A rule left open by a knockd that died | [rules cleared when knockd starts and stops](tasks/main.yml#L107 "§doc knockd.cleanup") |
-| A local user reading the sequence | [the configuration is root-only](tasks/main.yml#L73 "§doc knockd.config-mode") |
-| Locking yourself out while enabling it | [knockd running before SSH is closed](tasks/main.yml#L100 "§doc knockd.order") |
+| A rule left open by a knockd that died | [rules cleared when knockd starts and stops](tasks/main.yml#L108 "§doc knockd.cleanup") |
+| A local user reading the sequence | [the configuration is root-only](tasks/main.yml#L74 "§doc knockd.config-mode") |
+| Locking yourself out while enabling it | [knockd running before SSH is closed](tasks/main.yml#L101 "§doc knockd.order") |
 
 ### Security measures in detail
 
@@ -74,7 +74,7 @@ An opened port closes itself after `port_knocking_autoclose_seconds` (30): the r
 >
 > knockd keeps its auto-close timers in memory. It closes its rules when it stops cleanly, but after a crash, a kill or a power cut nothing would. A systemd drop-in runs the cleanup on both sides of knockd; a failed cleanup never stops knockd from starting, since a knockd that cannot start leaves no way in. Rules without the comment (yours, fail2ban's) are never touched.
 >
-> **In the code:** [the cleanup](tasks/main.yml#L107 "§doc knockd.cleanup").
+> **In the code:** [the cleanup](tasks/main.yml#L108 "§doc knockd.cleanup").
 
 </details>
 
@@ -85,7 +85,7 @@ An opened port closes itself after `port_knocking_autoclose_seconds` (30): the r
 >
 > Any local user who could read it could knock themselves in. Keep the sequence out of public repositories too: it is in the deployment's `settings.yml`, so encrypt it with Vault if your configuration is shared.
 >
-> **In the code:** [the configuration](tasks/main.yml#L73 "§doc knockd.config-mode").
+> **In the code:** [the configuration](tasks/main.yml#L74 "§doc knockd.config-mode").
 
 </details>
 
@@ -96,7 +96,7 @@ An opened port closes itself after `port_knocking_autoclose_seconds` (30): the r
 >
 > The role starts knockd and checks it is active, and only then deletes the public SSH rules. If knockd fails to start, the run stops with SSH still open. The connection Ansible already has stays up either way.
 >
-> **In the code:** [the order](tasks/main.yml#L100 "§doc knockd.order"), [what the role sets up](tasks/main.yml#L2 "§doc knockd.overview").
+> **In the code:** [the order](tasks/main.yml#L101 "§doc knockd.order"), [what the role sets up](tasks/main.yml#L2 "§doc knockd.overview").
 
 </details>
 
@@ -187,12 +187,12 @@ Test a new sequence from a second terminal before closing your current session. 
 
 ### Turning it off
 
-Set `port_knocking_enabled: false` and run the playbook. The firewall role adds the public SSH rule back before this role stops knockd, so SSH is never closed in between. See [the disable path](tasks/main.yml#L223 "§doc knockd.disable").
+Set `port_knocking_enabled: false` and run the playbook. The firewall role adds the public SSH rule back before this role stops knockd, so SSH is never closed in between. See [the disable path](tasks/main.yml#L224 "§doc knockd.disable").
 
 ## Where it lives in the code
 
 - **Settings you change:** [on or off, and the sequence](../common/defaults/main/access.yml#L84 "§doc knockd.enable-setting"); [timing and interface](defaults/main.yml#L15 "§doc knockd.settings").
-- **The tasks**, `tasks/main.yml`: [what the role sets up](tasks/main.yml#L2 "§doc knockd.overview") · [the configuration, root-only](tasks/main.yml#L73 "§doc knockd.config-mode") · [the rule cleanup](tasks/main.yml#L107 "§doc knockd.cleanup") · [knockd before SSH closes](tasks/main.yml#L100 "§doc knockd.order") · [turning it off](tasks/main.yml#L223 "§doc knockd.disable")
+- **The tasks**, `tasks/main.yml`: [what the role sets up](tasks/main.yml#L2 "§doc knockd.overview") · [the configuration, root-only](tasks/main.yml#L74 "§doc knockd.config-mode") · [the rule cleanup](tasks/main.yml#L108 "§doc knockd.cleanup") · [knockd before SSH closes](tasks/main.yml#L101 "§doc knockd.order") · [turning it off](tasks/main.yml#L224 "§doc knockd.disable")
 - **knockd's configuration**, `templates/knockd.conf.j2`: [the open sequence](templates/knockd.conf.j2#L35 "§doc knockd.sequence") · [auto-close](templates/knockd.conf.j2#L46 "§doc knockd.autoclose") · [the close sequence](templates/knockd.conf.j2#L70 "§doc knockd.close-sequence")
 - **Tests:** the `knockd` Molecule scenario ([molecule/README.md](../../molecule/README.md#moleculeknockd--ssh-opened-by-a-knock-and-closed-again-knockd-role)) knocks from a second container and connects to SSH.
 
