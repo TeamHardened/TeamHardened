@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-02
+
+- **Fixed: a run on a slow host could stop while adding up its disk space** ("object of type 'dict' has no attribute 'size_total'"). Ansible reads each file system's size with a time limit, and on a slow host it can give up on one, which then has no size. Such a file system now counts as unknown in the resource check instead of stopping the run.
+
 ## 2026-12-01
 
 - **The WAF runs BunkerWeb 1.6.18 (nginx 1.30.7), and the monitoring server Prometheus 3.16.0, Alertmanager 0.35.1 and Grafana 13.3.2.** BunkerWeb 1.6.15's nginx 1.30.5 had the critical HTTP/2 flaws CVE-2026-123007 and CVE-2026-123633, HTTP/3 flaws (BunkerWeb serves HTTP/3 by default) and 12 more, found largely with AI tools in 2026; 1.6.18 also brings OpenSSL 3.5.9 and about thirty fixes of BunkerWeb's own. Grafana 13.3.2 fixes 9 CVEs; Prometheus and Alertmanager are built with Go fixes for `net/http`, `crypto/tls` and HTTP/2, and distrust the compromised eMudhra certificates. Alertmanager no longer sends CORS headers. Redis (Kubernetes WAF) is 8.12.0. The WAF's MariaDB is pinned to the exact release 11.8.9, not the `11.8` series tag, whose digest pin held an old patch release. BunkerWeb now numbers its own ModSecurity rules 9800000 to 9899999: custom exclusions keep below 9800000. Run the playbook: it deploys the new images (on Compose hosts the WAF's update timer restarts it, with rollback).

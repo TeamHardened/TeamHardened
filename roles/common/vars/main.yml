@@ -215,8 +215,11 @@ dns_containers_via_host: >-
 host_disk_used_mb: >-
   {%- set seen = [] -%}
   {%- set used = namespace(mb=0) -%}
+  {#- A mount without sizes (its facts timed out, on a slow host) counts as
+      nothing rather than failing every role that reads this. -#}
   {%- for m in ansible_facts.mounts | default([])
-        if m.fstype in ['ext2', 'ext3', 'ext4', 'xfs', 'btrfs'] and m.device not in seen -%}
+        if m.fstype in ['ext2', 'ext3', 'ext4', 'xfs', 'btrfs'] and m.device not in seen
+           and m.size_total is defined and m.size_available is defined -%}
     {%- set _ = seen.append(m.device) -%}
     {%- set used.mb = used.mb + (m.size_total - m.size_available) / 1048576 -%}
   {%- endfor -%}

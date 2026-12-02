@@ -99,8 +99,12 @@
     _host_disk_total_mb: >-
       {%- set seen = [] -%}
       {%- set total = namespace(mb=0) -%}
+      {#- A mount whose size Ansible could not read in time (its mount facts
+          time out per mount, on a slow host) has no size_total: it counts
+          as nothing rather than failing the run. -#}
       {%- for m in ansible_facts.mounts | default([])
-            if m.fstype in ['ext2', 'ext3', 'ext4', 'xfs', 'btrfs'] and m.device not in seen -%}
+            if m.fstype in ['ext2', 'ext3', 'ext4', 'xfs', 'btrfs'] and m.device not in seen
+               and m.size_total is defined -%}
         {%- set _ = seen.append(m.device) -%}
         {%- set total.mb = total.mb + m.size_total / 1048576 -%}
       {%- endfor -%}
