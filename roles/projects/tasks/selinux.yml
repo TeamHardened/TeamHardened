@@ -56,8 +56,11 @@
              | list)
       changed_when: true
 
-    # -R: the whole tree; -v prints each file it relabels, so the task
-    # reports a change only when one was needed.
+    # -R: the whole tree; -v prints "Relabeled <file>" for each file it
+    # relabels, so the task reports a change only when one was needed. It
+    # also prints "not reset as customized by admin" for a file whose type
+    # is right but whose SELinux user differs (unconfined_u, from the
+    # session that created it), which the targeted policy ignores: no change.
     - name: Apply the labels to the files already there
       ansible.builtin.command:
         argv: >-
@@ -66,4 +69,4 @@
                 | map('regex_replace', '^', projects_accounts_home ~ '/')
                 | map('regex_replace', '$', '/' ~ projects_secrets_subdir) | list) }}
       register: _projects_restorecon
-      changed_when: _projects_restorecon.stdout | length > 0
+      changed_when: _projects_restorecon.stdout is search('^Relabeled ', multiline=true)

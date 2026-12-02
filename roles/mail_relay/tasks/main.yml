@@ -321,7 +321,7 @@
         set -eu
         restorecon -R -v "$(postconf -h data_directory)" "$(postconf -h queue_directory)"
       register: _postfix_restorecon
-      changed_when: _postfix_restorecon.stdout | length > 0
+      changed_when: _postfix_restorecon.stdout is search('^Relabeled ', multiline=true)
       when:
         - not ansible_check_mode
         - ansible_facts.selinux.status | default('disabled') == 'enabled'

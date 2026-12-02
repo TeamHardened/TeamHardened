@@ -240,8 +240,10 @@
   loop_control:
     label: "{{ item.name }}"
 
-# -R: the directories and any secret already in them; -v prints each file it
-# relabels, so the task reports a change only when one was needed.
+# -R: the directories and any secret already in them; -v prints "Relabeled
+# <file>" for each file it relabels, so the task reports a change only when
+# one was needed (its other notes, "not reset as customized by admin", are
+# not changes).
 - name: Apply the label to the TOTP directories (SELinux)
   ansible.builtin.command:
     argv: >-
@@ -252,7 +254,7 @@
            | map('extract', ansible_facts.getent_passwd, 4)
            | map('regex_replace', '$', '/' ~ ssh_totp_dir) | list }}
   register: _ssh_totp_restorecon
-  changed_when: _ssh_totp_restorecon.stdout | length > 0
+  changed_when: _ssh_totp_restorecon.stdout is search('^Relabeled ', multiline=true)
   when:
     - ansible_facts.selinux.status | default('disabled') == 'enabled'
     - admin_users | length > 0
