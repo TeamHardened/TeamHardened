@@ -81,4 +81,9 @@ log_rotate_keep: 52 # 52 weekly rotations = 1 year (satisfies PCI-DSS 10.7)
 # files of this size; the year of history stays for normal volumes. auditd
 # rotates its own log (auditd_conf), the journal sizes itself (10% of the
 # disk, systemd's default), sudo's recordings: sudo_io_max_mb (users role).
+# Every rule that uses it also sets `dateformat -%Y%m%d-%s`: RHEL and
+# openSUSE name archives by date (dateext), and a second rotation on the same
+# day would find messages-<date> taken and skip, leaving the log to grow
+# until midnight. The seconds make every name unique. (Debian and Ubuntu
+# number their archives and ignore the setting.)
 log_rotate_max_size_mb: 100

@@ -89,6 +89,7 @@
           weekly
           rotate 12
           maxsize {{ log_rotate_max_size_mb | default(100) }}M
+          dateformat -%Y%m%d-%s
           compress
           missingok
           notifempty

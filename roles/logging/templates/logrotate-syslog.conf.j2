@@ -35,7 +35,11 @@
 {
     {{ log_rotate_frequency }}
     rotate {{ log_rotate_keep }}
+    # Rotated early past this size, as often as hourly; the seconds in the
+    # archive name let that happen more than once a day where archives are
+    # named by date (RHEL, openSUSE), so a flood cannot grow the log all day.
     maxsize {{ log_rotate_max_size_mb | default(100) }}M
+    dateformat -%Y%m%d-%s
     # gzip (xz on openSUSE, set in its logrotate.conf) every archive but the
     # newest, which stays plain text for a quick look without decompressing.
     compress

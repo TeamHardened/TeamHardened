@@ -206,6 +206,7 @@
           {{ log_rotate_frequency | default('weekly') }}
           rotate {{ log_rotate_keep | default(52) }}
           maxsize {{ log_rotate_max_size_mb | default(100) }}M
+          dateformat -%Y%m%d-%s
           compress
           delaycompress
           missingok
