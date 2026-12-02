@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-12-02
 
+- **Rocky, AlmaLinux and openSUSE Podman hosts use Docker Compose v5.8.0.** The v2 line, pinned at v2.40.3, no longer gets Go or containerd security fixes.
 - **Fixed: a run on a slow host could stop while adding up its disk space** ("object of type 'dict' has no attribute 'size_total'"). Ansible reads each file system's size with a time limit, and on a slow host it can give up on one, which then has no size. Such a file system now counts as unknown in the resource check instead of stopping the run.
 
 ## 2026-12-01

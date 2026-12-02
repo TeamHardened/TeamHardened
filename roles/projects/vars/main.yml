@@ -54,7 +54,7 @@ projects_volumes_subdir:
   podman: .local/share/containers/storage/volumes
   docker: .local/share/docker/volumes
 
-# Podman engine: docker-compose (the Compose v2 CLI) talks to each
+# Podman engine: docker-compose (the Compose CLI) talks to each
 # account's own Podman API socket. Where it comes from (Phase 0 of docs/design/podman-plan.md):
 #   Debian 13    — package docker-compose; pulls in only the Docker *client*.
 #   Ubuntu 26.04 — package docker-compose-v2, installed WITHOUT recommended
@@ -80,10 +80,12 @@ projects_docker_compose_bin_path:
   RedHat: /usr/libexec/docker/cli-plugins/docker-compose
   Suse: /usr/lib/docker/cli-plugins/docker-compose
 # renovate: datasource=github-releases depName=docker/compose extractVersion=^(?<version>v.+)$
-projects_compose_release: v2.40.3
+projects_compose_release: v5.8.0
+# From the release's checksums.txt (equal to the digests GitHub reports for
+# its docker-compose-linux-x86_64 and -aarch64 assets).
 projects_compose_sha256:
-  x86_64: dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372
-  aarch64: d26373b19e89160546d15407516cc59f453030d9bc5b43ba7faf16f7b4980137
+  x86_64: b8840f5008c447f41fce0a57ae3adeab42c89b1eb6e6012524bcabbfb4ffbaf6
+  aarch64: 1a9c918b2fb49b9c87f0018c64b5abd0d30715155e98dc939779fbaee6c414d3
 
 # Fixed paths (projectctl.py reads them from projects.json)
 projects_config_dir: /etc/projects
