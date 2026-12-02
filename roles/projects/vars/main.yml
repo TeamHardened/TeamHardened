@@ -99,7 +99,6 @@ projects_log_file: /var/log/project-updates.log
 
 # Shared accounts
 projects_pull_account: ct-pull
-projects_images_group: ct-images
 projects_subid_count: 65536 # IDs per account: a container can use UIDs 0–65535
 
 # Marker in the GECOS field of every account this role creates. Removal

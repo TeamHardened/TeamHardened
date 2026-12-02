@@ -19,6 +19,11 @@ docker_rootful: >-
 projects_engine: >-
   {{ container_platform if container_platform in ['podman', 'docker'] else 'none' }}
 
+# The group every project account belongs to (fixed): it may read the
+# shared image archives (projects role), and sudo starts commands run as
+# any of its members in that account's home (users role, sudoers).
+projects_images_group: ct-images
+
 # The entries this host runs (derived; do not set it): on Compose hosts those
 # with a repo (a Git URL, or a sample in this playbook), on Kubernetes nodes
 # those with a kubernetes: section.

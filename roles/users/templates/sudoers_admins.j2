@@ -71,6 +71,14 @@ Defaults!USERS_FIRST_PASSWORD    !log_input, !log_output
 {%     endif -%}
 {%   endfor -%}
 {% endfor -%}
+{% if projects_engine != 'none' %}
+# Any command run as a project's account (every one is in the group
+# {{ projects_images_group }}), by a project-admin or a superuser, starts in that account's home: a rootless
+# engine cannot run from a directory the account cannot enter, such as the
+# admin's own private home ("cannot chdir"). always_set_home: the docker CLI
+# finds the account's own socket through ~/.docker (projects role).
+Defaults>%{{ projects_images_group }}    runcwd=~, always_set_home
+{% endif %}
 {% if _pa_seen | length > 0 %}
 
 # =========================================================================
@@ -103,10 +111,7 @@ Defaults:{{ username }}    log_host
     account ct-<project>, on rootless Podman or its own rootless dockerd, so
     full engine control of THAT account is safe: it reaches that project's
     containers, images, volumes and secrets, and nothing else (no root, no
-    other project). runcwd=~ starts the command in the account's home: a
-    rootless engine cannot run from a directory the account cannot enter,
-    such as the admin's own home. always_set_home: the docker CLI finds the
-    account's own socket through ~/.docker (projects role, dockerd.yml). #}
+    other project). #}
 
 # `sudo -u ct-<project> {{ projects_engine | default('podman') }} ...` (ps, exec, inspect, ...)
 # for assigned projects, starting/stopping the project unit,
@@ -121,9 +126,6 @@ Defaults:{{ username }}    log_host
 # `sudo waf-unban <project> <address>` to lift a ban on its own site (the
 # helper accepts exactly one IP address after the project, nothing else).
 {% for project in users_projects_with_admins | default([]) -%}
-{%   if project.project_admins | default([]) | select('in', _pa_names) | list | length > 0 %}
-Defaults>ct-{{ project.name }}    runcwd=~, always_set_home
-{%   endif -%}
 {%   for username in project.project_admins | default([]) -%}
 {%     if username in _pa_names %}
 {{ username }}    ALL=(ct-{{ project.name }}) NOPASSWD: /usr/bin/{{ projects_engine | default('podman') }}

@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-12-02
 
+- **Fixed: `sudo -u ct-<project> podman …` failed from an admin's home** ("cannot chdir") for a project without project-admins, the WAF among them: the engine, running as the project's account, cannot enter the admin's private home. Every command run as a project account now starts in that account's home, for superusers and project-admins alike.
 - **Fixed: on Rocky Linux and openSUSE a log rotated for its size once a day at most.** Their archives are named by date (`messages-20261202`), so a log that passed `log_rotate_max_size_mb` again the same day found that name taken: logrotate skipped it, the log grew until midnight (300 MB in testing), and the playbook's logrotate check failed the run. Every rule the playbook writes now adds the time (`messages-20261202-1796244572`).
 - **Fixed: on openSUSE, a run failed at once when another zypper was running** ("System management is locked by the application with pid …"): the daily security patch run or the vendor updater may hold zypper's lock when a run starts. `playbook.yml` and `emergency-patch.yml` now wait up to 10 minutes for it (`ZYPP_LOCK_TIMEOUT`).
 - **Rocky, AlmaLinux and openSUSE Podman hosts use Docker Compose v5.8.0.** The v2 line, pinned at v2.40.3, no longer gets Go or containerd security fixes.
