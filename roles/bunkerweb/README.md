@@ -56,11 +56,11 @@ The project's account is described in [projects](../projects/README.md). With a 
 | OWASP Top 10 (SQLi, XSS, RCE, path traversal, …) | ModSecurity + the OWASP Core Rule Set inspect every request ([global WAF settings](vars/main.yml#L92 "§doc bw.global-settings")) |
 | Application-layer floods, scanners, bots | rate limits, bad-behaviour bans and the JavaScript challenge (same settings) |
 | Known malicious IPs | the CrowdSec community feed (optional) |
-| Scanners probing by IP address | only [known host names](templates/waf-compose.yml.j2#L99 "§doc bw.compose-sites") are served |
+| Scanners probing by IP address | only [known host names](templates/waf-compose.yml.j2#L106 "§doc bw.compose-sites") are served |
 | A project reached around the WAF | upstreams on `127.0.0.1` only, and the firewall lets only the WAF connect ([the WAF project](../projects/tasks/waf.yml#L17 "§doc bw.project")) |
 | A project claiming another's host name | host names come from the inventory, and [each belongs to one site](tasks/sites.yml#L32 "§doc bw.site-checks") |
 | A compromised WAF taking over the host | no container-engine socket, every capability dropped, `no-new-privileges` ([the WAF container](templates/waf-compose.yml.j2#L44 "§doc bw.compose-waf")); an unprivileged account that reaches only its upstreams on loopback |
-| A stolen database password reaching the database | [MariaDB has no network at all](templates/waf-compose.yml.j2#L168 "§doc bw.compose-mariadb") |
+| A stolen database password reaching the database | [MariaDB has no network at all](templates/waf-compose.yml.j2#L175 "§doc bw.compose-mariadb") |
 | One container's leak exposing every secret | [one secrets file per container](tasks/settings.yml#L88 "§doc bw.secrets") |
 | A compromised WAF reading the cluster's Secrets (Kubernetes) | no Ingress controller, [the chart's ClusterRole deleted](templates/k8s-kustomization.yaml.j2#L39 "§doc bw.k8s-clusterrole"), [no API token in any pod](templates/k8s-kustomization.yaml.j2#L57 "§doc bw.k8s-tokens") |
 | A compromised WAF pod moving through the cluster (Kubernetes) | [NetworkPolicies](templates/k8s-network-policies.yaml.j2#L23 "§doc bw.k8s-netpol"): each component reaches only what it needs |
@@ -126,7 +126,7 @@ BunkerWeb can send two kinds of data to its makers (`api.bunkerweb.io`), each wi
 
 ### The database
 
-BunkerWeb keeps its settings and the admin UI's accounts in a database. The default, `mariadb`, is a MariaDB container next to the WAF [with no network at all](templates/waf-compose.yml.j2#L168 "§doc bw.compose-mariadb"): it talks to the scheduler and the UI through a Unix socket that only they mount, so nothing can connect to it and it cannot connect anywhere. `sqlite` keeps a file instead (no admin UI); `external` uses an existing server over verified TLS. With `mariadb` the WAF needs no vault value: unless `vault_bunkerweb_db_password` sets one, [the password is generated on the host](tasks/db_password.yml#L2 "§doc bw.db-password") once and kept root-only, and Let's Encrypt's contact address is the first active superuser's email unless `vault_bunkerweb_le_email` sets another. The three choices and their settings are explained [in the deployment's settings.yml](../common/defaults/main/waf.yml#L144 "§doc bw.database-settings"); the role [checks them](tasks/validate.yml#L7 "§doc bw.validate") before deploying anything.
+BunkerWeb keeps its settings and the admin UI's accounts in a database. The default, `mariadb`, is a MariaDB container next to the WAF [with no network at all](templates/waf-compose.yml.j2#L175 "§doc bw.compose-mariadb"): it talks to the scheduler and the UI through a Unix socket that only they mount, so nothing can connect to it and it cannot connect anywhere. `sqlite` keeps a file instead (no admin UI); `external` uses an existing server over verified TLS. With `mariadb` the WAF needs no vault value: unless `vault_bunkerweb_db_password` sets one, [the password is generated on the host](tasks/db_password.yml#L2 "§doc bw.db-password") once and kept root-only, and Let's Encrypt's contact address is the first active superuser's email unless `vault_bunkerweb_le_email` sets another. The three choices and their settings are explained [in the deployment's settings.yml](../common/defaults/main/waf.yml#L144 "§doc bw.database-settings"); the role [checks them](tasks/validate.yml#L7 "§doc bw.validate") before deploying anything.
 
 
 ### The admin UI
@@ -298,6 +298,28 @@ For a new site, the WAF can first only log what it would block: `MODSECURITY_SEC
 
 Point each hostname's tunnel route at `http://localhost:80` in the Cloudflare dashboard ([cloudflared role](../cloudflared/README.md#routing-is-configured-in-the-cloudflare-dashboard)). The firewall's local redirect delivers it to the WAF. BunkerWeb trusts the `CF-Connecting-IP` header (the real visitor) only from loopback and the host's own addresses. A route pointed straight at a project's port can't reach it: the upstream guard refuses cloudflared's account.
 
+### When the WAF does not start, or every site answers 503
+
+The WAF's two databases are each set up once, on the WAF's first start, and neither repairs a setup that was cut short (a stop, a power cut, the host running out of memory). Both show the same way: the project never starts, or every site keeps answering "503 Service Unavailable" (normal only for a minute or two after a start, while the scheduler has not yet given the WAF its configuration). Two logs tell them apart:
+
+```bash
+sudo journalctl CONTAINER_NAME=bunkerweb-bw-scheduler-1 -n 30
+sudo journalctl -u project-bunkerweb -n 30
+```
+
+- **The scheduler logs `Failed to retrieve database version`, over and over:** it was killed while it created its tables, which now lack the row that says which version they are. The compose file gives the scheduler two minutes to stop for that reason ([the scheduler](templates/waf-compose.yml.j2#L84 "§doc bw.compose-scheduler")).
+- **The project fails with `container bunkerweb-bw-db-1 is unhealthy`** (or `exited (1)` after `Unable to start server` in `sudo journalctl CONTAINER_NAME=bunkerweb-bw-db-1`): MariaDB was stopped before it created its accounts. It starts on the files it had written, without the WAF's database or the account its health check uses.
+
+The database holds nothing the playbook cannot write again (the settings come from the compose file; certificates live in `bunkerweb_bw-storage`), so start it afresh:
+
+```bash
+sudo systemctl stop project-bunkerweb
+sudo -u ct-bunkerweb podman volume rm bunkerweb_bw-db     # the managed MariaDB (default)
+sudo systemctl start project-bunkerweb
+```
+
+With `bunkerweb_database: sqlite`, remove `lib/db.sqlite3` from the `bunkerweb_bw-storage` volume instead; with `external`, empty its database. On rootless Docker, `docker` replaces `podman`.
+
 ### Upgrading BunkerWeb
 
 Versions are pinned, image by image, with their digests: [vars/main.yml](vars/main.yml) and `ci/image-digests.lock`. To upgrade:
@@ -319,7 +341,7 @@ Every setting and implementation detail is explained where it is set.
 
 - **Settings you change:** [turning the WAF on, and Kubernetes sites](../common/defaults/main/waf.yml#L6 "§doc bw.feature"); [WAF tuning](../common/defaults/main/waf.yml#L24 "§doc bw.settings"), [data sent out](../common/defaults/main/waf.yml#L103 "§doc bw.data-out"), [the database](../common/defaults/main/waf.yml#L144 "§doc bw.database-settings"), [the admin UI](defaults/main.yml#L10 "§doc bw.ui-settings") and [Kubernetes options](defaults/main.yml#L38 "§doc bw.k8s-settings"); [the secrets](../../vault/secrets.yml.example#L169 "§doc bw.vault") (`secrets.yml`); sites in each project's `waf:` section (above).
 - **What becomes a BunkerWeb setting:** [the global settings, from `bunkerweb_settings`](vars/main.yml#L92 "§doc bw.global-settings"), [checked](tasks/validate.yml#L100 "§doc bw.settings-checks") for what the playbook sets itself.
-- **The Compose project** (Compose hosts), `templates/waf-compose.yml.j2`: [the WAF](templates/waf-compose.yml.j2#L44 "§doc bw.compose-waf") · [the scheduler](templates/waf-compose.yml.j2#L84 "§doc bw.compose-scheduler") · [sites](templates/waf-compose.yml.j2#L99 "§doc bw.compose-sites") · [global settings](templates/waf-compose.yml.j2#L128 "§doc bw.compose-settings") · [Cloudflare real addresses](templates/waf-compose.yml.j2#L136 "§doc bw.compose-cloudflare") · [MariaDB](templates/waf-compose.yml.j2#L168 "§doc bw.compose-mariadb") · [the UI](templates/waf-compose.yml.j2#L195 "§doc bw.compose-ui")
+- **The Compose project** (Compose hosts), `templates/waf-compose.yml.j2`: [the WAF](templates/waf-compose.yml.j2#L44 "§doc bw.compose-waf") · [the scheduler](templates/waf-compose.yml.j2#L84 "§doc bw.compose-scheduler") · [sites](templates/waf-compose.yml.j2#L106 "§doc bw.compose-sites") · [global settings](templates/waf-compose.yml.j2#L135 "§doc bw.compose-settings") · [Cloudflare real addresses](templates/waf-compose.yml.j2#L143 "§doc bw.compose-cloudflare") · [MariaDB](templates/waf-compose.yml.j2#L175 "§doc bw.compose-mariadb") · [the UI](templates/waf-compose.yml.j2#L202 "§doc bw.compose-ui")
 - **The tasks:** [site checks](tasks/sites.yml#L32 "§doc bw.site-checks") · [database, UI and secret checks](tasks/validate.yml#L7 "§doc bw.validate") · [secrets per container](tasks/settings.yml#L88 "§doc bw.secrets") · [Compose hosts: the WAF project](../projects/tasks/waf.yml#L17 "§doc bw.project")
 - **Kubernetes:** [chart values](templates/k8s-values.yaml.j2#L27 "§doc bw.k8s-values") · [hostPorts](templates/k8s-kustomization.yaml.j2#L11 "§doc bw.k8s-hostports") · [ClusterRole](templates/k8s-kustomization.yaml.j2#L39 "§doc bw.k8s-clusterrole") · [API tokens](templates/k8s-kustomization.yaml.j2#L57 "§doc bw.k8s-tokens") · [unprivileged Redis and MariaDB](templates/k8s-kustomization.yaml.j2#L71 "§doc bw.k8s-unprivileged") · [NetworkPolicies](templates/k8s-network-policies.yaml.j2#L23 "§doc bw.k8s-netpol") · [Pod Security](templates/k8s-namespace.yaml.j2#L15 "§doc bw.k8s-podsecurity") · [which cluster](tasks/k8s_install.yml#L125 "§doc bw.k8s-kubeconfig") · [secrets](tasks/k8s_install.yml#L210 "§doc bw.k8s-secrets") · [install and upgrade](tasks/k8s_install.yml#L327 "§doc bw.k8s-upgrade")
 - **Versions:** [images, pinned by digest](vars/main.yml#L24 "§doc bw.images") · [the Helm chart, pinned by SHA-256](vars/main.yml#L73 "§doc bw.chart")

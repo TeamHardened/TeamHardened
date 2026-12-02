@@ -90,6 +90,13 @@ services:
 {% if bunkerweb_database == 'mariadb' %}
       bw-db: { condition: service_healthy }
 {% endif %}
+    # A stop waits for the scheduler to finish writing ("Waiting for the
+    # changes to be applied before stopping"), not the engine's default 10
+    # seconds. Killed while it creates its database on a first start, it
+    # leaves the tables without their version row, and every later start
+    # fails ("Failed to retrieve database version"), so the WAF never gets
+    # its configuration and answers 503. It usually stops in seconds.
+    stop_grace_period: 2m
     env_file: [scheduler.env]
     environment:
       TZ: "{{ server_timezone | default('UTC') }}"  # the host's zone, as every log and alert uses
