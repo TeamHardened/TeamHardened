@@ -24,11 +24,11 @@ driver:
 platforms:
   # Headscale, the self-hosted Tailscale coordination server (BSD-3-Clause).
   # Distroless: no shell or Python, so Ansible never connects to it; its CLI
-  # runs through `docker exec` from the controller. Release 0.29.4
-  # (2026-09-23), pinned by digest.
+  # runs through `docker exec` from the controller. Release 0.29.7
+  # (2026-10-30, a security release), pinned by digest.
   - name: headscale
     groups: [headscale]
-    image: "headscale/headscale:0.29.4@sha256:8833f828b414c0907b7e5c71da76473216fe17cce0818a166b536ec552c0903f"
+    image: "headscale/headscale:0.29.7@sha256:11f81665e842809db9fe3006a38c56a66e968baa5abd4bac498e86445572b970"
     pre_build_image: true
     command: serve
     tmpfs:

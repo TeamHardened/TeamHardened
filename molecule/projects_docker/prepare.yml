@@ -105,10 +105,10 @@
               # bw-autoconf's engine socket would be refused if they were
               # checked; probe's dependency on bunkerweb is dropped.
               bunkerweb:
-                image: docker.io/bunkerity/bunkerweb:1.6.15
+                image: docker.io/bunkerity/bunkerweb:1.6.18
                 ports: ["80:8080", "443:8443"]
               bw-autoconf:
-                image: docker.io/bunkerity/bunkerweb-autoconf:1.6.15
+                image: docker.io/bunkerity/bunkerweb-autoconf:1.6.18
                 volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
                 depends_on: [bunkerweb]
         # This host's addition (compose_file lists both): the WAF's upstream,

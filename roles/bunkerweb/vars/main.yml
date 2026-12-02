@@ -17,22 +17,24 @@
 # both files together. The CI "Trivy CVE scan" jobs scan the same tags.
 #
 # MariaDB: the 11.8 LTS series (supported until 2028), used only with
-# bunkerweb_database: mariadb. Its publisher does not sign Docker Hub images
+# bunkerweb_database: mariadb. An exact release, not the series' tag "11.8",
+# which moves to each new patch release: its pinned digest would hold an
+# old one, and the digest check would fail at every release. Its publisher does not sign Docker Hub images
 # with cosign either; the digest pin is the protection.
 # §doc bw.images — Pinned images
 bunkerweb_images:
   bunkerweb:
-    image: "bunkerity/bunkerweb:1.6.15"
+    image: "bunkerity/bunkerweb:1.6.18"
   scheduler:
-    image: "bunkerity/bunkerweb-scheduler:1.6.15"
+    image: "bunkerity/bunkerweb-scheduler:1.6.18"
   ui:
-    image: "bunkerity/bunkerweb-ui:1.6.15"
+    image: "bunkerity/bunkerweb-ui:1.6.18"
   mariadb:
-    image: "mariadb:11.8"
+    image: "mariadb:11.8.9"
   # Redis: Kubernetes only (container_platform: kubernetes), where several
   # BunkerWeb pods share bans, rate-limit counters and sessions through it.
   redis:
-    image: "redis:8.10.2-alpine"
+    image: "redis:8.12.0-alpine"
 
 bunkerweb_image_lockfile: "{{ role_path }}/../../ci/image-digests.lock"
 

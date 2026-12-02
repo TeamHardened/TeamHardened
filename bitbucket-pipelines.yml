@@ -714,7 +714,7 @@ pipelines:
       # =====================================================================
 
       # ---------------------------------------------------------------------
-      # Trivy CVE scan: bunkerity/bunkerweb:1.6.15
+      # Trivy CVE scan: bunkerity/bunkerweb:1.6.18
       #
       # Scans pinned container images used by this playbook for CRITICAL and
       # HIGH severity CVEs using Aqua Security's Trivy scanner.
@@ -724,7 +724,7 @@ pipelines:
       # pipeline artifact for review.
       # ---------------------------------------------------------------------
       - step:
-          name: "Trivy CVE scan: bunkerity/bunkerweb:1.6.15"
+          name: "Trivy CVE scan: bunkerity/bunkerweb:1.6.18"
           image: aquasec/trivy:0.75.0
           condition:
             changesets:
@@ -741,7 +741,7 @@ pipelines:
             # NOTE: GitHub Actions uploads SARIF to the Security tab for
             # centralised visibility. Bitbucket does not have a SARIF
             # equivalent, so results are saved as a plain text table artifact.
-            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-results.txt bunkerity/bunkerweb:1.6.15
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-results.txt bunkerity/bunkerweb:1.6.18
             - cat trivy-results.txt
           artifacts:
             - trivy-results.txt
@@ -759,11 +759,11 @@ pipelines:
                 - "roles/monitoring_server/**"
                 - "ci/image-digests.lock"
           script:
-            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-prometheus.txt prom/prometheus:v3.15.0-distroless
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-prometheus.txt prom/prometheus:v3.16.0-distroless
             - cat trivy-prometheus.txt
-            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-alertmanager.txt prom/alertmanager:v0.34.1
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-alertmanager.txt prom/alertmanager:v0.35.1
             - cat trivy-alertmanager.txt
-            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-grafana.txt grafana/grafana:13.2.3
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-grafana.txt grafana/grafana:13.3.2
             - cat trivy-grafana.txt
           artifacts:
             - trivy-*.txt
@@ -901,10 +901,10 @@ pipelines:
             - ci/check-image-digests.sh check
 
       - step:
-          name: "Trivy CVE scan: bunkerity/bunkerweb:1.6.15"
+          name: "Trivy CVE scan: bunkerity/bunkerweb:1.6.18"
           image: aquasec/trivy:0.75.0
           script:
-            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-results.txt bunkerity/bunkerweb:1.6.15
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-results.txt bunkerity/bunkerweb:1.6.18
             - cat trivy-results.txt
           artifacts:
             - trivy-results.txt
@@ -913,11 +913,11 @@ pipelines:
           name: "Trivy CVE scan: monitoring_server images"
           image: aquasec/trivy:0.75.0
           script:
-            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-prometheus.txt prom/prometheus:v3.15.0-distroless
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-prometheus.txt prom/prometheus:v3.16.0-distroless
             - cat trivy-prometheus.txt
-            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-alertmanager.txt prom/alertmanager:v0.34.1
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-alertmanager.txt prom/alertmanager:v0.35.1
             - cat trivy-alertmanager.txt
-            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-grafana.txt grafana/grafana:13.2.3
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-grafana.txt grafana/grafana:13.3.2
             - cat trivy-grafana.txt
           artifacts:
             - trivy-*.txt

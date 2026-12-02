@@ -32,11 +32,11 @@
 # plugins, including Prometheus, which would then have to be downloaded.
 monitoring_server_images:
   prometheus:
-    image: "prom/prometheus:v3.15.0-distroless"
+    image: "prom/prometheus:v3.16.0-distroless"
   alertmanager:
-    image: "prom/alertmanager:v0.34.1"
+    image: "prom/alertmanager:v0.35.1"
   grafana:
-    image: "grafana/grafana:13.2.3"
+    image: "grafana/grafana:13.3.2"
 
 # The digest lockfile the image references are pinned from (see above).
 monitoring_server_image_lockfile: "{{ role_path }}/../../ci/image-digests.lock"
