@@ -25,8 +25,11 @@
 #     cannot set them inside a container image build
 #   * /var/lib/project-accounts is an anonymous volume: the accounts'
 #     overlay image stores cannot stack on the outer container's overlay
-#     filesystem. `molecule destroy` leaves these volumes behind; remove
-#     them afterwards on a workstation (`docker volume prune`)
+#     filesystem. /var/tmp likewise: Podman 6 builds through an overlay
+#     whose writable layer is there ("mounting an overlay over build
+#     context directory ... invalid argument" on the container's overlay).
+#     `molecule destroy` leaves these volumes behind; remove them
+#     afterwards on a workstation (`docker volume prune`)
 #
 # Needs internet access (packages, busybox/alpine and BunkerWeb images, the
 # pinned docker-compose binary on Rocky) and ~4 GB of free disk.
@@ -63,6 +66,7 @@ platforms:
     # ct-bunkerweb) are too large for a RAM-backed tmpfs.
     volumes:
       - /var/lib/project-accounts
+      - /var/tmp
 
   - name: podman-rockylinux10
     image: "geerlingguy/docker-rockylinux10-ansible:latest"
@@ -84,6 +88,7 @@ platforms:
     # ct-bunkerweb) are too large for a RAM-backed tmpfs.
     volumes:
       - /var/lib/project-accounts
+      - /var/tmp
 
 provisioner:
   name: ansible

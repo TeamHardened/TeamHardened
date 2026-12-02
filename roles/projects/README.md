@@ -337,7 +337,7 @@ A fresh host with the other engine, with the data restored there, works the same
 |---|---|---|---|
 | Debian 13 | 5.4 | distribution package | Docker CE from Docker's repository |
 | Ubuntu 26.04 | 5.7 | distribution package `docker-compose-v2`, without recommended packages (they would add the Docker engine) | Docker CE from Docker's repository |
-| Rocky Linux 10 | 5.8 | upstream release, pinned and SHA-256-checked | Docker CE from Docker's repository |
+| Rocky Linux 10 | 6.1 (10.3) | upstream release, pinned and SHA-256-checked | Docker CE from Docker's repository |
 | openSUSE Leap 16 | 5.4 | upstream release, pinned and SHA-256-checked | the distribution's `docker`, `docker-rootless-extras` and `docker-compose` |
 
 On Leap the role restores the CPU and memory controls SUSE withholds from user managers, for either engine.
