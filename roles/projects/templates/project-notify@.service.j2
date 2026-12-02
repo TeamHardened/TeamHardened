@@ -1,33 +1,12 @@
-# Triggered via OnFailure= when a project-<name>.service fails (the same
-# unit, under the same name, exists on Docker hosts).
-# Raises the last 50 journal lines as an alert to the global alert email and to the
-# project's project-admins.
+# Triggered via OnFailure= when a project-<name>.service (or the monitoring
+# server's unit) fails. /usr/local/sbin/project-notify raises the alert, to
+# the global alert address and the project's project-admins, once for a
+# failure that lasts rather than once per retry.
 # Managed by Ansible (projects role) — do not edit manually.
-#
-# Both are raised with host-alert (base role): recorded in syslog, then
-# emailed and forwarded off-host.
-# (%% and $$ are systemd's escapes for a literal % and $: systemd
-# expands $VAR and ${VAR} in ExecStart= itself, before bash runs, so an
-# unescaped ${PROJECT} arrived as an empty string.)
 
 [Unit]
 Description=Notify on project service failure (%i)
 
 [Service]
 Type=oneshot
-
-ExecStart=/bin/bash -c '\
-    UNIT="%i"; \
-    PROJECT="$${UNIT#project-}"; \
-    PROJECT="$${PROJECT%%.service}"; \
-    HOSTNAME_FQDN="{{ server_hostname }}"; \
-    SUBJECT="Service FAILED: $${PROJECT} on $${HOSTNAME_FQDN}"; \
-    BODY=$$( \
-        printf "Service project-%%s.service failed on %%s at %%s.\n\nRecent journal output:\n\n" \
-            "$$PROJECT" "$$HOSTNAME_FQDN" "$$(date)"; \
-        journalctl -u "$$UNIT" -n 50 --no-pager 2>/dev/null \
-    ); \
-    printf "%%s\n" "$$BODY" | /usr/local/sbin/host-alert --tag project \
-        --severity err --subject "$$SUBJECT" 2>/dev/null || true; \
-    printf "%%s\n" "$$BODY" | /usr/local/sbin/notify-project-admins.sh \
-        "$$PROJECT" "$$SUBJECT" err 2>/dev/null || true'
+ExecStart=/usr/local/sbin/project-notify failed %i

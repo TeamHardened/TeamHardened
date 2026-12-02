@@ -20,15 +20,30 @@ OnFailure=project-notify@%n.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart={{ projects_helper }} start {{ item.name }}
-ExecStop={{ projects_helper }} stop {{ item.name }}
+# ExecStopPost=, not ExecStop=: systemd runs it after a failed start too
+# (ExecStop= only follows a successful one). A start that fails halfway
+# leaves containers running under the account's user manager, outside this
+# unit; they are taken down with it, so what runs always matches what
+# `systemctl status` shows, and `systemctl stop` (in an incident, say)
+# always stops the whole project.
+ExecStopPost={{ projects_helper }} stop {{ item.name }}
+# A failed start is tried again: a minute later, then less and less often
+# (RestartSteps= doubles the wait in 6 steps), up to once an hour, for as
+# long as it keeps failing. A passing fault heals by itself; a lasting one
+# no longer rebuilds the project every few minutes. project-notify raises
+# one alert for it, not one per try.
 Restart=on-failure
 RestartSec=60s
+RestartSteps=6
+RestartMaxDelaySec=1h
 # First start pulls (or builds) every image. The limit is
 # projects_start_timeout_minutes, or with auto what the playbook worked out
 # for this host, partly from how long earlier starts took: each successful
 # start records its duration (/usr/local/sbin/record-duration).
 TimeoutStartSec={{ (projects_start_timeout_effective_minutes | int) * 60 }}
 ExecStartPost=-/usr/local/sbin/record-duration --unit %n project-start-{{ item.name }}
+# After failures: one alert that it runs again.
+ExecStartPost=-/usr/local/sbin/project-notify recovered %n
 SyslogIdentifier=project-{{ item.name }}
 
 [Install]

@@ -3,6 +3,15 @@
 # projects role — project units, failure notification, update and cleanup timers
 # =============================================================================
 
+# One alert per failing project, not one per retry: §doc in the template.
+- name: Deploy the failure notifier
+  ansible.builtin.template:
+    src: project-notify.j2
+    dest: /usr/local/sbin/project-notify
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Deploy the project-notify@ unit
   ansible.builtin.template:
     src: project-notify@.service.j2
@@ -105,6 +114,7 @@
           weekly
           rotate 8
           maxsize {{ log_rotate_max_size_mb | default(100) }}M
+          dateformat -%Y%m%d-%s
           compress
           delaycompress
           missingok
@@ -114,7 +124,6 @@
     owner: root
     group: root
     mode: "0644"
-          dateformat -%Y%m%d-%s
 
 - name: Apply systemd changes before starting projects
   ansible.builtin.meta: flush_handlers

@@ -13,8 +13,8 @@
 # applied by the playbook (which validates the configuration with the new
 # images before restarting anything).
 #
-# A failure is mailed to the alert address by the docker role's
-# project-notify@ unit (OnFailure=).
+# A failure is mailed to the alert address by the projects role's
+# project-notify@ unit (OnFailure=), and the first start after it says so.
 
 [Unit]
 Description=Monitoring stack (Prometheus, Alertmanager, Grafana)
@@ -30,10 +30,13 @@ RemainAfterExit=yes
 WorkingDirectory={{ monitoring_server_dir }}
 
 ExecStart=/usr/bin/docker compose -f {{ monitoring_server_dir }}/compose.yml up -d --remove-orphans
+ExecStartPost=-/usr/local/sbin/project-notify recovered %n
 ExecReload=/usr/bin/docker compose -f {{ monitoring_server_dir }}/compose.yml up -d --remove-orphans
 # `down` removes the containers and networks; the data volumes are external
-# and stay.
-ExecStop=/usr/bin/docker compose -f {{ monitoring_server_dir }}/compose.yml down
+# and stay. ExecStopPost=, not ExecStop=: it also follows a start that
+# failed halfway, so no container outlives a failed unit and `systemctl
+# stop` always stops the whole stack.
+ExecStopPost=/usr/bin/docker compose -f {{ monitoring_server_dir }}/compose.yml down
 
 TimeoutStartSec=300
 StandardOutput=journal

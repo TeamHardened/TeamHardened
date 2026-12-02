@@ -1,0 +1,83 @@
+#!/bin/bash
+# /usr/local/sbin/project-notify — Managed by Ansible (projects role).
+#
+#   project-notify failed <unit>      from project-notify@<unit>.service (OnFailure=)
+#   project-notify recovered <unit>   from the unit's ExecStartPost=
+#
+# §doc projects.failure-alerts — One alert per failing project, not one per retry
+# A project unit that fails is started again by systemd, at first a minute
+# later, then less and less often, up to once an hour (RestartSteps= in
+# project-<name>.service). A passing fault (a registry outage) heals by
+# itself that way; one a restart cannot fix (a broken database) would
+# otherwise raise the same alert on every try: 75 in a night, in testing.
+# So the first failure raises the alert (the global alert address and the
+# project's project-admins), a failure that lasts raises it again once a
+# day, and the first successful start afterwards says it recovered. The
+# state is /var/lib/project-notify/<unit>: when the failures began, the
+# last alert, and how many failures since.
+set -euo pipefail
+
+usage() { echo "usage: project-notify failed|recovered <unit>" >&2; exit 2; }
+[ $# -eq 2 ] || usage
+event=$1 unit=$2
+[[ $unit =~ ^[A-Za-z0-9@_.-]+\.service$ ]] || usage
+
+STATE_DIR=/var/lib/project-notify
+REPEAT_SECONDS={{ 24 * 3600 }}
+HOST="{{ server_hostname }}"
+project=${unit#project-}
+project=${project%.service}
+state=$STATE_DIR/$unit
+now=$(date +%s)
+
+# Both recipients: the alert path (host-alert, base role) and the project's
+# project-admins. A failed notification must not fail the unit's start.
+raise() {    # <severity> <subject>, report on stdin
+    local report
+    report=$(cat)
+    printf '%s\n' "$report" | /usr/local/sbin/host-alert --tag project \
+        --severity "$1" --subject "$2" 2>/dev/null || true
+    printf '%s\n' "$report" | /usr/local/sbin/notify-project-admins.sh \
+        "$project" "$2" "$1" 2>/dev/null || true
+}
+
+first=0 last=0 count=0
+if [ -r "$state" ]; then
+    read -r first last count < "$state" || true
+fi
+[[ "$first $last $count" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] || { first=0 last=0 count=0; }
+
+case "$event" in
+failed)
+    install -d -m 0700 "$STATE_DIR"
+    count=$((count + 1))
+    if [ "$count" -eq 1 ]; then
+        first=$now
+        subject="Service FAILED: $project on $HOST"
+    elif [ $((now - last)) -ge "$REPEAT_SECONDS" ]; then
+        subject="Service STILL FAILING: $project on $HOST ($count failures since $(date -d "@$first" '+%Y-%m-%d %H:%M'))"
+    else
+        # Already alerted: recorded in the unit's journal only.
+        echo "$unit failed again ($count failures since $(date -d "@$first" '+%Y-%m-%d %H:%M')); alerted at $(date -d "@$last" '+%H:%M'), next alert after a day"
+        printf '%s %s %s\n' "$first" "$last" "$count" > "$state"
+        exit 0
+    fi
+    printf '%s %s %s\n' "$first" "$now" "$count" > "$state"
+    {
+        printf 'Service %s failed on %s at %s' "$unit" "$HOST" "$(date)"
+        [ "$count" -gt 1 ] && printf ', %s times since %s' "$count" "$(date -d "@$first")"
+        printf '.\n\nsystemd starts it again, less and less often (up to once an hour).\n'
+        printf 'You get this alert again once a day while it keeps failing, and one\n'
+        printf 'more when it starts again. Recent journal output:\n\n'
+        journalctl -u "$unit" -n 50 --no-pager 2>/dev/null || true
+    } | raise err "$subject"
+    ;;
+recovered)
+    [ -e "$state" ] || exit 0
+    rm -f "$state"
+    printf 'Service %s started again on %s at %s, after %s failures since %s.\n' \
+        "$unit" "$HOST" "$(date)" "$count" "$(date -d "@$first")" \
+        | raise notice "Service recovered: $project on $HOST"
+    ;;
+*) usage ;;
+esac

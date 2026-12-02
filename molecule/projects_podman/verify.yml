@@ -685,6 +685,70 @@
           - "'subject=\"Service FAILED: second on ' ~ inventory_hostname ~ '.molecule.test\"' in notify.stdout"
         fail_msg: "{{ notify.stdout }}"
 
+    # A failure that lasts: systemd retries less and less often, and the
+    # notifier raises nothing more until a day has passed; the first start
+    # afterwards raises one "recovered" alert and forgets the failure.
+    - name: Fail the project again, then let it recover
+      ansible.builtin.shell: |
+        u='project-notify@project-second.service.service'
+        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        systemctl start "$u"
+        printf 'repeat alerts: %s\n' "$(journalctl -t project SYSLOG_FACILITY=19 --since "$t" --no-pager -o cat | grep -c '^ALERT id=')"
+        printf 'state: %s\n' "$(cat /var/lib/project-notify/project-second.service)"
+        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        /usr/local/sbin/project-notify recovered project-second.service
+        journalctl -t project SYSLOG_FACILITY=19 --since "$t" --no-pager -o cat | grep '^ALERT id=' || true
+        printf 'state after: %s\n' "$([ -e /var/lib/project-notify/project-second.service ] && echo kept || echo gone)"
+        printf 'backoff: %s\n' "$(systemctl show -P RestartSteps,RestartMaxDelayUSec project-second.service | paste -sd ' ')"
+      register: repeat
+      changed_when: false
+
+    - name: Assert one alert for a lasting failure, one for its recovery, and the backoff
+      ansible.builtin.assert:
+        that:
+          - "'repeat alerts: 0' in repeat.stdout"
+          - "repeat.stdout is search('state: [0-9]+ [0-9]+ 2')"
+          - "repeat.stdout is search('subject=\"Service recovered: second on ')"
+          - "repeat.stdout | regex_findall('ALERT id=') | length == 1"
+          - "'state after: gone' in repeat.stdout"
+          - "repeat.stdout is search('backoff: 6 1h')"
+        fail_msg: "{{ repeat.stdout_lines }}"
+
+    # A failed start takes the project down (ExecStopPost=): containers live
+    # under the account's user manager, outside the unit, and once outlived
+    # a failed start, so `systemctl stop` stopped nothing. A drop-in makes
+    # the start fail AFTER projectctl brought the containers up (with
+    # ExecStop= they would still run afterwards).
+    - name: Fail a start of the project after its containers are up, then start it again
+      ansible.builtin.shell: |
+        d=/run/systemd/system/project-second.service.d
+        running() { runuser -u ct-second -- sh -c 'cd / && podman ps -q' | wc -l; }
+        printf 'before: %s\n' "$(running)"
+        systemctl stop project-second.service
+        mkdir -p "$d"; printf '[Service]\nExecStartPost=/bin/false\n' > "$d/fail.conf"
+        systemctl daemon-reload
+        systemctl start project-second.service || true
+        printf 'containers were up: %s\n' "$(journalctl -u project-second.service -n 40 --no-pager -o cat | grep -c 'second started$')"
+        printf 'after failed start: %s %s\n' "$(systemctl show -P ActiveState project-second.service)" "$(running)"
+        rm -f "$d/fail.conf"; systemctl daemon-reload
+        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        systemctl start project-second.service
+        printf 'after start: %s %s\n' "$(systemctl show -P ActiveState project-second.service)" "$(running)"
+        journalctl -t project SYSLOG_FACILITY=19 --since "$t" --no-pager -o cat | grep '^ALERT id=' || true
+      register: teardown
+      changed_when: false
+
+    - name: Assert the failed start left nothing running, and the start after it everything
+      ansible.builtin.assert:
+        that:
+          - "teardown.stdout is search('before: [1-9]')"
+          - "teardown.stdout is search('containers were up: [1-9]')"
+          - "teardown.stdout is search('after failed start: (activating|failed) 0\n')"
+          - "teardown.stdout is search('after start: active [1-9]')"
+          - >-
+            teardown.stdout is search('subject="Service recovered: second on ')
+        fail_msg: "{{ teardown.stdout_lines }}"
+
 - name: Verify — CVE scanning of the projects' images (sbom_scan role)
   hosts: all
   become: true

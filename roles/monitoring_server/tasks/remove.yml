@@ -32,7 +32,7 @@
     path: /usr/bin/docker
   register: _monitoring_server_docker_bin
 
-# `systemctl stop` runs `docker compose down` (ExecStop): containers and
+# `systemctl stop` runs `docker compose down` (ExecStopPost): containers and
 # networks go, the external data volumes stay.
 - name: Stop and disable the monitoring stack and the alert bridge
   ansible.builtin.systemd:
