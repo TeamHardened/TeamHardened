@@ -82,11 +82,31 @@
 # interface) and blocks DDoS amplification vectors where the attacker spoofs the
 # victim's IP so amplified replies flood the victim.
 #
-# NOTE: Docker manages rp_filter on its own virtual bridge interfaces. The
-# effective value per interface is MAX(all, <interface>), so Docker can set
-# its bridges to 0 independently. Container networking is not affected.
+# The kernel uses the higher of "all" and the interface's own value
+# (0 off, 1 strict, 2 loose), so with "all" at 1 an interface can be made
+# looser (2) but never turned off. A root daemon's container bridge carries
+# only its containers' own addresses, which strict filtering passes.
 {{ line('net.ipv4.conf.all.rp_filter') }}
 {{ line('net.ipv4.conf.default.rp_filter') }}
+{% if sysctl_rp_filter_loose_interfaces | default([]) | length > 0 %}
+
+{# §doc base.sysctl-rp-loose — Loose reverse-path filtering on some interfaces #}
+# ⚠️  Loose reverse-path filtering on the interfaces listed in
+# sysctl_rp_filter_loose_interfaces: a packet passes if its source is
+# reachable through ANY interface, not only the one it arrived on. A host on
+# two networks with asymmetric routes (a request comes in on eth1, the reply
+# leaves through eth0's default route) needs it there, or strict filtering
+# drops that traffic silently. What it gives up: on these interfaces, a
+# packet claiming an address of another network (the backend LAN, say) is
+# no longer dropped. Keep the firewall rules on such a host scoped by
+# interface (public_ports interfaces), not by source address alone.
+# A dot in an interface name (a VLAN, eth0.100) is written as a slash here,
+# as sysctl.d(5) requires. systemd applies these lines again whenever the
+# interface appears (udev), so an interface created after boot gets them too.
+{%   for i in sysctl_rp_filter_loose_interfaces %}
+net.ipv4.conf.{{ i | replace('.', '/') }}.rp_filter = 2
+{%   endfor %}
+{% endif %}
 
 {# §doc base.sysctl-tcp — TCP and SYN floods #}
 # =============================================================================

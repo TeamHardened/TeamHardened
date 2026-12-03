@@ -186,6 +186,17 @@
   when: port_knocking_enabled | bool
   failed_when: false
 
+# The SSH rules of firewall_ssh_interfaces ("limit in on eth2 ..."), left
+# from before port knocking was switched on, would keep SSH open there
+# without a knock.
+- name: Remove the per-interface SSH UFW rules (knockd manages SSH dynamically)
+  ansible.builtin.include_role:
+    name: firewall
+    tasks_from: ssh_interfaces
+  vars:
+    firewall_ssh_interfaces_keep: []
+  when: port_knocking_enabled | bool
+
 # EPEL's ufw package allows SSH through its application profile ("allow
 # SSH"), which the firewall role leaves to this role under port knocking.
 - name: Remove the SSH rule of EPEL's ufw package (knockd manages SSH dynamically)

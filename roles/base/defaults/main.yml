@@ -30,6 +30,15 @@ sysctl_hardening_enabled: true
 # a hardening setting turned down, and every run says so.
 sysctl: {}
 
+# §doc base.rp-loose-setting — Loose reverse-path filtering on some interfaces
+# Interfaces that get loose reverse-path filtering (rp_filter 2) instead of
+# strict (1), for a host on more than one network whose replies may leave
+# through another interface than the request came in on, e.g. [eth1]. Only
+# those interfaces change; every run warns that filtering is relaxed there.
+# Explained in templates/sysctl-hardening.conf.j2 .
+# Learn: docs/multiple-networks.md#asymmetric-routes-and-reverse-path-filtering
+sysctl_rp_filter_loose_interfaces: []
+
 # The playbook's own values. Change them through sysctl above, not here.
 sysctl_defaults:
   net.ipv4.icmp_echo_ignore_broadcasts: 1

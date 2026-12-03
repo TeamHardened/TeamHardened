@@ -73,3 +73,171 @@
       ansible.builtin.assert:
         that: firewall_prune_stale_rules | length == 0
         fail_msg: "A second prune still found stale rules: {{ firewall_prune_stale_rules }}"
+
+# firewall_ssh_interfaces (roles/firewall/tasks/main.yml), by behaviour: each
+# host gets a second interface (a dummy, mgmt0, standing in for a management
+# network) and listens on port 22. With SSH limited to mgmt0, a connection
+# from the previous host to this one's eth0 must not get through; with eth0
+# listed too, it must. Both lockout checks are run as a real SSH session
+# would trip them, with $SSH_CONNECTION set, and must refuse. Ends with the
+# list empty again, so verify.yml finds the rule for every interface.
+# The probes go to the PREVIOUS host, and verify.yml's rate-limit burst to
+# the next one, so the one connection made here never counts towards it.
+- name: Side effect — SSH on chosen interfaces only
+  hosts: all
+  become: true
+  vars:
+    ssh_port: 22
+    admin_group: admins
+    container_platform: docker_root
+    server_hostname: molecule-test
+    server_timezone: UTC
+    firewall_public_ports:
+      - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
+    firewall_blocked_ports: []
+    firewall_egress_enabled: false
+    tailscale_enabled: false
+    cloudflared_enabled: false
+    webhook_enabled: false
+    ids_enabled: false
+    k8s_storage_enabled: false
+    syslog_remote_host: ""
+    prev: "{{ ansible_play_hosts_all[ansible_play_hosts_all.index(inventory_hostname) - 1] }}"
+    eth: "{{ ansible_facts.default_ipv4.interface }}"
+    # The address an admin's SSH session would have reached, on eth0.
+    session_on_eth: "198.51.100.7 50000 {{ ansible_facts.default_ipv4.address }} 22"
+    probe_py: |
+      import socket, sys
+      s = socket.socket()
+      s.settimeout(3)
+      try:
+          s.connect((sys.argv[1], 22))
+          print("open")
+      except OSError:
+          print("closed")
+  tasks:
+    - name: Add a second interface (the management network)
+      ansible.builtin.shell: |
+        ip link add mgmt0 type dummy
+        ip addr add 192.0.2.1/24 dev mgmt0
+        ip link set mgmt0 up
+      changed_when: true
+
+    - name: Gather the interfaces again
+      ansible.builtin.setup:
+        gather_subset: [network]
+
+    - name: Listen on port 22 (no sshd runs in these containers)
+      ansible.builtin.shell: >-
+        nohup python3 -c 'import socket; s = socket.create_server(("", 22));
+        [s.accept() for _ in iter(int, 1)]' >/dev/null 2>&1 &
+        echo $! > /run/molecule-port22.pid
+      changed_when: true
+
+    - name: Refuse an interface the host does not have
+      block:
+        - name: Run the firewall role with a misspelt interface
+          ansible.builtin.include_role:
+            name: firewall
+          vars:
+            firewall_ssh_interfaces: [mgmt9]
+        - name: The role should have refused
+          ansible.builtin.fail:
+            msg: firewall_ssh_interfaces [mgmt9] was accepted, but no such interface exists.
+      rescue:
+        - name: Assert it was refused for the missing interface
+          ansible.builtin.assert:
+            that: "'not found: mgmt9' in ansible_failed_result.msg | default('')"
+            fail_msg: "Refused for another reason: {{ ansible_failed_result.msg | default(ansible_failed_result) }}"
+
+    - name: Refuse limiting SSH to an interface this session does not use
+      environment:
+        SSH_CONNECTION: "{{ session_on_eth }}"
+      block:
+        - name: Run the firewall role with SSH on mgmt0 only, from a session on eth0
+          ansible.builtin.include_role:
+            name: firewall
+          vars:
+            firewall_ssh_interfaces: [mgmt0]
+        - name: The role should have refused
+          ansible.builtin.fail:
+            msg: SSH was limited to mgmt0 while this session came in on {{ eth }}.
+      rescue:
+        - name: Assert it was refused to keep this session
+          ansible.builtin.assert:
+            that: "'would cut this run off' in ansible_failed_result.msg | default('')"
+            fail_msg: "Refused for another reason: {{ ansible_failed_result.msg | default(ansible_failed_result) }}"
+
+    - name: Limit SSH to mgmt0 (a console or this test container has no SSH session)
+      ansible.builtin.include_role:
+        name: firewall
+      vars:
+        firewall_ssh_interfaces: [mgmt0]
+
+    - name: Read the rules UFW has saved
+      ansible.builtin.command: ufw show added
+      register: added_mgmt
+      changed_when: false
+
+    - name: Assert SSH is open on mgmt0 alone
+      ansible.builtin.assert:
+        that:
+          - added_mgmt.stdout_lines | select('match', '^ufw limit in on mgmt0 to any port 22 proto tcp') | list | length == 1
+          - added_mgmt.stdout_lines | select('match', '^ufw limit 22/tcp') | list | length == 0
+        fail_msg: "{{ added_mgmt.stdout }}"
+
+    - name: Connect to the previous host's {{ eth }} address
+      ansible.builtin.command:
+        argv: [python3, -c, "{{ probe_py }}", "{{ hostvars[prev].ansible_facts.default_ipv4.address }}"]
+      register: probe_mgmt
+      changed_when: false
+
+    - name: Assert the connection did not get through
+      ansible.builtin.assert:
+        that: probe_mgmt.stdout == 'closed'
+        fail_msg: SSH on {{ prev }} took a connection on {{ eth }} although only mgmt0 is listed.
+
+    - name: Open SSH on {{ eth }} too, from a session on it
+      environment:
+        SSH_CONNECTION: "{{ session_on_eth }}"
+      block:
+        - name: Run the firewall role with SSH on mgmt0 and {{ eth }}
+          ansible.builtin.include_role:
+            name: firewall
+          vars:
+            firewall_ssh_interfaces: [mgmt0, "{{ eth }}"]
+
+    - name: Connect to the previous host's {{ eth }} address again
+      ansible.builtin.command:
+        argv: [python3, -c, "{{ probe_py }}", "{{ hostvars[prev].ansible_facts.default_ipv4.address }}"]
+      register: probe_eth
+      changed_when: false
+
+    - name: Assert the connection got through
+      ansible.builtin.assert:
+        that: probe_eth.stdout == 'open'
+        fail_msg: SSH on {{ prev }} refused a connection on {{ eth }}, which is listed.
+
+    - name: Open SSH on every interface again
+      ansible.builtin.include_role:
+        name: firewall
+      vars:
+        firewall_ssh_interfaces: []
+
+    - name: Read the rules UFW has saved
+      ansible.builtin.command: ufw show added
+      register: added_all
+      changed_when: false
+
+    - name: Assert the per-interface rules are gone and the rule for every interface is back
+      ansible.builtin.assert:
+        that:
+          - added_all.stdout_lines | select('match', '^ufw limit in on ') | list | length == 0
+          - added_all.stdout_lines | select('match', '^ufw limit 22/tcp') | list | length == 1
+        fail_msg: "{{ added_all.stdout }}"
+
+    - name: Stop the listener and remove the second interface
+      ansible.builtin.shell: |
+        kill "$(cat /run/molecule-port22.pid)"; rm -f /run/molecule-port22.pid
+        ip link del mgmt0
+      changed_when: true

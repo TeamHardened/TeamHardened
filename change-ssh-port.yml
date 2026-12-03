@@ -71,12 +71,17 @@
     #
     # With firewall_ssh_public_enabled: false there is no public SSH rule to
     # move: the VPN interfaces (tailscale0, wg0) already let any port through.
+    # With firewall_ssh_interfaces, the rule of each listed interface moves
+    # (the firewall role's "limit in on <interface>" rules).
     - name: Open new SSH port in UFW
       community.general.ufw:
         rule: limit
         port: "{{ new_port | string }}"
         proto: tcp
-        comment: "SSH"
+        interface: "{{ item or omit }}"
+        direction: "{{ 'in' if item else omit }}"
+        comment: "{{ ('SSH on ' ~ item ~ ' (rate-limited)') if item else 'SSH' }}"
+      loop: "{{ firewall_ssh_interfaces or [''] }}"
       when: firewall_ssh_public_enabled | default(true) | bool
 
     # Replace only the Port directive — all other hardening settings written by
@@ -120,7 +125,10 @@
         rule: limit
         port: "{{ current_port | string }}"
         proto: tcp
+        interface: "{{ item or omit }}"
+        direction: "{{ 'in' if item else omit }}"
         delete: true
+      loop: "{{ firewall_ssh_interfaces or [''] }}"
 
     - name: SSH port change complete
       ansible.builtin.debug:

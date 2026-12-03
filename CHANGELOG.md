@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-03
+
+- **Hosts on more than one network: SSH on chosen interfaces, and loose reverse-path filtering where routes are asymmetric.** `firewall_ssh_interfaces: [eth2]` opens SSH on the listed interfaces only (a management network, say) and closes it on the public one; the run refuses a name the host does not have, and refuses while it connects through an interface not on the list. `sysctl_rp_filter_loose_interfaces: [eth1]` keeps strict filtering everywhere else, for a host whose replies leave through another interface than the requests came in on (which strict filtering drops silently). Both are off by default. [Hosts on more than one network](docs/multiple-networks.md) explains bonding for redundancy, these settings, and how to run a Compose project that serves several networks without connecting them.
+
 ## 2026-12-02
 
 - **A project that keeps failing raises one alert, not one per retry.** systemd retried a failed project every minute, and each failure raised the same alert: 75 in a night for a fault no restart could fix. The retries now slow down to once an hour; the alert comes on the first failure, again once a day while it lasts, and once more when the project starts again (*Service recovered*). The monitoring server's unit reports its recovery the same way.

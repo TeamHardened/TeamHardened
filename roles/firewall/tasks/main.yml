@@ -332,6 +332,81 @@
           address, then run again.
         quiet: true
 
+# §doc firewall.ssh-interfaces — SSH on chosen interfaces, without locking you out
+# firewall_ssh_interfaces replaces the SSH rule for every interface with
+# one per listed interface (a management network, say), so the SSH port is
+# closed on all the others, the public one included. Like closing public
+# SSH above, it is checked first against a lockout:
+#   - each name must be an interface this host has now: a misspelt name
+#     would close SSH everywhere it is not listed, and open it nowhere;
+#   - public SSH must stay on and port knocking off: both decide on their
+#     own where SSH is open, and the setting would mean nothing beside them;
+#   - this run's own connection must arrive on a listed interface. The
+#     address this SSH session reached ($SSH_CONNECTION, its third field)
+#     is looked up with `ip addr show to`, which names the interface that
+#     holds it. The VPN interfaces (tailscale0, wg0) and the loopback let
+#     any port through anyway, so a run over them is not cut off either.
+# sshd itself still listens on every address: the firewall decides, as for
+# every other port, and an interface that comes up later (a new VPN) needs
+# no change to sshd_config.
+- name: Check that SSH can be limited to the chosen interfaces
+  when: firewall_ssh_interfaces | default([]) | length > 0
+  block:
+    - name: Refuse unknown interfaces, or SSH limits beside VPN-only SSH or port knocking
+      ansible.builtin.assert:
+        that:
+          - firewall_ssh_interfaces is sequence and firewall_ssh_interfaces is not string
+          - firewall_ssh_interfaces | reject('match', '^[A-Za-z0-9_.-]{1,15}$') | list | length == 0
+          - firewall_ssh_interfaces | reject('in', ansible_facts.interfaces | default([])) | list | length == 0
+          - firewall_ssh_public_enabled | bool
+          - not (port_knocking_enabled | bool)
+        fail_msg: >-
+          firewall_ssh_interfaces must list interfaces this host has
+          ({{ ansible_facts.interfaces | default([]) | sort | join(', ') }}); not found:
+          {{ firewall_ssh_interfaces | reject('in', ansible_facts.interfaces | default([])) | join(', ') or 'none' }}.
+          It cannot be combined with firewall_ssh_public_enabled: false (SSH
+          only over the VPN) or port_knocking_enabled, which decide where SSH
+          is open themselves.
+        quiet: true
+
+    - name: Read the address this SSH session arrived on
+      ansible.builtin.command: printenv SSH_CONNECTION
+      become: false
+      register: _firewall_ssh_iface_session
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Find the interface that holds that address
+      ansible.builtin.command:
+        argv: [ip, -o, addr, show, to, "{{ _server }}"]
+      vars:
+        _server: "{{ (_firewall_ssh_iface_session.stdout | trim).split()[2] | default('') }}"
+      register: _firewall_ssh_iface_found
+      changed_when: false
+      check_mode: false
+      when: _server | length > 0
+
+    # `ip -o addr` prints "2: eth0    inet 10.0.0.5/24 ..."; a VLAN or
+    # other stacked interface may carry its parent ("eth0.100@eth0").
+    - name: Refuse limiting SSH to interfaces this run does not connect through
+      vars:
+        _server: "{{ (_firewall_ssh_iface_session.stdout | trim).split()[2] | default('') }}"
+        _iface: >-
+          {{ ((_firewall_ssh_iface_found.stdout_lines | default([]))[:1] | join).split()[1:2]
+             | join | regex_replace('@.*$', '') }}
+      ansible.builtin.assert:
+        that: >-
+          _server | length == 0
+          or _iface in firewall_ssh_interfaces + ['lo', 'tailscale0', 'wg0']
+        fail_msg: >-
+          This run reaches {{ inventory_hostname }} at {{ _server }}, on
+          {{ _iface or 'no interface of this host' }}, which is not in
+          firewall_ssh_interfaces ({{ firewall_ssh_interfaces | join(', ') }}):
+          limiting SSH to those would cut this run off. Connect through one of
+          them first (ansible_host in hosts.yml), or add {{ _iface or 'it' }} to the list.
+        quiet: true
+
 # §doc firewall.ssh-limit — SSH rate limit
 - name: Rate-limit SSH to stop automated brute-force login attempts
   community.general.ufw:
@@ -345,6 +420,44 @@
   when:
     - not (port_knocking_enabled | default(false) | bool)
     - firewall_ssh_public_enabled | bool
+    - firewall_ssh_interfaces | default([]) | length == 0
+
+# The same rate limit, once per listed interface ("limit in on eth2 ...").
+# The interface rules are added before the rule for every interface is
+# deleted, so SSH is never closed on the interface this run uses.
+- name: Rate-limit SSH on the interfaces listed in firewall_ssh_interfaces
+  community.general.ufw:
+    rule: limit
+    port: "{{ ssh_port | string }}"
+    proto: tcp
+    interface: "{{ item }}"
+    direction: in
+    comment: "SSH on {{ item }} (rate-limited)"
+  loop: "{{ firewall_ssh_interfaces | default([]) }}"
+  when:
+    - not (port_knocking_enabled | default(false) | bool)
+    - firewall_ssh_public_enabled | bool
+
+- name: Close SSH on every other interface
+  community.general.ufw:
+    rule: limit
+    port: "{{ ssh_port | string }}"
+    proto: tcp
+    delete: true
+  when:
+    - not (port_knocking_enabled | default(false) | bool)
+    - firewall_ssh_public_enabled | bool
+    - firewall_ssh_interfaces | default([]) | length > 0
+
+# An interface taken off the list (or the whole list, or public SSH) loses
+# its SSH rule here. Under port knocking the knockd role does this itself,
+# once knockd runs, so SSH is never closed before a knock can open it.
+- name: Close SSH on the interfaces no longer listed
+  ansible.builtin.include_tasks: ssh_interfaces.yml
+  vars:
+    firewall_ssh_interfaces_keep: >-
+      {{ firewall_ssh_interfaces | default([]) if firewall_ssh_public_enabled | bool else [] }}
+  when: not (port_knocking_enabled | default(false) | bool)
 
 - name: Close the public SSH port (SSH only over the VPN)
   community.general.ufw:

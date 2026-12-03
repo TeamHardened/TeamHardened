@@ -561,8 +561,11 @@ Local password quality is enforced by the [base role](roles/base/README.md#pam-p
 
 The [firewall](roles/firewall/README.md) role builds a default-deny UFW ruleset derived from your project configuration: only declared ports open to the internet, internal ports are restricted to named peer IPs, and optional egress filtering contains a compromised host. 
 
+[Hosts on more than one network](docs/multiple-networks.md) explains bonding, SSH on a management network only, and Compose projects that serve several networks.
+
 ✓ [Default-deny inbound policy](roles/firewall/README.md#default-deny-inbound-policy)<br>
 ☑ [SSH rate limiting](roles/firewall/README.md#ssh-rate-limiting)<br>
+☐ [SSH on chosen interfaces](roles/firewall/README.md#ssh-on-chosen-interfaces)<br>
 ☑ [Public port allowlist](roles/firewall/README.md#public-port-allowlist)<br>
 ☑ [Peer-to-peer port restriction](roles/firewall/README.md#peer-to-peer-port-restriction)<br>
 ☑ [Explicit port blocking](roles/firewall/README.md#explicit-port-blocking)<br>

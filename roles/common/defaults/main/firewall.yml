@@ -29,6 +29,19 @@ firewall_public_ports: []
 # Learn: roles/firewall/README.md#ssh-only-over-the-vpn
 firewall_ssh_public_enabled: true
 
+# §doc firewall.ssh-interfaces-setting — SSH on chosen interfaces
+# The network interfaces SSH is open on, for a host with more than one
+# (ip -br link): e.g. [eth2] for a management network, so the SSH port is
+# closed on the public interface and every other one. Empty (the default):
+# SSH is open on every interface. Each name must exist on the host, and the
+# run is refused while it connects through an interface not listed (it
+# would cut itself off); connect over the management network first. The
+# VPN interfaces (tailscale0, wg0) let SSH through anyway. Cannot be combined
+# with firewall_ssh_public_enabled: false or port_knocking_enabled.
+# Read by the firewall role and change-ssh-port.yml .
+# Learn: docs/multiple-networks.md#ssh-on-the-management-network-only
+firewall_ssh_interfaces: []
+
 # -----------------------------------------------------------------------------
 
 # =============================================================================

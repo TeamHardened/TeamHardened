@@ -187,12 +187,12 @@ Test a new sequence from a second terminal before closing your current session. 
 
 ### Turning it off
 
-Set `port_knocking_enabled: false` and run the playbook. The firewall role adds the public SSH rule back before this role stops knockd, so SSH is never closed in between. See [the disable path](tasks/main.yml#L224 "§doc knockd.disable").
+Set `port_knocking_enabled: false` and run the playbook. The firewall role adds the public SSH rule back before this role stops knockd, so SSH is never closed in between. See [the disable path](tasks/main.yml#L235 "§doc knockd.disable").
 
 ## Where it lives in the code
 
 - **Settings you change:** [on or off, and the sequence](../common/defaults/main/access.yml#L84 "§doc knockd.enable-setting"); [timing and interface](defaults/main.yml#L15 "§doc knockd.settings").
-- **The tasks**, `tasks/main.yml`: [what the role sets up](tasks/main.yml#L2 "§doc knockd.overview") · [the configuration, root-only](tasks/main.yml#L74 "§doc knockd.config-mode") · [the rule cleanup](tasks/main.yml#L108 "§doc knockd.cleanup") · [knockd before SSH closes](tasks/main.yml#L101 "§doc knockd.order") · [turning it off](tasks/main.yml#L224 "§doc knockd.disable")
+- **The tasks**, `tasks/main.yml`: [what the role sets up](tasks/main.yml#L2 "§doc knockd.overview") · [the configuration, root-only](tasks/main.yml#L74 "§doc knockd.config-mode") · [the rule cleanup](tasks/main.yml#L108 "§doc knockd.cleanup") · [knockd before SSH closes](tasks/main.yml#L101 "§doc knockd.order") · [turning it off](tasks/main.yml#L235 "§doc knockd.disable")
 - **knockd's configuration**, `templates/knockd.conf.j2`: [the open sequence](templates/knockd.conf.j2#L35 "§doc knockd.sequence") · [auto-close](templates/knockd.conf.j2#L46 "§doc knockd.autoclose") · [the close sequence](templates/knockd.conf.j2#L70 "§doc knockd.close-sequence")
 - **Tests:** the `knockd` Molecule scenario ([molecule/README.md](../../molecule/README.md#moleculeknockd--ssh-opened-by-a-knock-and-closed-again-knockd-role)) knocks from a second container and connects to SSH.
 

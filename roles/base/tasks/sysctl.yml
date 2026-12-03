@@ -29,6 +29,29 @@
       /etc/sysctl.d/99-hardening.conf (roles/base/templates/sysctl-hardening.conf.j2).
   loop: "{{ base_sysctl_changed }}"
 
+- name: Validate sysctl_rp_filter_loose_interfaces
+  ansible.builtin.assert:
+    that:
+      - sysctl_rp_filter_loose_interfaces is sequence and sysctl_rp_filter_loose_interfaces is not string
+      - sysctl_rp_filter_loose_interfaces | reject('match', '^[A-Za-z0-9_.-]{1,15}$') | list | length == 0
+      - sysctl_rp_filter_loose_interfaces | select('in', ['all', 'default', 'lo']) | list | length == 0
+    fail_msg: >-
+      sysctl_rp_filter_loose_interfaces takes a list of network interface
+      names (eth1, bond0, eth0.100), not all, default or lo; loosening every
+      interface at once is net.ipv4.conf.all.rp_filter in sysctl. Got:
+      {{ sysctl_rp_filter_loose_interfaces | to_json }}
+    quiet: true
+
+- name: Warn about the interfaces with loose reverse-path filtering
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  Reverse-path filtering is loose (rp_filter 2) on
+      {{ sysctl_rp_filter_loose_interfaces | join(', ') }}
+      (sysctl_rp_filter_loose_interfaces): packets there that claim an address
+      of another network are no longer dropped. Scope firewall rules on this
+      host by interface. Why: /etc/sysctl.d/99-hardening.conf .
+  when: sysctl_rp_filter_loose_interfaces | length > 0
+
 - name: Ensure br_netfilter module is loaded (Kubernetes networking prerequisite)
   community.general.modprobe:
     name: br_netfilter

@@ -1,0 +1,38 @@
+---
+# =============================================================================
+# Role: firewall | Task: ssh_interfaces.yml
+# Delete the per-interface SSH rules (firewall_ssh_interfaces) of interfaces
+# that are no longer listed.
+#
+# Input: firewall_ssh_interfaces_keep, the interfaces whose rule stays.
+# Called by the firewall role (main.yml) and, under port knocking, by the
+# knockd role with an empty list, once knockd runs.
+#
+# These rules carry no [managed] marker, like the SSH rule for every
+# interface: the general prune step never deletes an SSH rule. They are
+# found by what they are instead, in `ufw show added`:
+#   ufw limit in on eth2 to any port 22 proto tcp comment 'SSH on eth2 ...'
+# =============================================================================
+
+# Read-only, so it runs in --check mode too and shows what would close.
+- name: List the UFW rules that are saved on this host
+  ansible.builtin.command: ufw show added
+  register: _firewall_ssh_iface_added
+  changed_when: false
+  check_mode: false
+
+- name: Close SSH on interfaces no longer in firewall_ssh_interfaces
+  community.general.ufw:
+    rule: limit
+    port: "{{ ssh_port | string }}"
+    proto: tcp
+    interface: "{{ item }}"
+    direction: in
+    delete: true
+  loop: "{{ _stale }}"
+  vars:
+    _pattern: "^ufw limit in on (\\S+) to any port {{ ssh_port }} proto tcp( comment .*)?$"
+    _stale: >-
+      {{ _firewall_ssh_iface_added.stdout_lines | select('match', _pattern)
+         | map('regex_replace', _pattern, '\1') | unique
+         | reject('in', firewall_ssh_interfaces_keep | default([])) | list }}

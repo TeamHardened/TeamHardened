@@ -262,6 +262,7 @@ Also:
 - **Mounting the whole project directory** (`./:/app`) into a container running as a non-root user fails: that user cannot enter the directory. Mount a subdirectory.
 - **Container logs go to the journal**, which the accounts cannot read, so `podman logs` and `docker logs` show nothing: use `sudo project-logs <project> [-c <container>]`.
 - **`build_network: false`** runs a project's `RUN` steps with no network.
+- **On a host with more than one network**, give each port its `interfaces`, bind it to its network's address in the Compose file, and name each outbound destination exactly: [A Compose project on more than one network](../../docs/multiple-networks.md#a-compose-project-on-more-than-one-network).
 - **On Podman, a container behind a Compose network sees Podman's gateway address**, not the client's. Only `pasta` networking keeps the real address; the [WAF](../bunkerweb/README.md#on-your-runtime) uses it. Docker's daemons use pasta for every published port, so its containers see the client.
 
 ### Generated secrets
