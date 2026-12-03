@@ -219,6 +219,12 @@ services:
       # each. The UI defaults to one per CPU minus one, which on a large
       # host is hundreds of MB for an admin page.
       MAX_WORKERS: "{{ bunkerweb_ui_workers | int }}"
+      # No proxy in front: browsers reach the UI directly (an SSH tunnel or
+      # the VPN). The UI's default, 1, takes the client's address, host and
+      # scheme from X-Forwarded-* headers, which a direct client writes
+      # itself: it could then dodge the UI's per-address login lockout (five
+      # failures, 15 minutes) and put any address in its logs.
+      PROXY_NUMBERS: "0"
     volumes:
       # Session secret and 2FA encryption keys: kept across recreation, or
       # every update would sign everyone out and break 2FA.

@@ -341,6 +341,38 @@
         fail_msg: "{{ waf_db.stdout }}"
       when: inventory_hostname == 'rldocker-rockylinux10'
 
+    # PROXY_NUMBERS "0" (waf-compose.yml.j2): the UI takes the connection's
+    # address, never one the client writes in X-Forwarded-For, with which it
+    # could dodge the per-address login lockout. The UI logs each attempt's
+    # address before it checks the password.
+    - name: Try a login with a forged X-Forwarded-For (Rocky)
+      ansible.builtin.shell: |
+        hdr=$(mktemp); trap 'rm -f "$hdr"' EXIT
+        # The forged header on both requests: the UI names its session cookie
+        # by whether the header is there (__Host-bw_ui_session, Secure, which
+        # curl will not send over plain HTTP: passed by hand).
+        xff='X-Forwarded-For: 203.0.113.99'
+        page=$(curl -s -m 5 -D "$hdr" -H "$xff" http://127.0.0.1:7000/login)
+        cookie=$(sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\);.*/\1/p' "$hdr" | head -1)
+        token=$(printf '%s' "$page" | sed -n 's/.*name="csrf_token" value="\([^"]*\)".*/\1/p' | head -1)
+        printf 'login: %s\n' "$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H "$xff" \
+          -H "Cookie: $cookie" --data-urlencode "csrf_token=$token" \
+          --data-urlencode username=xff-probe --data-urlencode password=wrong \
+          http://127.0.0.1:7000/login)"
+        sleep 2
+        /usr/local/sbin/project-logs bunkerweb -n 300 -c bunkerweb-bw-ui-1 | grep "username 'xff-probe'" | tail -1
+      register: ui_xff
+      changed_when: false
+      when: inventory_hostname == 'rldocker-rockylinux10'
+
+    - name: Assert the UI ignored the forged address
+      ansible.builtin.assert:
+        that:
+          - "'Login attempt from' in ui_xff.stdout"
+          - "'203.0.113.99' not in ui_xff.stdout"
+        fail_msg: "The login and the UI's log of it: {{ ui_xff.stdout }}"
+      when: inventory_hostname == 'rldocker-rockylinux10'
+
     # ---- project-admin ----------------------------------------------------------
     - name: Try the project-admin's scoped sudo rules
       ansible.builtin.shell: |

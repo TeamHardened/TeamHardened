@@ -146,6 +146,13 @@ ui:
     # The log collector (syslog-ng and a logrotate CronJob running
     # alpine:latest, an unpinned image) is not used.
     enabled: false
+  extraEnvs:
+    # No proxy in front: the UI is reached through kubectl port-forward.
+    # The UI's default, 1, takes the client's address, host and scheme from
+    # X-Forwarded-* headers, which a direct client writes itself: it could
+    # then dodge the UI's per-address login lockout and forge its logs.
+    - name: PROXY_NUMBERS
+      value: "0"
 {% if bunkerweb_ui_enabled | bool and bunkerweb_database == 'external' %}
   volumes:
     - name: database-ca
