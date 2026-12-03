@@ -32,9 +32,9 @@
 # verified routine rebuild). See ci/README.md for the procedure.
 # =============================================================================
 aquasec/trivy:0.75.0 sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa cosign-identity-regexp=^https://github\.com/aquasecurity/trivy/\.github/workflows/reusable-release\.yaml@refs/tags/v{tag}$ cosign-oidc-issuer=https://token.actions.githubusercontent.com cosign-github-workflow-sha=591e9799316a602e703f0b484f6c6d7b234ec8f3
-bunkerity/bunkerweb-scheduler:1.6.18 sha256:17b7f2da29b9cb828481fbbc7fa731527b9ce4e6972266e834bea5ef0e6837ad
-bunkerity/bunkerweb-ui:1.6.18 sha256:ce83a0364a1d59248169fd948638d818558e164ec519714200d6569334788738
-bunkerity/bunkerweb:1.6.18 sha256:ff915538ab3cf81d8fad984366e17d3482f21db79cceb8831705cf15960c2da8
+bunkerity/bunkerweb-scheduler:1.6.19 sha256:55f413a40e3a8f8b6a0af03514dbaee60621af583378fc83af2a22d00385d41e
+bunkerity/bunkerweb-ui:1.6.19 sha256:8db50b2511a6a083d8c0d61076ed0700d8d9981134b9e75b09321439630dac70
+bunkerity/bunkerweb:1.6.19 sha256:d521a58b622f67eae7d3a7221270b99ed9285c23acb3f166b753182402eb3abb
 docker:29.8.2-dind sha256:1e08cdb63405ca788aea94ef35b792d1e299607c667d33d7bcbcae1fd2611ced
 grafana/grafana:13.3.2 sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
 hashicorp/packer:1.16.1 sha256:9fd66d5a4ea0598036e6b50ac6f8c0e72c27746648a5abe480463119e9486ea7

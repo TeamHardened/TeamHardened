@@ -122,7 +122,7 @@ die() { echo "ERROR: $*" >&2; exit 64; }
 # Matches three shapes (comment lines are skipped automatically because none of
 # the patterns allow a leading '#'):
 #   image: python:3.14.8-slim         (also `name:` under a GitLab image: map)
-#   - "bunkerity/bunkerweb:1.6.18"    (matrix image lists)
+#   - "bunkerity/bunkerweb:1.6.19"    (matrix image lists)
 #   trivy image ... bunkerity/...:tag (Bitbucket scans images by command line)
 # -----------------------------------------------------------------------------
 extract_images() {

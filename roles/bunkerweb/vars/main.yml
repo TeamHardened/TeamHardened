@@ -24,11 +24,11 @@
 # §doc bw.images — Pinned images
 bunkerweb_images:
   bunkerweb:
-    image: "bunkerity/bunkerweb:1.6.18"
+    image: "bunkerity/bunkerweb:1.6.19"
   scheduler:
-    image: "bunkerity/bunkerweb-scheduler:1.6.18"
+    image: "bunkerity/bunkerweb-scheduler:1.6.19"
   ui:
-    image: "bunkerity/bunkerweb-ui:1.6.18"
+    image: "bunkerity/bunkerweb-ui:1.6.19"
   mariadb:
     image: "mariadb:11.8.9"
   # Redis: Kubernetes only (container_platform: kubernetes), where several
@@ -71,8 +71,8 @@ bunkerweb_https_port: 8443
 #   curl -sSLO https://repo.bunkerweb.io/charts/bunkerweb-<version>.tgz
 #   sha256sum bunkerweb-<version>.tgz
 # §doc bw.chart — Pinned Helm chart
-bunkerweb_k8s_chart_version: "1.1.0"
-bunkerweb_k8s_chart_sha256: "16247fd42ff75a0455eae000a6d2736174230fc4c055fab269c1b15e164eb586"
+bunkerweb_k8s_chart_version: "1.4.0"
+bunkerweb_k8s_chart_sha256: "e7698d3a21190c4372dfaf6f25931e862a30e47a892d0474af8a84bccd0197dd"
 bunkerweb_k8s_chart_url: "https://repo.bunkerweb.io/charts/bunkerweb-{{ bunkerweb_k8s_chart_version }}.tgz"
 
 # Helm's release name: the chart names every object after it

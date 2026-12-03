@@ -109,6 +109,12 @@ bunkerweb_settings:
   # The community threat network: turn it on once false positives are
   # tuned out, for every site or one site's waf.settings.
   USE_BUNKERNET: "no"
+  # What a BunkerNet report carries of the blocked request's headers: only
+  # User-Agent, Accept*, Content-Type and Content-Length, the values
+  # ModSecurity matched in any header or cookie blanked. BunkerWeb's
+  # default, "no", sends every other header too (cookies and credentials
+  # never, either way). Only matters with USE_BUNKERNET: "yes".
+  BUNKERNET_FILTER_HEADERS: "yes"
 
   # --- Often adjusted first: BunkerWeb's own defaults, shown commented. ----
   # Uncomment one to change it; each also works for one site in its
