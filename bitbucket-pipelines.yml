@@ -6,11 +6,12 @@
 # This file translates five GitHub Actions workflows into a single Bitbucket
 # Pipelines configuration:
 #
-#   lint.yml           → default pipeline (ansible-lint, yamllint, shellcheck,
+#   lint.yml           → default pipeline (ansible-lint with the conflict and
+#                        consistency checks and yamllint, shellcheck,
 #                        packer-validate, gitleaks secret scan)
-#   config-validate.yml→ default pipeline (conflict-check, packer-fmt-check)
-#   molecule.yml       → default pipeline (Molecule role tests: ssh, firewall, mail_relay, ids, gui, docker_root,
-#     webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site, security_scanning)
+#   molecule.yml       → custom pipeline molecule-own-runner (Molecule role
+#                        tests on a runner of your own, by hand or on a
+#                        schedule: see that pipeline)
 #   security-scan.yml  → branches: main pipeline (Trivy CVE scan, collections audit)
 #   packer-build.yml   → custom pipeline (manual Packer golden image builds)
 #
@@ -50,6 +51,11 @@
 #
 #   3. Enable Pipelines (Repository settings → Pipelines → Settings → Enable)
 #
+#   4. Molecule (optional): a self-hosted Linux Shell runner with the label
+#      "molecule" (Repository settings → Runners), then run the custom
+#      pipeline molecule-own-runner by hand or on a schedule. See ci/README.md,
+#      "Where Molecule runs".
+#
 # SUPPLY-CHAIN PINNING:
 #   Every `image:` (and PACKER_VERSION) is an exact release tag, never `latest`
 #   or a floating tag like :1.11, so a new upstream push can't silently change
@@ -74,22 +80,29 @@ definitions:
     # Shared pip cache — equivalent to actions/cache with ~/.cache/pip .
     # Bitbucket caches are keyed by name and expire after 7 days.
     pip: ~/.cache/pip
-  services:
-    # Docker daemon with more memory for the ids scenario: three Suricata
-    # engines load the full ET Open rule set (~550 MB each), and the default
-    # docker service gets only 1 GB. Used together with size: 2x.
-    docker-large:
-      type: docker
-      memory: 6144
+
+  steps:
+    # One Molecule scenario on your own runner (custom pipeline
+    # molecule-own-runner); each step names its scenario.
+    - step: &molecule-own
+        name: Molecule
+        runs-on: [self.hosted, linux.shell, molecule]
+        # Three hours: the longest scenarios (projects_docker) take over one.
+        max-time: 180
+        # "changed" compares commits.
+        clone:
+          depth: full
+        script:
+          - ci/molecule-run.sh
 
 pipelines:
 
   # ===========================================================================
   # DEFAULT PIPELINE — runs on every push and every pull request
   #
-  # Translates: lint.yml, config-validate.yml, molecule.yml
-  # These three GitHub workflows all trigger on push to main/master and on PRs.
+  # Translates: lint.yml, which triggers on push to main/master and on PRs.
   # In Bitbucket, the default pipeline runs for every push (including PRs).
+  # Molecule is the custom pipeline molecule-own-runner (below).
   # ===========================================================================
   default:
     # =========================================================================
@@ -121,6 +134,9 @@ pipelines:
         script:
           - pip install -r ci/requirements.txt
           - ansible-galaxy collection install -r requirements.yml
+          # Feature flag combinations that conflict (e.g. cloudflared without
+          # the WAF, no admin_users); ERROR and CRITICAL findings fail.
+          - python3 ci/conflict-check/check_conflicts.py
           - ansible-lint
           # `meta: end_host` inside a role ends the WHOLE play for the host and
           # silently skips every later role. See ci/check-no-end-host.sh .
@@ -138,21 +154,8 @@ pipelines:
           - python3 ci/check-alert-path.py
           - python3 ci/check-jinja-backslashes.py
           - bash ci/check-role-parity.sh
-
-    # -----------------------------------------------------------------------
-    # yamllint
-    #
-    # Validates YAML structure across all files in the repository using the
-    # configuration in .yamllint.yml . Line-length violations are warnings;
-    # structural issues (bad indentation, missing document-start) are errors.
-    # -----------------------------------------------------------------------
-    - step:
-        name: yamllint
-        image: python:3.14.8-slim
-        caches:
-          - pip
-        script:
-          - pip install -r ci/requirements.txt
+          # YAML structure across all files (.yamllint.yml): structure errors
+          # fail, long lines warn. In this step: it needs the same install.
           - yamllint .
 
     # -----------------------------------------------------------------------
@@ -165,10 +168,10 @@ pipelines:
     # #!/usr/bin/env bash and set -euo pipefail.
     # -----------------------------------------------------------------------
     - step:
-        name: shellcheck (packer scripts)
+        name: shellcheck (packer and CI scripts)
         image: koalaman/shellcheck-alpine:v0.11.0
         script:
-          - shellcheck packer/scripts/*.sh
+          - shellcheck packer/scripts/*.sh ci/molecule-run.sh
 
     # -----------------------------------------------------------------------
     # packer validate (all platforms)
@@ -212,482 +215,6 @@ pipelines:
           # --config points to the project's custom allowlist.
           # --source . scans the current working directory (the cloned repo).
           - gitleaks detect --config .gitleaks.toml --source . --verbose
-
-    # =========================================================================
-    # CONFIGURATION VALIDATION (from config-validate.yml)
-    #
-    # conflict-check catches conflicting feature flag combinations (e.g.
-    # cloudflared without BunkerWeb WAF, empty admin_users, unencrypted vault).
-    # packer-fmt-check verifies all Packer HCL files are correctly formatted.
-    #
-    # In GitHub Actions these only trigger on PRs touching specific paths.
-    # Bitbucket's condition: changesets: includePaths: provides the same
-    # path-based filtering.
-    # =========================================================================
-
-    # -----------------------------------------------------------------------
-    # Configuration conflict check
-    #
-    # Loads every default (roles/common, roles/*/defaults) and runs the rules in
-    # ci/conflict-check/check_conflicts.py . Exits 1 (fails CI) if any ERROR
-    # or CRITICAL findings exist. WARNING and INFO are printed but do not fail
-    # the step.
-    # -----------------------------------------------------------------------
-    - step:
-        name: Configuration conflict check
-        image: python:3.14.8-slim
-        caches:
-          - pip
-        condition:
-          changesets:
-            includePaths:
-              - "inventories/example/**"
-              - "roles/**"
-              - "playbook.yml"
-              - "packer/**"
-              - "ci/**"
-        script:
-          - pip install pyyaml
-          - python3 ci/conflict-check/check_conflicts.py
-          # Exit code 1 if any ERROR or CRITICAL findings. The script prints
-          # human-readable findings with remediation guidance to stdout.
-
-    # -----------------------------------------------------------------------
-    # packer fmt check
-    #
-    # `packer fmt --check` exits non-zero if any HCL file needs formatting.
-    # `--diff` prints the diff so the developer can see exactly what needs to
-    # change without running packer fmt locally.
-    # Fix locally with: packer fmt -recursive packer/
-    # -----------------------------------------------------------------------
-    - step:
-        name: packer fmt check
-        image: hashicorp/packer:1.16.1
-        condition:
-          changesets:
-            includePaths:
-              - "packer/**"
-        script:
-          # --check: exit non-zero if any file needs formatting (CI gate)
-          # --diff:  print the diff so the developer knows what to fix
-          - packer fmt -check -diff -recursive packer/
-
-    # =========================================================================
-    # MOLECULE ROLE TESTS (from molecule.yml)
-    #
-    # Tests the most security-critical roles (ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server,
-    # projects_podman, projects_docker, honeypot, first_site, bunkerweb_k8s, security_scanning,
-    # knockd, wazuh_agent, wireguard, tailscale, backup, updates) against
-    # Debian 13, Ubuntu 26.04 and Rocky Linux 10 simultaneously using Docker
-    # containers with systemd.
-    #
-    # WHY MOLECULE:
-    #   Unit testing individual roles catches regressions before a full
-    #   playbook run against a real server is possible. The ssh and firewall
-    #   roles are the highest-priority roles to test because:
-    #     - A broken ssh role can produce a valid-looking but functionally
-    #       broken sshd_config (e.g. wrong port, weak ciphers), leaving the
-    #       server silently misconfigured.
-    #     - A broken firewall role can leave ports open (missing deny) or
-    #       locked out (SSH not opened before UFW enable). Either is a
-    #       security regression.
-    #     - A broken mail_relay role silences every other role's alerts, or
-    #       opens an SMTP listener. Its scenario delivers real mail to a test
-    #       provider over verified TLS and checks no SMTP port is open.
-    #     - A broken ids role leaves the host blind to attacks while looking
-    #       protected. Its scenario runs Suricata on live traffic, proves a
-    #       broken rule update is rolled back without touching the engine, and
-    #       checks the Suricata/Samhain email digests (needs internet).
-    #     - The gui scenario covers the Rocky Linux 10 remote desktop
-    #       (gnome-remote-desktop): real NLA logins with right/wrong
-    #       credentials, TLS, the UFW rule, and the removal path that deletes
-    #       the secrets.
-    #     - The docker_root scenario runs Docker inside the Debian 13 and Rocky 10
-    #       containers and proves UFW owns Docker's DOCKER-USER chain:
-    #       published ports need a UFW route rule, blocked ports stay shut,
-    #       containers reach only allowed egress ports, across UFW/Docker
-    #       restarts and boot order.
-    #     - The webhook scenario converges logging, ids (fail2ban) and webhook
-    #       together and checks what two local webhook targets receive: real
-    #       fail2ban bans, audit records replayed through audisp-syslog (first
-    #       alert + one digest per admin), and the per-target alert_level.
-    #     - The monitoring_server scenario runs Prometheus, Alertmanager and
-    #       Grafana in Docker inside a Debian 13 container and proves the
-    #       hardening, the self and remote TLS scrapes, and that a failed unit
-    #       on a Rocky 10 host arrives as an email and as webhook posts.
-    #     - The projects_podman scenario runs rootless Podman projects on Debian 13 and
-    #       Rocky 10 and proves the isolation: one account and UID range per
-    #       project, no registry egress for projects, ID-checked image hand-off,
-    #       the 443 -> 8443 redirect, per-project egress, scoped project-admin
-    #       sudo, rollback of a failed update, image cleanup and project removal.
-    #     - The projects_docker scenario runs the same projects and checks on
-    #       rootless Docker: one dockerd per project account, none of them root.
-    #     - The honeypot scenario runs the honeypot sample's Cowrie and OpenCanary
-    #       as projects (Podman on Debian 13, rootless Docker on Rocky 10), each
-    #       host attacking the other: nothing sent out, CrowdSec bans and alerts
-    #       raised from their events.
-    #     - The first_site scenario runs playbook.yml from nothing, as a new admin
-    #       would: its prompts answered in a terminal create the deployment and
-    #       vault, then the hardened WordPress sample is provisioned behind the
-    #       WAF on Debian 13, installed and claimed, HTTP redirected to HTTPS.
-    #     - The bunkerweb_k8s scenario runs a single-node k3s cluster with UFW
-    #       active and installs BunkerWeb from its Helm chart without the Ingress
-    #       controller: the site served through the node's port 80 from a second
-    #       container, attacks blocked, no ClusterRole or API tokens, the
-    #       NetworkPolicies, unprivileged components, the UI over port-forward.
-    #     - The knockd scenario knocks from a third container on Debian 13 and
-    #       Rocky 10 servers: SSH stays closed until the sequence arrives, opens for
-    #       the knocking address only and closes itself after the auto-close window,
-    #       and a rule left open by a killed knockd is deleted when it starts again.
-    #     - The wazuh_agent scenario enrolls Debian 13 and Rocky 10 agents with a
-    #       real Wazuh manager through default-deny egress, and proves enrollment is
-    #       refused without the manager's certificate or the right password.
-    #     - The wireguard scenario builds a real mesh of Debian 13, Rocky 10 and an
-    #       admin workstation: pings and connections over the tunnel, the physical
-    #       address stays closed, and turning WireGuard off deletes tunnel and key.
-    #       Needs the wireguard kernel module on the machine running the containers
-    #       (they share its kernel).
-    #     - The tailscale scenario enrolls Debian 13 and Rocky 10 nodes on a
-    #       Headscale tailnet: a direct path through egress filtering, a port open
-    #       over tailscale0 and not on the physical address, and turning Tailscale
-    #       off logs the node out and deletes its key.
-    #     - The backup scenario runs real Restic backups of a Podman and a Docker
-    #       host's volumes to a local repository: a restore compared with the
-    #       original, the retention policy, the failure and stale-backup alerts, and
-    #       turning backups off.
-    #
-    # parallel: runs all roles simultaneously — equivalent to GitHub Actions'
-    # strategy: matrix with fail-fast: false . Each parallel step gets its own
-    # build container and Docker service, so the scenarios do not share
-    # memory; the heavier steps ask for a bigger one (size: 2x).
-    #
-    # HOW EACH STEP RUNS MOLECULE:
-    #   `molecule test -s <scenario>` from the repository root. Molecule 25+
-    #   finds scenarios by globbing molecule/*/molecule.yml relative to the
-    #   current directory, so running it from inside molecule/<scenario>/
-    #   fails with "glob failed". (A harmless
-    #   "'molecule/default/molecule.yml' glob failed" line still appears:
-    #   this project has no default scenario.) No ANSIBLE_ROLES_PATH or
-    #   ANSIBLE_COLLECTIONS_PATH is needed: Molecule adds <repo>/roles to the
-    #   roles path itself, so the converge playbooks can say `role: ssh` by
-    #   short name, and ansible.cfg's collections_path = ./collections is
-    #   where `ansible-galaxy collection install` put the pinned collections.
-    #
-    # DOCKER-IN-DOCKER:
-    #   Molecule needs to start Docker containers inside the pipeline step.
-    #   Bitbucket Pipelines supports this via the docker service declaration.
-    # =========================================================================
-    - parallel:
-        - step:
-            name: "Molecule: ssh"
-            image: python:3.14.8-slim
-            caches:
-              - pip
-              - docker
-            services:
-              - docker
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s ssh
-              # molecule test runs: dependency → create → converge → verify → destroy
-              # If converge or verify fails, destroy still runs to clean up containers.
-
-        - step:
-            name: "Molecule: firewall"
-            image: python:3.14.8-slim
-            caches:
-              - pip
-              - docker
-            services:
-              - docker
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s firewall
-
-        - step:
-            name: "Molecule: mail_relay"
-            image: python:3.14.8-slim
-            caches:
-              - pip
-              - docker
-            services:
-              - docker
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s mail_relay
-
-        - step:
-            name: "Molecule: ids"
-            image: python:3.14.8-slim
-            # 8 GB step; 6 GB of it for the docker-large service (Suricata).
-            size: 2x
-            caches:
-              - pip
-              - docker
-            services:
-              - docker-large
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s ids
-
-        - step:
-            name: "Molecule: gui"
-            image: python:3.14.8-slim
-            # 8 GB step with the docker-large service: the default 1 GB docker
-            # service is too small for a ~680 MB GNOME install plus systemd.
-            size: 2x
-            caches:
-              - pip
-              - docker
-            services:
-              - docker-large
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s gui
-
-        - step:
-            name: "Molecule: docker_root"
-            image: python:3.14.8-slim
-            # 8 GB step with the docker-large service: two test containers
-            # each run their own dockerd and containers (Docker in Docker).
-            size: 2x
-            caches:
-              - pip
-              - docker
-            services:
-              - docker-large
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s docker_root
-
-        - step:
-            name: "Molecule: webhook"
-            image: python:3.14.8-slim
-            # Two light containers (syslog-ng, fail2ban, a Python HTTP sink).
-            caches:
-              - pip
-              - docker
-            services:
-              - docker
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s webhook
-
-        - step:
-            name: "Molecule: monitoring_exporter"
-            image: python:3.14.8-slim
-            # Three light containers (node_exporter, smartmontools, UFW).
-            caches:
-              - pip
-              - docker
-            services:
-              - docker
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s monitoring_exporter
-
-        - step:
-            name: "Molecule: monitoring_server"
-            image: python:3.14.8-slim
-            # 8 GB step with the docker-large service: the monitoring server
-            # container runs its own dockerd with Prometheus, Alertmanager
-            # and Grafana (Docker in Docker).
-            size: 2x
-            caches:
-              - pip
-              - docker
-            services:
-              - docker-large
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s monitoring_server
-
-        - step:
-            name: "Molecule: projects_podman"
-            image: python:3.14.8-slim
-            # 8 GB step with the docker-large service: two systemd
-            # containers each run rootless Podman projects (nested
-            # containers, image stores on disk-backed volumes).
-            size: 2x
-            caches:
-              - pip
-              - docker
-            services:
-              - docker-large
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s projects_podman
-
-        - step:
-            name: "Molecule: projects_docker"
-            image: python:3.14.8-slim
-            # 8 GB step with the docker-large service: two systemd
-            # containers, each project account with its own rootless dockerd.
-            size: 2x
-            caches:
-              - pip
-              - docker
-            services:
-              - docker-large
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s projects_docker
-
-        - step:
-            name: "Molecule: honeypot"
-            image: python:3.14.8-slim
-            # 8 GB step with the docker-large service: two systemd
-            # containers running Cowrie and OpenCanary as rootless projects.
-            size: 2x
-            caches:
-              - pip
-              - docker
-            services:
-              - docker-large
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s honeypot
-
-        - step:
-            name: "Molecule: first_site"
-            image: python:3.14.8-slim
-            # 8 GB step with the docker-large service: one systemd container
-            # running the whole playbook (WordPress, MariaDB and the WAF).
-            size: 2x
-            caches:
-              - pip
-              - docker
-            services:
-              - docker-large
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s first_site
-
-        - step:
-            name: "Molecule: security_scanning"
-            image: python:3.14.8-slim
-            caches:
-              - pip
-              - docker
-            services:
-              - docker
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s security_scanning
-
-        - step:
-            name: "Molecule: updates"
-            image: python:3.14.8-slim
-            caches:
-              - pip
-              - docker
-            services:
-              - docker
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s updates
-
-        - step:
-            name: "Molecule: bunkerweb_k8s"
-            image: python:3.14.8-slim
-            # 8 GB step with the docker-large service: a single-node k3s
-            # cluster, its images (~1.5 GB) and BunkerWeb with MariaDB.
-            size: 2x
-            caches:
-              - pip
-              - docker
-            services:
-              - docker-large
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s bunkerweb_k8s
-
-        - step:
-            name: "Molecule: knockd"
-            image: python:3.14.8-slim
-            # Three light containers (UFW, knockd, an SSH client).
-            caches:
-              - pip
-              - docker
-            services:
-              - docker
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s knockd
-
-        - step:
-            name: "Molecule: wazuh_agent"
-            image: python:3.14.8-slim
-            # A Wazuh manager container and two agents.
-            caches:
-              - pip
-              - docker
-            services:
-              - docker
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s wazuh_agent
-
-        - step:
-            name: "Molecule: wireguard"
-            image: python:3.14.8-slim
-            # Three light containers; the wireguard kernel module is the
-            # runner's (the containers share its kernel).
-            caches:
-              - pip
-              - docker
-            services:
-              - docker
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s wireguard
-
-        - step:
-            name: "Molecule: tailscale"
-            image: python:3.14.8-slim
-            # A Headscale container and two nodes.
-            caches:
-              - pip
-              - docker
-            services:
-              - docker
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s tailscale
-
-        - step:
-            name: "Molecule: backup"
-            image: python:3.14.8-slim
-            # Two light containers with local Restic repositories.
-            caches:
-              - pip
-              - docker
-            services:
-              - docker
-            script:
-              - pip install -r ci/requirements.txt
-              - ansible-galaxy collection install -r requirements.yml
-              - ANSIBLE_FORCE_COLOR=1 molecule test -s backup
 
   # ===========================================================================
   # BRANCH-SPECIFIC PIPELINES
@@ -854,6 +381,146 @@ pipelines:
   #   Branch: main | Pipeline: security-scan-scheduled | Cron: weekly Monday 06:00 UTC
   # ===========================================================================
   custom:
+
+    # =========================================================================
+    # molecule-own-runner — Molecule role tests on a runner of your own
+    #
+    # Tests the roles against Debian 13, Ubuntu 26.04 and Rocky Linux 10 in
+    # Docker containers running systemd.
+    #
+      # WHY MOLECULE:
+      #   Unit testing individual roles catches regressions before a full
+      #   playbook run against a real server is possible. The ssh and firewall
+      #   roles are the highest-priority roles to test because:
+      #     - A broken ssh role can produce a valid-looking but functionally
+      #       broken sshd_config (e.g. wrong port, weak ciphers), leaving the
+      #       server silently misconfigured.
+      #     - A broken firewall role can leave ports open (missing deny) or
+      #       locked out (SSH not opened before UFW enable). Either is a
+      #       security regression.
+      #     - A broken mail_relay role silences every other role's alerts, or
+      #       opens an SMTP listener. Its scenario delivers real mail to a test
+      #       provider over verified TLS and checks no SMTP port is open.
+      #     - A broken ids role leaves the host blind to attacks while looking
+      #       protected. Its scenario runs Suricata on live traffic, proves a
+      #       broken rule update is rolled back without touching the engine, and
+      #       checks the Suricata/Samhain email digests (needs internet).
+      #     - The gui scenario covers the Rocky Linux 10 remote desktop
+      #       (gnome-remote-desktop): real NLA logins with right/wrong
+      #       credentials, TLS, the UFW rule, and the removal path that deletes
+      #       the secrets.
+      #     - The docker_root scenario runs Docker inside the Debian 13 and Rocky 10
+      #       containers and proves UFW owns Docker's DOCKER-USER chain:
+      #       published ports need a UFW route rule, blocked ports stay shut,
+      #       containers reach only allowed egress ports, across UFW/Docker
+      #       restarts and boot order.
+      #     - The webhook scenario converges logging, ids (fail2ban) and webhook
+      #       together and checks what two local webhook targets receive: real
+      #       fail2ban bans, audit records replayed through audisp-syslog (first
+      #       alert + one digest per admin), and the per-target alert_level.
+      #     - The monitoring_server scenario runs Prometheus, Alertmanager and
+      #       Grafana in Docker inside a Debian 13 container and proves the
+      #       hardening, the self and remote TLS scrapes, and that a failed unit
+      #       on a Rocky 10 host arrives as an email and as webhook posts.
+      #     - The projects_podman scenario runs rootless Podman projects on Debian 13 and
+      #       Rocky 10 and proves the isolation: one account and UID range per
+      #       project, no registry egress for projects, ID-checked image hand-off,
+      #       the 443 -> 8443 redirect, per-project egress, scoped project-admin
+      #       sudo, rollback of a failed update, image cleanup and project removal.
+      #     - The projects_docker scenario runs the same projects and checks on
+      #       rootless Docker: one dockerd per project account, none of them root.
+      #     - The honeypot scenario runs the honeypot sample's Cowrie and OpenCanary
+      #       as projects (Podman on Debian 13, rootless Docker on Rocky 10), each
+      #       host attacking the other: nothing sent out, CrowdSec bans and alerts
+      #       raised from their events.
+      #     - The first_site scenario runs playbook.yml from nothing, as a new admin
+      #       would: its prompts answered in a terminal create the deployment and
+      #       vault, then the hardened WordPress sample is provisioned behind the
+      #       WAF on Debian 13, installed and claimed, HTTP redirected to HTTPS.
+      #     - The bunkerweb_k8s scenario runs a single-node k3s cluster with UFW
+      #       active and installs BunkerWeb from its Helm chart without the Ingress
+      #       controller: the site served through the node's port 80 from a second
+      #       container, attacks blocked, no ClusterRole or API tokens, the
+      #       NetworkPolicies, unprivileged components, the UI over port-forward.
+      #     - The knockd scenario knocks from a third container on Debian 13 and
+      #       Rocky 10 servers: SSH stays closed until the sequence arrives, opens for
+      #       the knocking address only and closes itself after the auto-close window,
+      #       and a rule left open by a killed knockd is deleted when it starts again.
+      #     - The wazuh_agent scenario enrolls Debian 13 and Rocky 10 agents with a
+      #       real Wazuh manager through default-deny egress, and proves enrollment is
+      #       refused without the manager's certificate or the right password.
+      #     - The wireguard scenario builds a real mesh of Debian 13, Rocky 10 and an
+      #       admin workstation: pings and connections over the tunnel, the physical
+      #       address stays closed, and turning WireGuard off deletes tunnel and key.
+      #       Needs the wireguard kernel module on the machine running the containers
+      #       (they share its kernel).
+      #     - The tailscale scenario enrolls Debian 13 and Rocky 10 nodes on a
+      #       Headscale tailnet: a direct path through egress filtering, a port open
+      #       over tailscale0 and not on the physical address, and turning Tailscale
+      #       off logs the node out and deletes its key.
+      #     - The backup scenario runs real Restic backups of a Podman and a Docker
+      #       host's volumes to a local repository: a restore compared with the
+      #       original, the retention policy, the failure and stale-backup alerts, and
+      #       turning backups off.
+      #
+    #
+    # WHERE IT RUNS (ci/README.md, "Where Molecule runs", sets it up):
+    #   Only on a self-hosted Linux Shell runner with the label "molecule"
+    #   (Docker, Python 3.12+ with venv, and git on that machine). Bitbucket
+    #   Cloud's own runners cannot run these tests at all: every scenario
+    #   needs privileged containers (systemd, Docker inside them), which
+    #   Bitbucket Cloud refuses, so there is no hosted variant here.
+    #   It is a custom pipeline, not part of every push: a step whose runner
+    #   does not exist would wait for one, and a copy of this repository
+    #   without a runner would then never finish a pipeline. Run it by hand
+    #   (Pipelines -> Run pipeline -> molecule-own-runner), or on a schedule
+    #   (Repository settings -> Pipelines -> Schedules, branch main: a
+    #   nightly schedule with the default "changed" tests the last day's
+    #   commits).
+    #   Never on pull requests: a pull request's pipeline file comes from its
+    #   author, and a runner of your own must not run a stranger's code
+    #   (ci/README.md, "Keeping your runner safe").
+    #
+    # MOLECULE_SCENARIOS: "changed" (this branch's commits since it left the
+    #   default branch; on the default branch, the last 24 hours), "all", or
+    #   scenario names separated by spaces (molecule/README.md). One step per
+    #   scenario; ci/molecule-run.sh ends the ones the selection leaves out
+    #   within seconds, then checks Docker and that no container of the
+    #   scenario exists yet, installs the pinned tools into a virtualenv of
+    #   the step's own, runs `molecule test` and cleans up.
+    #
+    # RUNNER MEMORY: the heavy scenarios are ids (Suricata takes about 0.5 GB
+    #   of RAM in each of its three containers), gui (a ~680 MB GNOME
+    #   install), projects_docker (about 3.5 GB) and bunkerweb_k8s (about
+    #   3 GB). One runner runs one step at a time; give its machine about
+    #   8 GB of RAM per runner on it.
+    # =========================================================================
+    molecule-own-runner:
+      - variables:
+          - name: MOLECULE_SCENARIOS
+            default: "changed"
+      - parallel:
+          - step: {<<: *molecule-own, name: "Molecule: ssh", script: [ci/molecule-run.sh ssh]}
+          - step: {<<: *molecule-own, name: "Molecule: firewall", script: [ci/molecule-run.sh firewall]}
+          - step: {<<: *molecule-own, name: "Molecule: mail_relay", script: [ci/molecule-run.sh mail_relay]}
+          - step: {<<: *molecule-own, name: "Molecule: ids", script: [ci/molecule-run.sh ids]}
+          - step: {<<: *molecule-own, name: "Molecule: gui", script: [ci/molecule-run.sh gui]}
+          - step: {<<: *molecule-own, name: "Molecule: docker_root", script: [ci/molecule-run.sh docker_root]}
+          - step: {<<: *molecule-own, name: "Molecule: webhook", script: [ci/molecule-run.sh webhook]}
+          - step: {<<: *molecule-own, name: "Molecule: monitoring_exporter", script: [ci/molecule-run.sh monitoring_exporter]}
+          - step: {<<: *molecule-own, name: "Molecule: monitoring_server", script: [ci/molecule-run.sh monitoring_server]}
+          - step: {<<: *molecule-own, name: "Molecule: projects_podman", script: [ci/molecule-run.sh projects_podman]}
+          - step: {<<: *molecule-own, name: "Molecule: projects_docker", script: [ci/molecule-run.sh projects_docker]}
+          - step: {<<: *molecule-own, name: "Molecule: honeypot", script: [ci/molecule-run.sh honeypot]}
+          - step: {<<: *molecule-own, name: "Molecule: first_site", script: [ci/molecule-run.sh first_site]}
+          - step: {<<: *molecule-own, name: "Molecule: bunkerweb_k8s", script: [ci/molecule-run.sh bunkerweb_k8s]}
+          - step: {<<: *molecule-own, name: "Molecule: security_scanning", script: [ci/molecule-run.sh security_scanning]}
+          - step: {<<: *molecule-own, name: "Molecule: knockd", script: [ci/molecule-run.sh knockd]}
+          - step: {<<: *molecule-own, name: "Molecule: wazuh_agent", script: [ci/molecule-run.sh wazuh_agent]}
+          - step: {<<: *molecule-own, name: "Molecule: wireguard", script: [ci/molecule-run.sh wireguard]}
+          - step: {<<: *molecule-own, name: "Molecule: tailscale", script: [ci/molecule-run.sh tailscale]}
+          - step: {<<: *molecule-own, name: "Molecule: backup", script: [ci/molecule-run.sh backup]}
+          - step: {<<: *molecule-own, name: "Molecule: updates", script: [ci/molecule-run.sh updates]}
 
     # =========================================================================
     # security-scan-scheduled — weekly CVE scan (manual / scheduled trigger)

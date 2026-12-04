@@ -71,7 +71,12 @@ jobs:
   #
   # Images scanned: BunkerWeb, and Prometheus, Alertmanager and Grafana
   # (monitoring_server role; same tags as roles/monitoring_server/vars/main.yml)
-  # Additional images can be added to the matrix as more features use containers.
+  # Add an image to IMAGES below as more features use containers.
+  #
+  # ONE JOB FOR ALL IMAGES: Trivy and its vulnerability database (about
+  # 80 MB) are downloaded once, not once per image, and a hosted runner
+  # bills one job, not four. Each image is still scanned when another one
+  # failed; the job fails at the end if any scan could not run.
   #
   # NOTE: aquasecurity/trivy-action and github/codeql-action/upload-sarif are
   # replaced with direct trivy CLI install and table output. Findings appear
@@ -79,22 +84,12 @@ jobs:
   # for SARIF upload).
   # ===========================================================================
   trivy-scan:
-    name: "Trivy CVE scan: ${{ matrix.image }}"
+    name: Trivy CVE scan of the pinned images
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     # permissions: block removed — Forgejo/Gitea do not use GitHub's token
     # permission model.
-
-    strategy:
-      fail-fast: false
-      matrix:
-        image:
-          - "bunkerity/bunkerweb:1.6.19"
-          - "prom/prometheus:v3.16.0-distroless"
-          - "prom/alertmanager:v0.35.1"
-          - "grafana/grafana:13.3.2"
-          # Add additional images here as more features use managed containers.
-          # Format: "registry/image:tag" — use pinned tags for reproducibility.
 
     steps:
       - name: Check out repository
@@ -114,20 +109,27 @@ jobs:
       - name: Run Trivy vulnerability scanner
         # Output as table to job log (SARIF upload is not available in Forgejo/Gitea).
         # Findings are visible in the workflow run logs — review them there.
+        # Findings do not fail the job (--exit-code 0); a scan that cannot
+        # run (an image that no longer exists) does.
+        env:
+          # Format: "registry/image:tag" — use pinned tags for reproducibility.
+          IMAGES: >-
+            bunkerity/bunkerweb:1.6.19
+            prom/prometheus:v3.16.0-distroless
+            prom/alertmanager:v0.35.1
+            grafana/grafana:13.3.2
         run: |
-          echo "=== Trivy CVE scan: ${{ matrix.image }} ==="
-          trivy image \
-            --severity CRITICAL,HIGH \
-            --format table \
-            --exit-code 0 \
-            "${{ matrix.image }}"
-          echo ""
-          echo "=== JSON report saved to trivy-results.json ==="
-          trivy image \
-            --severity CRITICAL,HIGH \
-            --format json \
-            --output trivy-results.json \
-            "${{ matrix.image }}"
+          failed=""
+          for image in $IMAGES; do
+            echo "=== Trivy CVE scan: $image ==="
+            trivy image --severity CRITICAL,HIGH --format table --exit-code 0 "$image" \
+              || failed="$failed $image"
+            echo ""
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::Could not scan:$failed"
+            exit 1
+          fi
 
   # ===========================================================================
   # Job 2: ansible-collections-audit
@@ -169,7 +171,9 @@ jobs:
         shell: bash
         run: |
           echo "=== Installed Ansible Galaxy collections ==="
-          ansible-galaxy collection list --format json | python3 - <<'PYEOF'
+          # The script runs ansible-galaxy itself (a pipe into a heredoc'd
+          # script never reached it).
+          python3 - <<'PYEOF'
           import json, sys, re, subprocess
 
           # Read installed collections

@@ -48,7 +48,7 @@ Configure these rules on the `main` branch before anyone other than the repo own
 
 - **Require a pull request before merging.** No direct push to `main` by anyone, including the repo owner.
 - **Require at least two approving reviews.** A single compromised account cannot grant itself access or remove another admin without a second person noticing.
-- **Require status checks to pass.** At minimum: the `conflict-check` job from `.github/workflows/config-validate.yml`. This ensures the automated checks in `ci/conflict-check/check_conflicts.py` run on every PR — they catch no admin users, malformed SSH keys, and dangerous feature flag combinations before they reach `main`.
+- **Require status checks to pass.** At minimum: the `lint` job from `.github/workflows/lint.yml`. Among its checks, `ci/conflict-check/check_conflicts.py` runs on every PR and catches no admin users, malformed SSH keys, and dangerous feature flag combinations before they reach `main`.
 - **Do not allow administrators to bypass these rules.** GitHub has a specific setting for this. Enable it.
 
 ---
@@ -129,7 +129,7 @@ The reviewer checks:
 - The UID registry comment was updated to include the new entry
 - CI passes all checks
 
-CI runs the conflict checker, ansible-lint, and Molecule tests automatically. The conflict checker (USR003) validates that the SSH key is structurally valid — it is not a substitute for visually checking that the key looks real, but it catches truncation and copy-paste corruption.
+CI runs the conflict checker and ansible-lint automatically, and the Molecule tests the change needs once it reaches `main` (on your own runner, if you set one up: [Where Molecule runs](ci/README.md#where-molecule-runs)). The conflict checker (USR003) validates that the SSH key is structurally valid — it is not a substitute for visually checking that the key looks real, but it catches truncation and copy-paste corruption.
 
 ### Step 6 — merge and deploy
 

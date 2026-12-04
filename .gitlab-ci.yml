@@ -5,12 +5,12 @@
 # This file translates the five GitHub Actions workflows from .github/workflows/
 # into a single self-contained GitLab CI configuration:
 #
-#   lint.yml           -> lint stage (ansible-lint, yamllint, shellcheck,
-#                                     packer-validate, gitleaks)
-#   config-validate.yml -> validate stage (conflict-check, packer-fmt-check)
-#   molecule.yml       -> test stage (molecule tests for ssh, firewall, mail_relay, ids, gui, docker_root,
-#     webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site,
-#     bunkerweb_k8s, security_scanning, knockd, wazuh_agent, wireguard, tailscale and backup roles, and the updaters: updates)
+#   lint.yml           -> lint stage (ansible-lint with the conflict and
+#                                     consistency checks and yamllint,
+#                                     shellcheck, packer-validate, gitleaks)
+#   molecule.yml       -> test stage (Molecule role tests, on a runner of
+#                                     your own; hosted only when started by
+#                                     hand: "STAGE: test" below)
 #   security-scan.yml  -> scan stage (trivy CVE scan, collections audit)
 #   packer-build.yml   -> build stage (Linode and Hetzner golden image builds)
 #
@@ -48,7 +48,14 @@
 #
 #   4. Auto-cancel redundant pipelines — enable in Settings -> CI/CD ->
 #      General pipelines -> Auto-cancel redundant pipelines, to replicate
-#      GitHub's concurrency/cancel-in-progress behavior for Packer builds.
+#      GitHub's concurrency/cancel-in-progress behavior: a newer push stops
+#      the lint jobs still running (interruptible: true). The Molecule jobs
+#      are not interruptible: a cancelled run's changes would go untested.
+#
+#   5. Molecule on a runner of your own (optional; without it no Molecule
+#      job runs on a push): register a runner with the shell executor and a
+#      tag, and set the CI/CD variable MOLECULE_RUNNER to that tag. See
+#      ci/README.md, "Where Molecule runs".
 #
 # SUPPLY-CHAIN PINNING:
 #   Every `image:` (and the Packer download version) is an exact release tag,
@@ -75,7 +82,6 @@
 # ---------------------------------------------------------------------------
 stages:
   - lint
-  - validate
   - test
   - scan
   - build
@@ -120,12 +126,16 @@ default:
 ansible-lint:
   stage: lint
   <<: *pip-cache
+  interruptible: true
   variables:
     PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
   before_script:
     - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml
   script:
+    # Feature flag combinations that conflict (e.g. cloudflared without the
+    # WAF, no admin_users) in the defaults; ERROR and CRITICAL findings fail.
+    - python3 ci/conflict-check/check_conflicts.py
     - ansible-lint
     # `meta: end_host` inside a role ends the WHOLE play for the host and
     # silently skips every later role. See ci/check-no-end-host.sh .
@@ -136,30 +146,14 @@ ansible-lint:
     - python3 ci/check-template-exists.py
     - python3 ci/check-vault-example-sync.py
     - python3 ci/check-vars-consumed.py
+    - python3 ci/check-profiles.py
     - python3 ci/check-doc-links.py
     - python3 ci/check-readme-skeleton.py
     - python3 ci/check-alert-path.py
     - python3 ci/check-jinja-backslashes.py
     - bash ci/check-role-parity.sh
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
-
-# ---------------------------------------------------------------------------
-# Job: yamllint
-#
-# Validates YAML structure across all files in the repository using the
-# configuration in .yamllint.yml . Line-length violations are warnings;
-# structural issues (bad indentation, missing document-start) are errors.
-# ---------------------------------------------------------------------------
-yamllint:
-  stage: lint
-  <<: *pip-cache
-  variables:
-    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
-  before_script:
-    - pip install -r ci/requirements.txt
-  script:
+    # YAML structure across all files (.yamllint.yml): structure errors
+    # fail, long lines warn. In this job: it needs the same install.
     - yamllint .
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -180,8 +174,9 @@ shellcheck:
   # `apt-get install shellcheck`, which pulled whatever Ubuntu and shellcheck
   # versions were current that day.
   image: koalaman/shellcheck-alpine:v0.11.0
+  interruptible: true
   script:
-    - shellcheck packer/scripts/*.sh
+    - shellcheck packer/scripts/*.sh ci/molecule-run.sh
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
@@ -204,6 +199,7 @@ shellcheck:
 packer-validate:
   stage: lint
   image: hashicorp/packer:1.16.1
+  interruptible: true
   script:
     # Formatting, then init and validate for every platform and OS family
     # (ci/check-packer.sh explains what it checks).
@@ -232,83 +228,11 @@ gitleaks:
     # Full history required: gitleaks scans all commits, not just HEAD.
     # A shallow clone (the default) would miss secrets in older commits.
     GIT_DEPTH: 0
+  interruptible: true
   script:
     - gitleaks detect --source . --config .gitleaks.toml --verbose
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
-
-# =============================================================================
-# STAGE: validate
-# =============================================================================
-# WHY THESE CHECKS EXIST:
-#   conflict-check catches issues in the configuration that would be present on
-#   the operator's machine — catching them pre-merge is the goal.
-#   packer-fmt failures are a developer workflow issue; the fix belongs in the MR.
-# =============================================================================
-
-# ---------------------------------------------------------------------------
-# Job: conflict-check
-#
-# Loads every default (roles/common, roles/*/defaults) and runs the rules in
-# ci/conflict-check/check_conflicts.py . Exits 1 (fails CI) if any ERROR or
-# CRITICAL findings exist. WARNING and INFO are printed but do not fail the job.
-#
-# The defaults are intentionally set to safe values (most
-# features disabled, placeholder admin user). This check verifies that the
-# feature flag combinations in the repository are consistent — a developer
-# enabling cloudflared without BunkerWeb in an MR would be caught here.
-# ---------------------------------------------------------------------------
-conflict-check:
-  stage: validate
-  <<: *pip-cache
-  variables:
-    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
-  before_script:
-    - pip install pyyaml
-  script:
-    - python3 ci/conflict-check/check_conflicts.py
-    # Exit code 1 if any ERROR or CRITICAL findings. The script prints
-    # human-readable findings with remediation guidance to stdout.
-    # On failure, the output in the pipeline log explains exactly what
-    # configuration change is needed and why.
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - inventories/example/**
-        - roles/**
-        - playbook.yml
-        - packer/**
-        - ci/**
-    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
-
-# ---------------------------------------------------------------------------
-# Job: packer-fmt-check
-#
-# `packer fmt --check` exits non-zero if any HCL file needs formatting.
-# `--diff` prints the diff so the developer can see exactly what needs to
-# change without running packer fmt locally.
-#
-# Formatted HCL files are required for readability and consistency.
-# packer fmt applies the canonical Packer HCL style (2-space indentation,
-# aligned equals signs in attribute blocks).
-# ---------------------------------------------------------------------------
-packer-fmt-check:
-  stage: validate
-  image: hashicorp/packer:1.16.1
-  script:
-    - packer fmt -check -diff -recursive packer/
-    # --check: exit non-zero if any file needs formatting (CI gate)
-    # --diff:  print the diff so the developer knows what to fix
-    # Fix locally with: packer fmt -recursive packer/
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - inventories/example/**
-        - roles/**
-        - playbook.yml
-        - packer/**
-        - ci/**
     - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
 
 # =============================================================================
@@ -392,67 +316,140 @@ packer-fmt-check:
 #   privileged: true and the cgroup volume mount (in molecule.yml) allow systemd
 #   to manage services inside the container — required for `systemctl status sshd`.
 #
-# The parallel: matrix: runs all roles even if one fails (GitLab default), so
-# you see all breakage in one CI run rather than iterating one at a time.
+# WHERE IT RUNS (ci/README.md, "Where Molecule runs", sets it up):
+#   All 21 scenarios take about ten hours of runner time and pull about
+#   25 GB, more than a hosted plan's monthly allowance in one run. So:
+#   - push to main/master: the scenarios the push's changes need
+#     (ci/molecule-ci.py), on YOUR runner: the one whose tag is in the CI/CD
+#     variable MOLECULE_RUNNER (shell executor, Docker on the same machine).
+#     Without that variable (a fork, a copy with no runner of its own) no
+#     Molecule job is created and nothing is billed.
+#   - by hand (Build -> Pipelines -> Run pipeline), on any branch, with the
+#     variables below: MOLECULE_WHERE "own" (your runner) or "hosted"
+#     (GitLab's shared runners, with Docker-in-Docker), which also needs
+#     MOLECULE_HOSTED_CONFIRMED "yes" and scenario names or "all".
+#   - never in merge request pipelines: an MR's .gitlab-ci.yml comes from its
+#     author, and a runner of your own must not run a stranger's code
+#     (ci/README.md, "Keeping your runner safe"). Review an MR, then run
+#     its branch by hand.
+#   One job per scenario (parallel: matrix); ci/molecule-run.sh ends the
+#   ones the selection leaves out within seconds. On hosted runners each of
+#   those still starts a machine and its Docker service: name the scenarios
+#   rather than leave most of the 21 to skip.
 #
 # RUNNER MEMORY:
-#   Each matrix entry is its own job with its own Docker-in-Docker service.
-#   On GitLab.com shared runners every job gets a separate VM, but a
-#   self-hosted runner with `concurrent` above 1 runs several of them on the
-#   same machine at once. The heavy scenarios are ids (Suricata takes about
-#   0.5 GB of RAM in each of its three containers) and gui (a ~680 MB GNOME
-#   install in one Rocky Linux 10 container), and bunkerweb_k8s (about 3 GB
-#   for k3s, its images and BunkerWeb). Give a self-hosted runner about
-#   8 GB of RAM, or set `concurrent = 1` in its config.toml .
+#   A runner with `concurrent` above 1 (config.toml) runs several scenarios
+#   on the same machine at once. The heavy ones are ids (Suricata takes
+#   about 0.5 GB of RAM in each of its three containers), gui (a ~680 MB
+#   GNOME install), projects_docker (about 3.5 GB) and bunkerweb_k8s (about
+#   3 GB). Give the runner about 8 GB of RAM per job it runs at once;
+#   `concurrent = 1` runs the scenarios one after another.
 # =============================================================================
 
+# Asked for in Build -> Pipelines -> Run pipeline (the form shows each
+# description and offers the options); a push uses them as set here.
+variables:
+  MOLECULE_WHERE:
+    value: "own"
+    options: ["own", "hosted"]
+    description: >-
+      Molecule: own = your runner (CI/CD variable MOLECULE_RUNNER), no compute
+      minutes used. hosted = GitLab's shared runners. WARNING, hosted: about
+      30 compute minutes (times the runner's cost factor) and 1 GB of
+      downloads per scenario; all 21 take about 10 hours and 25 GB.
+  MOLECULE_SCENARIOS:
+    value: "changed"
+    description: >-
+      Molecule: "changed" (own runner only: this branch's commits since it
+      left the default branch; on the default branch, the last 24 hours),
+      "all", or scenario names separated by spaces (molecule/README.md).
+  MOLECULE_HOSTED_CONFIRMED:
+    value: "no"
+    options: ["no", "yes"]
+    description: >-
+      Molecule, hosted only: "yes" = I have read the warning above and accept
+      the cost.
+
+.molecule:
+  stage: test
+  parallel:
+    matrix:
+      - SCENARIO: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook,
+                   monitoring_exporter, monitoring_server, projects_podman,
+                   projects_docker, honeypot, first_site, bunkerweb_k8s,
+                   security_scanning, knockd, wazuh_agent, wireguard, tailscale,
+                   backup, updates]
+  variables:
+    # "changed" compares commits, and fetches the default branch to do so.
+    GIT_DEPTH: "0"
+    MOLECULE_DEFAULT_BRANCH: "$CI_DEFAULT_BRANCH"
+  timeout: 3h
+  # Skips the scenario unless MOLECULE_SCENARIOS selects it, checks Docker
+  # and that no container of the scenario exists yet, installs the pinned
+  # tools into a virtualenv of the job's own, runs `molecule test` and
+  # cleans up (ci/molecule-run.sh explains each).
+  script:
+    - ci/molecule-run.sh "$SCENARIO"
+
 # ---------------------------------------------------------------------------
-# Job: molecule tests (ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter,
-# monitoring_server, projects_podman, projects_docker, honeypot, first_site, bunkerweb_k8s,
-# security_scanning, knockd, wazuh_agent, wireguard, tailscale and backup roles, and the updaters: updates)
+# Job: Molecule on your own runner (shell executor: Docker, Python 3.12+ with
+# venv, and git on that machine; the image: setting does not apply there)
 # ---------------------------------------------------------------------------
 molecule:
-  stage: test
+  extends: .molecule
+  tags: ["$MOLECULE_RUNNER"]
+  rules:
+    - if: '$MOLECULE_RUNNER == null || $MOLECULE_RUNNER == ""'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master")'
+      variables:
+        # The push's own changes: the commits since the branch's previous head.
+        MOLECULE_SCENARIOS: "changed"
+        MOLECULE_BASE: "$CI_COMMIT_BEFORE_SHA"
+    - if: '$CI_PIPELINE_SOURCE == "web" && $MOLECULE_WHERE == "own"'
+
+# ---------------------------------------------------------------------------
+# Job: Molecule on GitLab's shared runners, started by hand only
+# ---------------------------------------------------------------------------
+molecule-hosted:
+  extends: .molecule
   image: python:3.14.8-slim
   <<: *pip-cache
-  variables:
-    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
-    ANSIBLE_FORCE_COLOR: "1"
-    DOCKER_HOST: tcp://docker:2375
-    DOCKER_TLS_CERTDIR: ""
   services:
     # Molecule needs a Docker daemon to create test containers.
     # GitLab CI provides this via the Docker-in-Docker service.
     # Exact release, not the floating `dind` tag (see SUPPLY-CHAIN PINNING).
     - docker:29.8.2-dind
-  parallel:
-    matrix:
-      - ROLE: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook, monitoring_exporter, monitoring_server, projects_podman, projects_docker, honeypot, first_site, bunkerweb_k8s, security_scanning, knockd, wazuh_agent, wireguard, tailscale, backup, updates]
-  before_script:
-    - pip install -r ci/requirements.txt
-    - ansible-galaxy collection install -r requirements.yml
-  script:
-    # Run from the repository root and name the scenario with -s.
-    # Molecule 25+ finds scenarios by globbing molecule/*/molecule.yml
-    # relative to the current directory, so running it from inside
-    # molecule/<role>/ fails with "glob failed". (A harmless
-    # "'molecule/default/molecule.yml' glob failed" line still appears:
-    # this project has no default scenario.)
-    # No ANSIBLE_ROLES_PATH or ANSIBLE_COLLECTIONS_PATH is needed: Molecule
-    # adds $CI_PROJECT_DIR/roles to the roles path itself, so the converge
-    # playbooks can say `role: ssh` by short name, and the collections are
-    # looked up wherever ansible-galaxy installed them in before_script
-    # (ansible.cfg's collections_path = ./collections , or
-    # ~/.ansible/collections if Ansible ignores ansible.cfg because the
-    # runner left the checkout world-writable — both commands see the same
-    # setting either way).
-    - molecule test -s "${ROLE}"
-  # molecule test runs: dependency -> create -> converge -> verify -> destroy
-  # If converge or verify fails, destroy still runs to clean up containers.
-  allow_failure: false
+  variables:
+    GIT_DEPTH: "20"
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+    - if: '$CI_PIPELINE_SOURCE == "web" && $MOLECULE_WHERE == "hosted" && $MOLECULE_HOSTED_CONFIRMED == "yes" && $MOLECULE_SCENARIOS != "changed"'
+
+# ---------------------------------------------------------------------------
+# Job: a manual Molecule run that cannot start, and why (seconds, no Docker)
+# ---------------------------------------------------------------------------
+molecule-request:
+  stage: test
+  image: python:3.14.8-slim
+  script:
+    - |
+      if [ "$MOLECULE_WHERE" = own ]; then
+        echo "No runner of your own: set the CI/CD variable MOLECULE_RUNNER to its tag"
+        echo "(ci/README.md, \"Where Molecule runs\"), or choose MOLECULE_WHERE=hosted."
+      elif [ "$MOLECULE_HOSTED_CONFIRMED" != yes ]; then
+        echo "Hosted runs spend the compute allowance (about 30 minutes and 1 GB per"
+        echo "scenario): set MOLECULE_HOSTED_CONFIRMED=yes to run anyway."
+      else
+        echo "Hosted runs need scenario names or \"all\": \"changed\" needs your own runner."
+      fi
+      exit 1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $MOLECULE_WHERE == "own" && ($MOLECULE_RUNNER == null || $MOLECULE_RUNNER == "")'
+    - if: '$CI_PIPELINE_SOURCE == "web" && $MOLECULE_WHERE == "hosted" && $MOLECULE_HOSTED_CONFIRMED != "yes"'
+    - if: '$CI_PIPELINE_SOURCE == "web" && $MOLECULE_WHERE == "hosted" && $MOLECULE_SCENARIOS == "changed"'
 
 # =============================================================================
 # STAGE: scan

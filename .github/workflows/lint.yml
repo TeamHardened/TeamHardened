@@ -1,6 +1,6 @@
 ---
 # =============================================================================
-# lint.yml — static analysis and secret scanning for every PR and main push
+# lint.yml — static checks and the secret scan, for every PR and main push
 #
 # WHY LINT RUNS ON EVERY PR:
 #   Style, correctness, and secret issues are cheapest to fix before they merge.
@@ -10,18 +10,27 @@
 #   indicate risky patterns (risky-file-permissions, no-changed-when) — they are
 #   trivially fixable in a PR and expensive to diagnose in production.
 #
-# Jobs:
+# ONE JOB, EVERY CHECK:
+#   A hosted runner bills each job separately (often rounded up to a whole
+#   minute) and each job repeats the checkout and the installs, so the checks
+#   share one job (about 5 minutes). Each check still runs when an earlier one
+#   failed (`!cancelled()`), so one run shows every problem; the job fails if
+#   any did. A newer push to the same branch or PR cancels the run still going
+#   (concurrency): the newer one checks the whole tree again anyway.
+#
+# The checks, in order (ci/README.md explains each, and how to run it):
+#   conflict check  — ci/conflict-check/check_conflicts.py on the defaults
 #   ansible-lint    — safety profile: risky patterns, bad modules, missing changed_when
-#                     + ci/check-no-end-host.sh (no play-ending meta in roles)
-#                     + ci/check-template-exists.py, check-vault-example-sync.py,
-#                       check-vars-consumed.py, check-profiles.py, check-doc-links.py,
-#                       check-readme-skeleton.py, check-alert-path.py,
-#                       check-jinja-backslashes.py,
-#                       check-role-parity.sh
-#   yaml-lint       — YAML structure validation across all .yml files
-#   shellcheck      — static analysis for all bash scripts in packer/scripts/
-#   packer-validate — HCL syntax check for all packer build files
-#   secret-scan     — gitleaks full-history scan for credentials and tokens
+#   repository consistency — ci/check-no-end-host.sh , check-task-names.sh ,
+#                     check-template-exists.py , check-vault-example-sync.py ,
+#                     check-vars-consumed.py , check-profiles.py ,
+#                     check-doc-links.py , check-readme-skeleton.py ,
+#                     check-alert-path.py , check-jinja-backslashes.py ,
+#                     check-role-parity.sh
+#   yamllint        — YAML structure across all .yml files
+#   shellcheck      — the bash scripts in packer/scripts/ and ci/
+#   packer          — fmt, then validate every platform (ci/check-packer.sh)
+#   gitleaks        — full-history scan for credentials and tokens
 #
 # SUPPLY-CHAIN PINNING:
 #   Every `uses:` is pinned to a full 40-character commit SHA, never a tag
@@ -39,181 +48,132 @@ on:
     branches: [main, master]
   pull_request:
     branches: [main, master]
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
 
-  # ===========================================================================
-  # Job 1: ansible-lint
-  #
-  # Uses the 'safety' profile (see .ansible-lint) which catches risky patterns
-  # without pure style noise. Style rules are warnings only — they appear in
-  # output but do not fail the job. The Galaxy collection install is required
-  # because ansible-lint resolves collection-qualified module names.
-  # ===========================================================================
-  ansible-lint:
-    name: ansible-lint (safety profile)
+  lint:
+    name: Lint, consistency checks and secret scan
     runs-on: ubuntu-latest
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Cache pip packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('ci/requirements.txt') }}
-          restore-keys: ${{ runner.os }}-pip-
-
-      - name: Install Ansible and ansible-lint
-        run: pip install -r ci/requirements.txt
-
-      - name: Install Ansible Galaxy collections
-        run: ansible-galaxy collection install -r requirements.yml
-
-      - name: Run ansible-lint
-        run: ansible-lint
-
-      # `meta: end_host` inside a role ends the WHOLE play for the host and
-      # silently skips every later role. See ci/check-no-end-host.sh .
-      - name: Ban meta end_host / end_play inside roles
-        run: bash ci/check-no-end-host.sh
-
-      # Repository consistency checks (stdlib only, no extra install). Each
-      # script's header explains what it catches and how to fix a failure.
-      - name: Template and copy src files exist
-        run: python3 ci/check-template-exists.py
-
-      - name: vault/secrets.yml.example matches the vault_* variables in use
-        run: python3 ci/check-vault-example-sync.py
-
-      - name: Every setting (role default) is read by something
-        run: python3 ci/check-vars-consumed.py
-
-      - name: The example deployments name only existing settings
-        run: python3 ci/check-profiles.py
-
-      - name: Documentation links, anchors and diagrams resolve
-        run: python3 ci/check-doc-links.py
-
-      - name: Role READMEs follow the skeleton; settings have Learn pointers
-        run: python3 ci/check-readme-skeleton.py
-
-      - name: Every alert goes through host-alert (no direct sendmail)
-        run: python3 ci/check-alert-path.py
-
-      - name: No doubled backslash inside {{ }} in YAML (it reaches the filter as two)
-        run: python3 ci/check-jinja-backslashes.py
-
-      - name: Every role has a README, a playbook entry and a README.md link
-        run: bash ci/check-role-parity.sh
-
-  # ===========================================================================
-  # Job 2: yaml-lint
-  #
-  # Validates YAML structure across all files in the repository using the
-  # configuration in .yamllint.yml . Line-length violations are warnings;
-  # structural issues (bad indentation, missing document-start) are errors.
-  # ===========================================================================
-  yaml-lint:
-    name: yamllint
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Cache pip packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('ci/requirements.txt') }}
-          restore-keys: ${{ runner.os }}-pip-
-
-      - name: Install yamllint
-        run: pip install -r ci/requirements.txt
-
-      - name: Run yamllint
-        run: yamllint .
-
-  # ===========================================================================
-  # Job 3: shellcheck
-  #
-  # Static analysis for bash scripts in packer/scripts/. shellcheck catches
-  # common shell scripting errors: unquoted variables, missing exit code checks,
-  # usage of deprecated constructs, and patterns that behave differently across
-  # shells. All scripts in this project use #!/usr/bin/env bash and set -euo pipefail.
-  # ===========================================================================
-  shellcheck:
-    name: shellcheck (packer scripts)
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install shellcheck
-        run: sudo apt-get install -y shellcheck
-
-      - name: Run shellcheck on packer scripts
-        run: shellcheck packer/scripts/*.sh
-
-  # ===========================================================================
-  # Job 4: packer-validate
-  #
-  # Validates HCL syntax and variable bindings for all six Packer build files.
-  # `packer validate` checks syntax and ensures all required variables are
-  # provided — it does NOT create any cloud resources, so it is safe and cheap
-  # to run on every PR.
-  #
-  # CI placeholder values are used for all sensitive variables (API tokens,
-  # passwords). Packer validates the variable types and HCL structure without
-  # attempting to authenticate against any cloud provider.
-  #
-  # Platforms validated: linode, hetzner, proxmox, vsphere, virtualbox, hyperv
-  # (matching packer/builds/*/)
-  # ===========================================================================
-  packer-validate:
-    name: packer validate (all platforms)
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Packer
-        uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
-        with:
-          version: "1.16.1"
-
-      # Formatting, then init and validate for every platform and OS family
-      # (ci/check-packer.sh explains what it checks).
-      - name: Packer fmt and validate — every platform
-        run: sh ci/check-packer.sh
-
-  # ===========================================================================
-  # Job 5: secret-scan
-  #
-  # Full git history scan for secrets using gitleaks and .gitleaks.toml.
-  # fetch-depth: 0 ensures the full commit history is available — a shallow
-  # clone would miss secrets introduced in earlier commits that were not
-  # removed in subsequent ones.
-  #
-  # The free gitleaks tier works without a license for public repositories.
-  # For private repositories, add GITLEAKS_LICENSE to repository secrets.
-  # ===========================================================================
-  secret-scan:
-    name: gitleaks secret scan
-    runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Check out repository (full history)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Full history required: gitleaks scans all commits, not just HEAD.
-          # A shallow clone (the default) would miss secrets in older commits.
+          # gitleaks scans every commit, not just the last one: a secret
+          # added and later removed is still in the history.
           fetch-depth: 0
 
-      - name: Run gitleaks
+      - name: Cache pip packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('ci/requirements.txt') }}
+          restore-keys: ${{ runner.os }}-pip-
+
+      - name: Install Ansible, ansible-lint and yamllint
+        id: tools
+        run: |
+          pip install -r ci/requirements.txt
+          # ansible-lint resolves collection-qualified module names.
+          ansible-galaxy collection install -r requirements.yml
+
+      # Feature flag combinations that conflict (e.g. cloudflared without
+      # the WAF, no admin_users); ERROR and CRITICAL findings fail.
+      - name: Configuration conflict check
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python3 ci/conflict-check/check_conflicts.py
+
+      # The 'safety' profile (.ansible-lint): risky patterns without pure
+      # style noise; style rules only warn.
+      - name: ansible-lint (safety profile)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: ansible-lint
+
+      # `meta: end_host` inside a role ends the WHOLE play for the host and
+      # silently skips every later role. See ci/check-no-end-host.sh .
+      - name: Ban meta end_host / end_play inside roles
+        if: ${{ !cancelled() }}
+        run: bash ci/check-no-end-host.sh
+
+      # A task name with item warns "'item' is undefined" when the loop is
+      # empty. See ci/check-task-names.sh .
+      - name: Ban the loop variable in task names
+        if: ${{ !cancelled() }}
+        run: bash ci/check-task-names.sh
+
+      # Repository consistency checks (stdlib only). Each script's header
+      # explains what it catches and how to fix a failure.
+      - name: Template and copy src files exist
+        if: ${{ !cancelled() }}
+        run: python3 ci/check-template-exists.py
+
+      - name: vault/secrets.yml.example matches the vault_* variables in use
+        if: ${{ !cancelled() }}
+        run: python3 ci/check-vault-example-sync.py
+
+      - name: Every setting (role default) is read by something
+        if: ${{ !cancelled() }}
+        run: python3 ci/check-vars-consumed.py
+
+      - name: The example deployments name only existing settings
+        if: ${{ !cancelled() }}
+        run: python3 ci/check-profiles.py
+
+      - name: Documentation links, anchors and diagrams resolve
+        if: ${{ !cancelled() }}
+        run: python3 ci/check-doc-links.py
+
+      - name: Role READMEs follow the skeleton; settings have Learn pointers
+        if: ${{ !cancelled() }}
+        run: python3 ci/check-readme-skeleton.py
+
+      - name: Every alert goes through host-alert (no direct sendmail)
+        if: ${{ !cancelled() }}
+        run: python3 ci/check-alert-path.py
+
+      - name: No doubled backslash inside {{ }} in YAML (it reaches the filter as two)
+        if: ${{ !cancelled() }}
+        run: python3 ci/check-jinja-backslashes.py
+
+      - name: Every role has a README, a playbook entry and a README.md link
+        if: ${{ !cancelled() }}
+        run: bash ci/check-role-parity.sh
+
+      # Structure errors (indentation, document start) fail; long lines warn
+      # (.yamllint.yml).
+      - name: yamllint
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: yamllint .
+
+      # Unquoted variables, unchecked exit codes, constructs that behave
+      # differently across shells.
+      - name: shellcheck (packer and CI scripts)
+        if: ${{ !cancelled() }}
+        run: |
+          command -v shellcheck >/dev/null || sudo apt-get install -y shellcheck
+          shellcheck packer/scripts/*.sh ci/molecule-run.sh
+
+      - name: Set up Packer
+        id: packer
+        if: ${{ !cancelled() }}
+        uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
+        with:
+          version: "1.16.1"
+
+      # Formatting, then init and validate for every platform and OS family,
+      # with placeholder credentials: nothing is created in any cloud
+      # (ci/check-packer.sh explains what it checks).
+      - name: Packer fmt and validate — every platform
+        if: ${{ !cancelled() && steps.packer.outcome == 'success' }}
+        run: sh ci/check-packer.sh
+
+      - name: gitleaks secret scan (full history)
+        if: ${{ !cancelled() }}
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           # The action has no `config` input — the config path is passed via

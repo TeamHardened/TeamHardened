@@ -119,11 +119,13 @@ die() { echo "ERROR: $*" >&2; exit 64; }
 # -----------------------------------------------------------------------------
 # extract_images — print every unique image:tag referenced by the CI files.
 #
-# Matches three shapes (comment lines are skipped automatically because none of
+# Matches four shapes (comment lines are skipped automatically because none of
 # the patterns allow a leading '#'):
 #   image: python:3.14.8-slim         (also `name:` under a GitLab image: map)
 #   - "bunkerity/bunkerweb:1.6.19"    (matrix image lists)
 #   trivy image ... bunkerity/...:tag (Bitbucket scans images by command line)
+#   bunkerity/bunkerweb:1.6.19        (alone on its line: the Forgejo/Gitea
+#                                      scan's IMAGES list, one per line)
 # -----------------------------------------------------------------------------
 extract_images() {
   local files=() g f
@@ -140,6 +142,7 @@ extract_images() {
       -e "^(- )?(image|name):[[:space:]]*${Q}${REF_RE}${Q}([[:space:]]+#.*)?$" \
       -e "^-[[:space:]]+${Q}${REF_RE}${Q}([[:space:]]+#.*)?$" \
       -e "^(- )?trivy image .*[[:space:]]${Q}${REF_RE}${Q}$" \
+      -e "^${Q}${REF_RE}${Q}$" \
       | sed -E 's/[[:space:]]+#.*$//; s/["'"'"']//g; s/.*[[:space:]]//' \
       || true
   done | grep -E "^${REF_RE}$" | LC_ALL=C sort -u

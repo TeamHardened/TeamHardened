@@ -261,9 +261,9 @@ The order keeps a first run safe. Bootstrap puts admin accounts, key + TOTP SSH 
 
 > CI/CD (Continuous Integration / Continuous Deployment) is the practice of automatically testing every change to your infrastructure code before it reaches a live server. A single misplaced character in `sshd_config` can lock every admin out; a secret committed to git history is exposed to everyone who has ever cloned the repository. These are exactly the errors humans miss on manual review but automated checks catch reliably.
 >
-> Every pull request runs **ansible-lint**, **yamllint**, **shellcheck**, **gitleaks** (full-history secret scan), a **configuration conflict check**, **Packer validation**, and **Molecule role tests**; weekly scheduled jobs add a **Trivy CVE scan** and an **Ansible collections audit**. See [ci/README.md](ci/README.md) for what each tool catches and how to run every check locally.
+> Every pull request runs **ansible-lint**, **yamllint**, **shellcheck**, **gitleaks** (full-history secret scan), a **configuration conflict check** and **Packer validation**; every push to `main` adds the **Molecule role tests** its changes need, on a runner of your own (they need privileged containers and hours of runner time, more than a hosted plan allows); weekly scheduled jobs add a **Trivy CVE scan** and an **Ansible collections audit**. See [ci/README.md](ci/README.md) for what each tool catches, how to run every check locally, and [where Molecule runs](ci/README.md#where-molecule-runs).
 >
-> The same pipeline is provided in native syntax for five platforms and activates automatically when you push to one:
+> The same pipeline is provided in native syntax for five platforms and activates automatically when you push to one (Molecule only once you give it a runner):
 >
 > | Platform | Configuration |
 > |---|---|

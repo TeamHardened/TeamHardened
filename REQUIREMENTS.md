@@ -154,9 +154,10 @@ vSphere).
 
 ### CI/CD testing tools (optional — for local test runs)
 
-Required only to run the CI checks locally. GitHub Actions runs these
-automatically on every pull request; you do not need them installed to use
-the playbook.
+Required only to run the CI checks locally. CI runs these automatically
+on every pull request (Molecule on pushes to `main`, on a runner of your
+own: ci/README.md, "Where Molecule runs"); you do not need them installed
+to use the playbook.
 
 The same virtual environment used to run the playbook (above) already
 includes them — `ci/requirements.txt` pins `ansible-core`, `ansible-lint`,

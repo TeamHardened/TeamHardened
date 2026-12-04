@@ -1,6 +1,6 @@
 # Running the CI/CD tests locally
 
-This directory contains tools that run automatically in GitHub Actions on every pull request. You can — and should — run the same checks on your own machine before pushing. Catching a problem locally takes seconds; waiting for a CI run takes minutes and requires a second commit to fix.
+This directory contains the tools CI runs on every pull request and push (the same checks on Forgejo, Gitea, GitHub, GitLab and Bitbucket), and the Molecule tests CI runs on a runner of your own ([Where Molecule runs](#where-molecule-runs)). You can — and should — run the same checks on your own machine before pushing. Catching a problem locally takes seconds; waiting for a CI run takes minutes and requires a second commit to fix.
 
 This guide walks through each tool, explains what it checks, shows you how to run it, and tells you what to do when it finds a problem.
 
@@ -91,7 +91,7 @@ bash ci/check-role-parity.sh
 yamllint .
 
 # 4. Shell script analysis
-shellcheck packer/scripts/*.sh
+shellcheck packer/scripts/*.sh ci/molecule-run.sh
 
 # 5-6. Packer formatting, then validation of every platform and OS family
 sh ci/check-packer.sh
@@ -99,9 +99,11 @@ sh ci/check-packer.sh
 # 7. Secret scan (full git history)
 gitleaks detect --config .gitleaks.toml --source .
 
-# 8. Role unit tests (needs Docker running; run from the project root)
-molecule test -s ssh
-molecule test -s firewall
+# 8. Role unit tests (needs Docker running; run from the project root):
+#    the scenarios your branch's changes need, as CI chooses them, then one
+#    of them as a CI job runs it
+python3 ci/molecule-ci.py select changed
+ci/molecule-run.sh ssh
 
 # 9. CI image digest watch (needs network access, not Docker)
 ci/check-image-digests.sh check
@@ -122,7 +124,7 @@ python3 ci/conflict-check/check_conflicts.py                                    
 python3 ci/conflict-check/check_conflicts.py --deployment inventories/production # your deployment
 ```
 
-Run from the project root. With `--deployment`, it also checks that the deployment's `secrets.yml` is encrypted.
+Run from the project root. With `--deployment`, it also checks that the deployment's `secrets.yml` is encrypted, and that its admins' SSH keys are real keys rather than the placeholder the defaults hold on purpose. Without it (as CI runs it), those two key checks are skipped, since the defaults would always fail them.
 
 **What the output looks like:**
 
@@ -525,19 +527,86 @@ It doesn't need one. CI never runs `playbook.yml` against a deployment: the chec
 
 ---
 
-## What runs automatically in GitHub Actions
+## What runs automatically
 
-You do not need to run everything manually before every commit. The CI pipeline runs automatically:
+You do not need to run everything manually before every commit. The same jobs run on every forge this repository has CI files for (`.forgejo/`, `.gitea/`, `.github/`, `.gitlab-ci.yml` , `bitbucket-pipelines.yml`):
 
-| When | What runs |
-|---|---|
-| Every PR push | Conflict check, ansible-lint, yamllint, shellcheck, packer validate, secret scan, Molecule (ssh + firewall) |
-| Every push to `main`/`master` | All of the above |
-| Changes to `group_vars/**`, `roles/**`, `packer/**` | Config validation, packer fmt check |
-| Changes to CI files, `ci/image-digests.lock` or `ci/check-image-digests.sh` | Image digest watch |
-| Every Monday 05:30 UTC | Image digest watch (fails if a pinned image tag was republished) |
-| Every Monday 06:00 UTC | Trivy CVE scan of container images, Galaxy collection version audit |
+| When | What runs | On which runner |
+|---|---|---|
+| Every PR, and every push to `main`/`master` | One lint job: conflict check, ansible-lint, the consistency checks, yamllint, shellcheck, Packer fmt and validate, secret scan (GitLab and Bitbucket split it into four by image). A newer push to the same branch cancels the run still going. | The forge's (about 5 minutes) |
+| Every push to `main`/`master` | Molecule: the scenarios the push's changes need ([Which scenarios a push runs](#which-scenarios-a-push-runs)) | Yours, once you set one up; without it, nothing runs. Bitbucket: a pipeline you start by hand or schedule |
+| By hand, on any branch | Molecule: the scenarios you choose | Yours, or the forge's after a warning ([Running on the forge's runners](#running-on-the-forges-runners)) |
+| Every Monday 05:30 UTC, and changes to CI files, `ci/image-digests.lock` or `ci/check-image-digests.sh` | Image digest watch (fails if a pinned image tag was republished) | The forge's (GitHub; GitLab and Bitbucket in their scheduled pipeline) |
+| Every Monday 06:00 UTC, and pushes changing `requirements.yml` or `roles/bunkerweb/` | Trivy CVE scan of the deployed images, Galaxy collection version audit | The forge's |
+| Pushes changing `packer/` or the four bootstrap roles, and by hand | Packer golden image builds (only with the cloud tokens set) | The forge's |
 
 Every third-party action in `.github/workflows/` is pinned to a full commit SHA (with the release in a trailing comment), which a hijacked upstream tag cannot repoint (as happened in the March 2026 Trivy compromise, [GHSA-69fq-xp46-6x23 🡽](https://github.com/advisories/GHSA-69fq-xp46-6x23)), and every container image in the CI files uses an exact version tag rather than `latest` . The Forgejo and Gitea copies pin the same way, using full `https://github.com/...` action URLs so the runner can't resolve them against a different action host. Dependabot (`.github/dependabot.yml`) proposes the GitHub bumps as reviewable weekly PRs; Bitbucket, GitLab, Forgejo and Gitea pins are bumped by hand (or with Renovate). Because a tag can be republished, the [image digest watch](#9-image-digest-watch-check-image-digestssh) also checks that each image tag still points to its approved digest, and for images whose publisher signs them with cosign (currently Trivy) that the content carries the publisher's signature.
 
 Findings from the weekly CVE scan appear in **GitHub → Security → Code scanning alerts** — no action needed unless a CRITICAL or HIGH CVE is found in a container image used by the playbook.
+
+---
+
+## Where Molecule runs
+
+The [Molecule tests](#7-molecule-role-tests) are the only heavy part of CI. All 21 scenarios take about ten hours of runner time and pull about 25 GB of images and packages. A hosted plan of, say, 2,000 minutes and 20 GB of downloads a month covers three such runs at most, and most hosted runners cannot run them at all: every scenario needs privileged containers that run systemd, several run Docker or Podman inside those, and the wireguard scenario needs a kernel module on the runner. So Molecule runs on **a runner of your own**, and the forge's runners only when you ask for it by hand:
+
+- **On every push to `main`/`master`**: the scenarios the push's changes need, on your runner. A fork or copy of this repository without a runner of its own runs no Molecule job and spends nothing. Bitbucket is the exception: its push pipelines cannot depend on a runner that may not exist, so there you start the `molecule-own-runner` pipeline by hand or on a schedule.
+- **By hand, on any branch** (a branch to be merged, or `main` to re-run everything): the scenarios you name, `all`, or `changed`, on your runner or, with a warning, on the forge's.
+- **Never on pull requests**: a pull request runs the CI files from its own branch, which its author wrote, and your runner must not run a stranger's code ([Keeping your runner safe](#keeping-your-runner-safe)). Review a PR, then start Molecule on its branch by hand.
+
+Each push gets its own run, and runs wait for each other rather than cancel each other: a cancelled run's changes would go untested, since the next push compares only with its own previous commit.
+
+### Which scenarios a push runs
+
+[`ci/molecule-ci.py`](molecule-ci.py) maps each changed file to the scenarios that run it, and prints why. A role's files select the scenarios that run that role, directly or through another role; a scenario's own files select it and the scenarios that reuse them; a sample selects the scenarios that deploy it. `roles/common/` , `playbook.yml` and the toolchain pins select every scenario, as does any file the script doesn't recognise, so nothing is skipped by mistake. Documentation, the lint checks and Packer select none. Replayed over the 66 commits of November 2026, it would have run 874 scenarios instead of 1,386: half the commits changed `roles/common/` or `playbook.yml` , which every scenario runs.
+
+`changed` compares, in this order: a push's previous head with the new one; a branch with the point where it left the default branch; on the default branch itself, the commits of the last 24 hours (what a nightly schedule wants). Run it yourself before pushing:
+
+```bash
+python3 ci/molecule-ci.py select changed
+```
+
+Each CI job then runs [`ci/molecule-run.sh`](molecule-run.sh) `<scenario>`. It checks Docker and that no container of the scenario exists yet (on a runner that is also a workstation, those would be someone's own Molecule run, which the job would take over and destroy), installs the pinned tools into a virtualenv of the job's own, runs `molecule test` with Molecule's state in a directory of the job's own, and deletes both afterwards. The test containers' anonymous volumes go with the containers (`keep_volumes: false` in every scenario's `molecule.yml`), so the runner's disk does not fill up; the images stay, so your runner downloads each one once, not once per job.
+
+### Setting up your own runner
+
+**The machine:** Linux, ideally a virtual machine that does nothing else ([Keeping your runner safe](#keeping-your-runner-safe)), with:
+
+- Docker, and the runner's account in the `docker` group (Molecule starts its test machines as containers)
+- Python 3.12 or later with `venv` (Debian and Ubuntu: `python3-venv`), and git
+- Node.js on Forgejo and Gitea, whose runners run `actions/checkout` and `actions/cache` with the machine's own `node`
+- about 8 GB of RAM per job it runs at once, and about 50 GB of disk for the images
+- the `wireguard` kernel module, for the wireguard scenario
+- internet access (packages, images, the Suricata rules)
+
+Let it run **one job at a time** unless it has the RAM for more. Then, on your forge:
+
+| Forge | Register the runner | Tell the CI files its name |
+|---|---|---|
+| Forgejo, Gitea | For this repository only (Repository settings → Actions → Runners → Create new runner gives the registration token), with the label `molecule:host` ("host": jobs run directly on the machine and use its Docker, as Molecule does when you run it yourself). In its `config.yaml` , `capacity: 1` . | Repository settings → Actions → Variables: `MOLECULE_RUNNER` = `molecule` |
+| GitHub | Settings → Actions → Runners → New self-hosted runner (Linux), with the extra label `molecule` | Settings → Secrets and variables → Actions → Variables: `MOLECULE_RUNNER` = `molecule` |
+| GitLab | `gitlab-runner register` with the **shell** executor and the tag `molecule`; untick "Run untagged jobs". In its `config.toml` , `concurrent = 1` . | Settings → CI/CD → Variables: `MOLECULE_RUNNER` = `molecule` |
+| Bitbucket | Repository settings → Runners → Add runner → **Linux Shell**, with the custom label `molecule` | Nothing: the `molecule-own-runner` pipeline asks for that label. Run it from Pipelines → Run pipeline, or schedule it (Repository settings → Pipelines → Schedules, branch `main`): nightly with the default `changed` tests the day's commits. |
+
+Push a commit that changes one role (or start Molecule by hand with one scenario's name) and check that the job ran on your runner.
+
+### Running on the forge's runners
+
+> [!WARNING]
+> A hosted run spends your CI allowance: roughly 30 minutes and 1 GB of downloads per scenario, ten hours and 25 GB for all 21. Most hosted Forgejo and Gitea runners cannot start the privileged containers the scenarios need; the job then stops within a few minutes at `molecule create`. Name the few scenarios you need rather than `all`.
+
+| Forge | How |
+|---|---|
+| Forgejo, Gitea, GitHub | Actions → **Molecule role tests** → Run workflow: `runner` = `hosted`, the scenarios, and tick `hosted_confirmed` (without it the run stops, saying why). If your forge's hosted runners are not labelled `ubuntu-latest` , set the variable `MOLECULE_HOSTED_RUNNER` to their label. |
+| GitLab | Build → Pipelines → Run pipeline: `MOLECULE_WHERE` = `hosted`, `MOLECULE_HOSTED_CONFIRMED` = `yes`, and `MOLECULE_SCENARIOS` naming the scenarios or `all` (`changed` needs your own runner). GitLab's shared runners can run Docker-in-Docker. All 21 scenario jobs start; the ones you didn't name end within a minute, but each still starts a machine. |
+| Bitbucket | Not possible: Bitbucket Cloud's runners refuse privileged containers, so every scenario would fail. Use your own runner. |
+
+### Keeping your runner safe
+
+A CI runner runs whatever the CI files say, as its own account, and that account is in the `docker` group, which is the same as root on that machine (anyone who can start containers can mount the host's disk). So:
+
+- **Run it on a machine that holds nothing else**: a virtual machine you could wipe, not your workstation, not a server with deployments or secrets on it, and with no SSH keys, cloud tokens or vault passwords in the runner's account.
+- **Never let it run pull requests from outside.** The CI files here never send pull request jobs to it, but a pull request can change the CI files themselves, and its own copy is what the forge runs for it. Make your forge ask before running workflows from outside contributors' pull requests (GitHub: Settings → Actions → General → "Require approval for all external contributors"; on Forgejo, Gitea and Bitbucket, check how your version handles workflows from forks), and read a pull request's changes to `.forgejo/`, `.gitea/`, `.github/`, `.gitlab-ci.yml` or `bitbucket-pipelines.yml` before approving it. GitLab runs a fork's merge request pipeline in the fork's own project, on the fork's runners, unless you run it in yours. On GitLab you can also mark the runner **protected**, so that it runs pipelines of protected branches only (manual runs on other branches then need the hosted variant).
+- **Register it for this repository only**, not for an organisation or the whole instance, so other repositories cannot send it jobs.
+- **Keep it updated**, like any machine that runs downloaded code, and clean old images now and then (`docker image prune -a --filter until=720h` removes those unused for 30 days; on a machine that runs nothing else, that is only Molecule's).
+

@@ -149,7 +149,9 @@ jobs:
         shell: bash
         run: |
           echo "=== Installed Ansible Galaxy collections ==="
-          ansible-galaxy collection list --format json | python3 - <<'PYEOF'
+          # The script runs ansible-galaxy itself (a pipe into a heredoc'd
+          # script never reached it).
+          python3 - <<'PYEOF'
           import json, sys, re, subprocess
 
           # Read installed collections
