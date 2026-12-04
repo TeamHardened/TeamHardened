@@ -131,10 +131,15 @@ RULES = [
     #
     # Suspended accounts are skipped: a locked account cannot authenticate
     # regardless of its key, so a placeholder key there is harmless.
+    #
+    # Only with --deployment: the defaults and the example deployments hold
+    # the placeholder on purpose, so checking them alone (as CI does) would
+    # always fail on it.
     # -------------------------------------------------------------------------
     {
         "id": "USR002",
         "severity": "ERROR",
+        "deployment_only": True,
         "check": lambda v: any(
             "AAAA..." in u.get("ssh_public_key", "")
             or "your-key" in u.get("ssh_public_key", "")
@@ -161,10 +166,12 @@ RULES = [
     # Example:      ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... user@host
     #
     # Suspended accounts are skipped — their keys are never used for auth.
+    # Only with --deployment, as USR002 (the placeholder is not a valid key).
     # -------------------------------------------------------------------------
     {
         "id": "USR003",
         "severity": "ERROR",
+        "deployment_only": True,
         "check": lambda v: any(
             not SSH_KEY_RE.match(u.get("ssh_public_key", "").strip())
             for u in v.get("admin_users", [])
@@ -510,7 +517,15 @@ def main():
     if not args.json and loaded:
         print(f"Loaded {len(loaded)} file(s): {', '.join(os.path.basename(p) for p in loaded)}")
 
-    findings = run_checks(vars_dict, RULES)
+    rules = RULES
+    if not args.deployment:
+        # A deployment's own values (its admins' keys) are not in the
+        # defaults; those rules need --deployment.
+        rules = [r for r in RULES if not r.get("deployment_only")]
+        if not args.json:
+            skipped = ", ".join(r["id"] for r in RULES if r.get("deployment_only"))
+            print(f"Skipped without --deployment (they check a deployment's own values): {skipped}")
+    findings = run_checks(vars_dict, rules)
     if args.deployment:
         check_vault(args.deployment, findings)
     print_findings(findings, args.json)
