@@ -8,8 +8,9 @@
 #      scenario when that selection leaves it out (ci/molecule-ci.py). The
 #      Actions workflows choose before they start a job and leave it unset;
 #      GitLab and Bitbucket start one job per scenario and skip here.
-#   2. Check Docker, and that no container of this scenario exists yet:
-#      on a runner that is also someone's workstation, those containers are
+#   2. Check Docker (first: on a runner without it, that is the reason to
+#      give), and that no container of this scenario exists yet: on a
+#      runner that is also someone's workstation, those containers are
 #      their own Molecule run, which this one would take over and destroy.
 #   3. Install the pinned tools (ci/requirements.txt, requirements.yml) into
 #      a virtualenv of this job's own, never into the runner's Python.
@@ -17,7 +18,9 @@
 #      finds scenarios relative to the current directory), with Molecule's
 #      state in a directory of this job's own, so it cannot mix with
 #      another run's state for the same scenario on the same machine.
-#   5. Delete the virtualenv and the state, however the test ended.
+#   5. Delete the virtualenv and the state, however the test ended; when
+#      the job is cancelled, first destroy the scenario's containers (a
+#      watcher does it when the runner kills the job outright).
 #
 # The test containers' anonymous volumes go with them (keep_volumes: false
 # in every molecule/*/molecule.yml), so a runner's disk does not fill up
@@ -37,6 +40,9 @@ if [ -n "${MOLECULE_SCENARIOS:-}" ]; then
   fi
 fi
 
+# Docker first: on a hosted runner without it, that is the reason to give.
+python3 ci/molecule-ci.py preflight "$scenario"
+
 # ansible-core needs Python 3.12 or later (ci/README.md, Prerequisites).
 python3 - <<'PY'
 import sys
@@ -44,11 +50,48 @@ if sys.version_info < (3, 12):
     sys.exit(f"Python {sys.version.split()[0]} is too old: the tools need 3.12 or later.")
 PY
 
-python3 ci/molecule-ci.py preflight "$scenario"
+# This job's claim on the scenario here ("<process> <work directory>"),
+# for ci/molecule-ci.py: a later job's preflight refuses to start while
+# this process lives, and removes what it left once it is gone.
+owner_dir="${XDG_CACHE_HOME:-$HOME/.cache}/molecule-ci"
+mkdir -p "$owner_dir"
+owner="$owner_dir/$scenario.owner"
 
-work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/molecule-ci.XXXXXX")"
-cleanup() { rm -rf -- "${work:?}"; }
+# Not under RUNNER_TEMP: a runner deletes that with the job, and the
+# watcher below needs it after the job is gone.
+work="$(mktemp -d "${TMPDIR:-/tmp}/molecule-ci.XXXXXX")"
+molecule_pid=""
+# shellcheck disable=SC2317  # called by the traps below
+cleanup() {
+  local rc=$?
+  trap - EXIT TERM INT HUP
+  if [ -n "$molecule_pid" ]; then
+    # Interrupted (a cancelled job, when the runner sends a signal first):
+    # stop Molecule, then remove what it started, while its state still
+    # says what that is.
+    kill -TERM "$molecule_pid" 2>/dev/null || true
+    wait "$molecule_pid" 2>/dev/null || true
+    echo "Interrupted: destroying the scenario's containers."
+    molecule destroy -s "$scenario" || true
+  fi
+  rm -f -- "$owner"
+  rm -rf -- "${work:?}"
+  exit "$rc"
+}
 trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
+echo "$$ $work" > "$owner"
+
+# A runner that kills a cancelled job outright (forgejo-runner sends
+# SIGKILL) leaves the traps above no chance, and the ansible-playbook
+# Molecule started runs on in a session of its own. This watcher, in a
+# session of its own too, waits for this script to end; if the work
+# directory is still there, it ends that job's processes and removes the
+# scenario's containers and networks (ci/molecule-ci.py, watch).
+python3 ci/molecule-ci.py watch "$$" "$work" "$scenario" \
+  </dev/null >>"$owner_dir/$scenario.watch.log" 2>&1 &
 
 python3 -m venv "$work/venv"
 # shellcheck disable=SC1091
@@ -59,5 +102,11 @@ ansible-galaxy collection install -r requirements.yml
 export MOLECULE_EPHEMERAL_DIRECTORY="$work/state"
 export ANSIBLE_FORCE_COLOR=1
 # test runs dependency, create, converge, idempotence, verify and destroy;
-# destroy runs even when an earlier step fails.
-molecule test -s "$scenario"
+# destroy runs even when an earlier step fails. In the background, so that a
+# signal reaches the traps above at once rather than after the whole test.
+molecule test -s "$scenario" &
+molecule_pid=$!
+rc=0
+wait "$molecule_pid" || rc=$?
+molecule_pid=""
+exit "$rc"

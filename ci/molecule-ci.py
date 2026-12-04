@@ -44,7 +44,13 @@ WHY ONLY THE CHANGED SCENARIOS:
 `preflight` stops a job before it starts containers when Docker is not
 usable, or when containers with the scenario's names already exist: on a
 runner that is also a workstation, they are someone's own Molecule run,
-which `molecule test` would take over and destroy.
+which `molecule test` would take over and destroy. The exception: containers
+claimed by a CI job whose process is gone are its leftovers, and are removed.
+
+`watch` (started by ci/molecule-run.sh) cleans up after a job the runner
+killed outright, as forgejo-runner does to a cancelled job: the job's bash
+traps cannot catch SIGKILL, and the ansible-playbook Molecule started runs
+in a session of its own, so it would go on configuring the containers.
 
 Standard library only: it runs before the Python tools are installed.
 """
@@ -296,6 +302,117 @@ def select(spec, base, log):
     return [s for s in repo.scenarios if s in words]
 
 
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def owner_path(scenario):
+    """Where ci/molecule-run.sh records the job running a scenario here:
+    "<its process id> <its work directory>"."""
+    return (Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+            / "molecule-ci" / f"{scenario}.owner")
+
+
+def read_owner(scenario):
+    try:
+        pid, work = owner_path(scenario).read_text().split()[:2]
+        return int(pid), work
+    except (OSError, ValueError):
+        return None, None
+
+
+def scenario_resources(root, scenario):
+    """The container names (platforms) and the Docker networks
+    (docker_networks) of a scenario's molecule.yml."""
+    text = (root / "molecule" / scenario / "molecule.yml").read_text(encoding="utf-8")
+    platforms = text.split("\nplatforms:", 1)[1] if "\nplatforms:" in text else ""
+    platforms = re.split(r"\n[a-z_]+:", platforms, maxsplit=1)[0]
+    names = re.findall(r"^  - name:\s*[\"']?([A-Za-z0-9_.-]+)", platforms, re.M)
+    networks = set()
+    for block in re.findall(r"^    docker_networks:\n((?:      .*\n)+)", platforms, re.M):
+        networks |= set(re.findall(r"^      - name:\s*[\"']?([A-Za-z0-9_.-]+)", block, re.M))
+    return names, sorted(networks)
+
+
+def reap(work):
+    """End every process still running from a job's work directory: its
+    Molecule and the ansible-playbook it started, which runs in a session of
+    its own and so outlives a job whose process group was killed. Matched by
+    that directory's unique random name in the command line, nothing wider."""
+    import signal
+    import time
+    mine = {os.getpid(), os.getppid()}
+    def matching():
+        found = []
+        for p in Path("/proc").iterdir():
+            if not p.name.isdigit() or int(p.name) in mine:
+                continue
+            try:
+                if work.encode() in (p / "cmdline").read_bytes():
+                    found.append(int(p.name))
+            except OSError:
+                continue
+        return found
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        pids = matching()
+        if not pids:
+            return
+        print(f"Ending {len(pids)} process(es) of the stopped job: {' '.join(map(str, pids))}")
+        for pid in pids:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+        time.sleep(5)
+
+
+def remove_leftovers(names, networks):
+    """docker rm the scenario's containers (with their anonymous volumes)
+    and its networks; ones that are not there are skipped."""
+    ps = subprocess.run(["docker", "ps", "-a", "--format", "{{.Names}}"],
+                        text=True, stdout=subprocess.PIPE, check=True)
+    there = sorted(set(names) & set(ps.stdout.split()))
+    if there:
+        print(f"Removing the containers {', '.join(there)}")
+        subprocess.run(["docker", "rm", "--force", "--volumes", *there], check=False,
+                       stdout=subprocess.DEVNULL)
+    for net in networks:
+        subprocess.run(["docker", "network", "rm", net], check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def watch(parent, work, scenario):
+    """Started by ci/molecule-run.sh in a session of its own. When that
+    script's process is gone without having cleaned up (its work directory
+    is still there), the runner killed it outright (forgejo-runner does
+    this to a cancelled job): end what it left running, remove the
+    scenario's containers and networks, then its work directory."""
+    import time
+    try:
+        os.setsid()
+    except OSError:
+        pass
+    names, networks = scenario_resources(ROOT, scenario)
+    while pid_alive(parent):
+        time.sleep(3)
+    if not os.path.isdir(work):
+        return  # the script cleaned up after itself
+    print(f"The job running '{scenario}' (process {parent}) was stopped before it "
+          f"cleaned up.")
+    reap(work)
+    remove_leftovers(names, networks)
+    pid, _ = read_owner(scenario)
+    if pid == parent:
+        owner_path(scenario).unlink(missing_ok=True)
+    shutil.rmtree(work, ignore_errors=True)
+
+
 def preflight(scenario):
     if shutil.which("docker") is None and os.environ.get("DOCKER_HOST"):
         # A hosted job's own Docker-in-Docker service (GitLab): Molecule
@@ -310,13 +427,27 @@ def preflight(scenario):
                           text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if info.returncode != 0:
         sys.exit("Docker is not reachable from this runner:\n" + info.stderr.strip())
-    text = (ROOT / "molecule" / scenario / "molecule.yml").read_text(encoding="utf-8")
-    platforms = text.split("\nplatforms:", 1)[1] if "\nplatforms:" in text else ""
-    platforms = re.split(r"\n[a-z_]+:", platforms, maxsplit=1)[0]
-    names = re.findall(r"^  - name:\s*[\"']?([A-Za-z0-9_.-]+)", platforms, re.M)
+    names, networks = scenario_resources(ROOT, scenario)
     ps = subprocess.run(["docker", "ps", "-a", "--format", "{{.Names}}"],
                         text=True, stdout=subprocess.PIPE, check=True)
     busy = sorted(set(names) & set(ps.stdout.split()))
+    # The CI job that last claimed this scenario here (ci/molecule-run.sh).
+    owner, work = read_owner(scenario)
+    if owner is not None and pid_alive(owner):
+        sys.exit(f"A CI job (process {owner}) is running '{scenario}' on this machine; "
+                 f"this job would take over its containers. Wait for it to finish.")
+    if owner is not None:
+        # Its job is gone without cleaning up, and its watcher too (the
+        # machine restarted, say): what is left is its, not anyone's run.
+        if work and os.path.isdir(work):
+            reap(work)
+            shutil.rmtree(work, ignore_errors=True)
+        if busy:
+            print(f"Left by a CI job (process {owner}) that was stopped before it "
+                  f"could clean up:")
+            remove_leftovers(names, networks)
+            busy = []
+        owner_path(scenario).unlink(missing_ok=True)
     if busy:
         sys.exit(
             f"Containers named {', '.join(busy)} already exist on this Docker daemon. "
@@ -337,6 +468,10 @@ def main():
                    help="print nothing; exit 0 if SCENARIO is selected, 1 if not")
     p = sub.add_parser("preflight", help="check Docker and the scenario's container names")
     p.add_argument("scenario")
+    w = sub.add_parser("watch", help="(ci/molecule-run.sh) clean up after a killed job")
+    w.add_argument("parent", type=int)
+    w.add_argument("work")
+    w.add_argument("scenario")
     a = ap.parse_args()
     os.chdir(ROOT)
     if a.cmd == "select":
@@ -344,6 +479,8 @@ def main():
         if a.contains:
             sys.exit(0 if a.contains in chosen else 1)
         print(json.dumps(chosen))
+    elif a.cmd == "watch":
+        watch(a.parent, a.work, a.scenario)
     else:
         preflight(a.scenario)
 
