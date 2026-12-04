@@ -44,6 +44,9 @@ platforms:
   - name: gui-debian13
     image: "geerlingguy/docker-debian13-ansible:latest"
     pre_build_image: true
+    # Its anonymous volumes (/var/lib/docker and the like) are deleted with
+    # it: Molecule keeps them by default, a few GB left behind per run.
+    keep_volumes: false
     privileged: true
     # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
     # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
@@ -65,6 +68,7 @@ platforms:
   - name: gui-rockylinux10
     image: "geerlingguy/docker-rockylinux10-ansible:latest"
     pre_build_image: true
+    keep_volumes: false
     privileged: true
     # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
     # from the host. The image declares VOLUME /sys/fs/cgroup, which hides

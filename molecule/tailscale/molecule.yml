@@ -30,6 +30,9 @@ platforms:
     groups: [headscale]
     image: "headscale/headscale:0.29.7@sha256:11f81665e842809db9fe3006a38c56a66e968baa5abd4bac498e86445572b970"
     pre_build_image: true
+    # Its anonymous volumes (/var/lib/docker and the like) are deleted with
+    # it: Molecule keeps them by default, a few GB left behind per run.
+    keep_volumes: false
     command: serve
     tmpfs:
       - /var/lib/headscale
@@ -50,6 +53,7 @@ platforms:
       - name: molecule-tailscale
     image: "geerlingguy/docker-debian13-ansible:latest"
     pre_build_image: true
+    keep_volumes: false
     privileged: true
     # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
     # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
@@ -76,6 +80,7 @@ platforms:
       - name: molecule-tailscale
     image: "geerlingguy/docker-rockylinux10-ansible:latest"
     pre_build_image: true
+    keep_volumes: false
     privileged: true
     # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
     # from the host. The image declares VOLUME /sys/fs/cgroup, which hides

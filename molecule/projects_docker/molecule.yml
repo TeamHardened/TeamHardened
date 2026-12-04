@@ -40,6 +40,9 @@ platforms:
   - name: rldocker-debian13
     image: "geerlingguy/docker-debian13-ansible:latest"
     pre_build_image: true
+    # Its anonymous volumes (/var/lib/docker and the like) are deleted with
+    # it: Molecule keeps them by default, a few GB left behind per run.
+    keep_volumes: false
     privileged: true
     cgroupns_mode: private
     # Mask systemd's binfmt_misc handling: a privileged container shares the
@@ -60,6 +63,7 @@ platforms:
   - name: rldocker-rockylinux10
     image: "geerlingguy/docker-rockylinux10-ansible:latest"
     pre_build_image: true
+    keep_volumes: false
     privileged: true
     cgroupns_mode: private
     # Mask systemd's binfmt_misc handling: a privileged container shares the

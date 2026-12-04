@@ -33,6 +33,9 @@ platforms:
   - name: k8s-debian13
     image: "geerlingguy/docker-debian13-ansible:latest"
     pre_build_image: true
+    # Its anonymous volumes (/var/lib/docker and the like) are deleted with
+    # it: Molecule keeps them by default, a few GB left behind per run.
+    keep_volumes: false
     privileged: true
     cgroupns_mode: private
     # Mask systemd's binfmt_misc handling: a privileged container shares the
@@ -55,6 +58,7 @@ platforms:
   - name: k8s-client
     image: "geerlingguy/docker-debian13-ansible:latest"
     pre_build_image: true
+    keep_volumes: false
     # Mask systemd's binfmt_misc handling: a privileged container shares the
     # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
     # in it, including WSL2's Windows interop on the workstation running molecule.
