@@ -105,6 +105,8 @@ services:
 
 {# §doc bw.compose-sites — Sites in the scheduler settings #}
       # --- Sites --------------------------------------------------------------
+      # Values as written: Compose would read "$name" in them as a variable
+      # (an empty one), so each $ is written $$, which it reads as one $.
       # MULTISITE: each protected project is its own site with its own
       # settings; settings prefixed with a site's first host name apply to
       # that site only.
@@ -128,7 +130,7 @@ services:
       {{ id }}_CUSTOM_CONF_MODSEC_CRS_PARANOIA: {{ ('SecAction "id:' ~ (99000000 + loop.index) ~ ',phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=' ~ s.paranoia_level ~ '"') | to_json }}
 {%   endif %}
 {%   for k, v in (s.settings | default({})).items() %}
-      {{ id }}_{{ k }}: {{ v | string | to_json }}
+      {{ id }}_{{ k }}: {{ v | string | replace('$', '$$') | to_json }}
 {%   endfor %}
 {% endfor %}
 
@@ -136,7 +138,7 @@ services:
       # --- WAF settings for every site (bunkerweb_settings, explained in
       # roles/common/defaults/main/waf.yml) -------------------------------------
 {% for k, v in bunkerweb_global_settings | dictsort %}
-      {{ k }}: {{ v | to_json }}
+      {{ k }}: {{ v | replace('$', '$$') | to_json }}
 {% endfor %}
 {% if cloudflared_enabled | default(false) | bool %}
 

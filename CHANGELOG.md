@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-04
+
+- **Fixed: a `$` followed by a name in a WAF setting was lost.** Compose read `$name` in the WAF's settings as one of its variables, an empty one, so a value such as a regular expression with `$1` reached BunkerWeb cut short, without a warning. Each `$` is now written as Compose expects (`$$`). Run the playbook on hosts with the WAF.
+
 ## 2026-12-03
 
 - **The WAF runs BunkerWeb 1.6.19, and Kubernetes nodes install it from Helm chart 1.4.0 (was 1.1.0).** 1.6.19 fixes a cross-site-scripting bypass in the Core Rule Set's XSS detection (a tab or carriage return inside `javascript:`, libinjection GHSA-r97g-xfh2-h3jj), whitelisted clients that still tripped the Core Rule Set's first rules, and CVEs in the images' OpenSSL, libxml2, BusyBox and libexpat. Its access log now names the logged-in user (`-` when there is none); `waf-log` reads it as before. Chart 1.4.0 replaces a setting the chart also sets instead of writing it twice. **BunkerNet sends less, if you turn it on:** `BUNKERNET_FILTER_HEADERS: "yes"` in `bunkerweb_settings` limits a report to six harmless request headers, and since 1.6.18 cookies and `Authorization` are never sent. BunkerNet stays off by default: a report still carries the full URL and the text a rule matched ([Data the WAF sends out](roles/bunkerweb/README.md#data-the-waf-sends-out)). Run the playbook: it deploys the new images.
