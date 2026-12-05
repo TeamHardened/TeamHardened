@@ -1,0 +1,33 @@
+{
+  "id": "infisical",
+  "name": "Infisical, for its web app, CLI and SDKs",
+  "settings": {
+    "SERVER_NAME": "www.example.com",
+    "USE_REVERSE_PROXY": "yes",
+    "REVERSE_PROXY_HOST": "http://infisical:8080",
+    "REVERSE_PROXY_URL": "/",
+    "AUTO_LETS_ENCRYPT": "yes",
+    "REDIRECT_HTTP_TO_HTTPS": "yes",
+    "USE_ANTIBOT": "no",
+    "ALLOWED_METHODS": "GET|POST|HEAD|PUT|PATCH|DELETE|OPTIONS",
+    "LIMIT_REQ_URL_1": "^/api/v./auth/",
+    "LIMIT_REQ_RATE_1": "2r/s"
+  },
+  "steps": [
+    {
+      "title": "Adjust domains",
+      "subtitle": "The host name, and where BunkerWeb reaches Infisical",
+      "settings": ["SERVER_NAME", "REVERSE_PROXY_HOST", "AUTO_LETS_ENCRYPT"]
+    },
+    {
+      "title": "Let the clients in",
+      "subtitle": "The CLI and SDKs call the API: no JavaScript challenge, its methods allowed",
+      "settings": ["USE_ANTIBOT", "ALLOWED_METHODS"]
+    },
+    {
+      "title": "Protect logins",
+      "subtitle": "HTTPS only, and two authentication requests a second per address",
+      "settings": ["REDIRECT_HTTP_TO_HTTPS", "LIMIT_REQ_URL_1", "LIMIT_REQ_RATE_1"]
+    }
+  ]
+}

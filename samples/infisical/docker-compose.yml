@@ -2,8 +2,10 @@
 # Infisical — self-hosted secrets manager (MIT)
 #
 # Runs on THIS server or a dedicated secrets server. The web UI binds to
-# localhost only; access via SSH tunnel or Tailscale. Never expose Infisical
-# directly to the public internet — it holds all your infrastructure secrets.
+# localhost only; access via SSH tunnel. Never expose Infisical directly to
+# the public internet — it holds all your infrastructure secrets. If it must
+# be reachable from elsewhere, serve it through the host's WAF (template.json,
+# README.md "Through the WAF"), never by publishing its port.
 #
 # Usage:
 #   cp .env.example .env && $EDITOR .env
@@ -81,7 +83,9 @@ services:
       # SMTP_PASSWORD: ${SMTP_PASSWORD}
       # SMTP_SECURE: "true"
     ports:
-      - "127.0.0.1:8080:8080" # localhost only; access via SSH tunnel or Tailscale
+      # Localhost only; access via SSH tunnel, or the WAF. Host port 20080,
+      # not 8080: on a host that runs the WAF, 8080 is the WAF's own.
+      - "127.0.0.1:20080:8080"
     # The API answering: an update that cannot serve is rolled back by the
     # host's update timer (projectctl). Infisical runs its database
     # migrations before it listens, which took over a minute on a fast

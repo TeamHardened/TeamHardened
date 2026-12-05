@@ -1,0 +1,27 @@
+{
+  "id": "wazuh-server",
+  "name": "The Wazuh dashboard, for a browser outside the VPN",
+  "settings": {
+    "SERVER_NAME": "www.example.com",
+    "USE_REVERSE_PROXY": "yes",
+    "REVERSE_PROXY_HOST": "https://wazuh.dashboard",
+    "REVERSE_PROXY_URL": "/",
+    "AUTO_LETS_ENCRYPT": "yes",
+    "REDIRECT_HTTP_TO_HTTPS": "yes",
+    "ALLOWED_METHODS": "GET|POST|HEAD|PUT|DELETE|OPTIONS",
+    "LIMIT_REQ_URL_1": "^/auth/login$",
+    "LIMIT_REQ_RATE_1": "1r/s"
+  },
+  "steps": [
+    {
+      "title": "Adjust domains",
+      "subtitle": "The dashboard's host name, and where BunkerWeb reaches it (HTTPS)",
+      "settings": ["SERVER_NAME", "REVERSE_PROXY_HOST", "AUTO_LETS_ENCRYPT"]
+    },
+    {
+      "title": "Protect logins",
+      "subtitle": "HTTPS only, the dashboard's methods, one login attempt a second per address",
+      "settings": ["REDIRECT_HTTP_TO_HTTPS", "ALLOWED_METHODS", "LIMIT_REQ_URL_1", "LIMIT_REQ_RATE_1"]
+    }
+  ]
+}

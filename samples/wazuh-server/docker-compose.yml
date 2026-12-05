@@ -13,7 +13,7 @@
 #   wazuh-agent ──:1514────────────────────→ wazuh.manager  (events, rules)
 #   wazuh-agent ──:1515────────────────────→ wazuh.manager  (enrollment/authd)
 #                                            wazuh.indexer  (OpenSearch storage)
-#                                            wazuh.dashboard :8443 ─→ SSH tunnel
+#                                            wazuh.dashboard :20443 ─→ SSH tunnel
 #                                                                     ─→ browser
 #
 # Prerequisites:
@@ -30,7 +30,7 @@
 #   docker compose up -d
 #
 # Access the dashboard:
-#   ssh -L 8443:localhost:8443 admin@wazuh-server
+#   ssh -L 8443:localhost:20443 admin@wazuh-server
 #   open https://localhost:8443
 #   (accept the self-signed certificate warning on first visit)
 #
@@ -160,7 +160,7 @@ services:
   # this directly to the internet.
   #
   # Access via SSH tunnel:
-  #   ssh -L 8443:localhost:8443 admin@wazuh-server
+  #   ssh -L 8443:localhost:20443 admin@wazuh-server
   #   open https://localhost:8443   (accept self-signed cert on first visit)
   #
   # Default login: admin / value of INDEXER_PASSWORD from .env
@@ -188,12 +188,15 @@ services:
       - ./config/certs/wazuh.dashboard-key.pem:/usr/share/wazuh-dashboard/certs/wazuh-dashboard-key.pem:ro
     ports:
       # localhost only — the dashboard is accessed via SSH tunnel, not directly:
-      # never expose admin interfaces to the internet, even with authentication.
-      # Host port 8443, not 443: a port below 1024 needs root on the host,
+      # never publish admin interfaces to the internet, even with
+      # authentication. If it must be reachable from elsewhere, only through
+      # the host's WAF (template.json, README.md "Through the WAF").
+      # Host port 20443, not 443: a port below 1024 needs root on the host,
       # and a project of this playbook runs as an unprivileged account (the
-      # projects role refuses one). Inside, the dashboard still listens on
-      # 443 (the image's own port), in the container's own network.
-      - "127.0.0.1:8443:443"
+      # projects role refuses one); not 8443 either, the WAF's own port on a
+      # host that runs it. Inside, the dashboard still listens on 443 (the
+      # image's own port), in the container's own network.
+      - "127.0.0.1:20443:443"
     networks:
       - wazuh-net
     depends_on:

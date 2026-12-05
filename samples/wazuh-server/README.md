@@ -1,6 +1,26 @@
-# Wazuh Server — Manager + Indexer + Dashboard
+<p align="center">
+  <img src="https://raw.githubusercontent.com/homarr-labs/dashboard-icons/main/svg/wazuh.svg" alt="Wazuh logo" width="96" height="96" />
+</p>
 
-This directory contains a Docker Compose stack that runs a single-node Wazuh SIEM on a **dedicated server** and receives security telemetry from the `wazuh-agent` role deployed on every managed host.
+<h1 align="center">Wazuh server</h1>
+
+<p align="center">Manager, indexer and dashboard for the hosts' Wazuh agents, the dashboard private by default</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/BunkerWeb-1.6.19-0b5577?labelColor=1d6f93&style=flat" alt="BunkerWeb 1.6.19" />
+  <img src="https://img.shields.io/badge/OWASP_CRS-4-0b5577?labelColor=1d6f93&style=flat" alt="OWASP CRS 4" />
+</p>
+
+<p align="center">
+  <a href="../README.md">All samples</a> ·
+  <a href="#prerequisites">Prerequisites</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#settings">Settings</a> ·
+  <a href="#files">Files</a> ·
+  <a href="#validation">Validation</a>
+</p>
+
+A single-node Wazuh SIEM as a Compose project, on a **dedicated server**, receiving security telemetry from the `wazuh_agent` role on every managed host. Its BunkerWeb template is for the dashboard only, when it must be served through the WAF; the agents' ports never pass the WAF.
 
 ```
 Managed hosts (via Ansible)          Wazuh server (this stack)
@@ -8,13 +28,20 @@ Managed hosts (via Ansible)          Wazuh server (this stack)
 wazuh-agent :1514 ────────────────→  wazuh.manager  (rules, correlation)
 wazuh-agent :1515 ────────────────→  wazuh.manager  (agent enrollment)
                                      wazuh.indexer  (OpenSearch — event store)
-                                     wazuh.dashboard :8443 ──→ SSH tunnel
+                                     wazuh.dashboard :20443 ─→ SSH tunnel
                                                                ──→ browser
 ```
 
-The dashboard and API are bound to `127.0.0.1` — access them through an SSH tunnel. Agent ports (1514/1515) are exposed to the host network so managed hosts can reach the manager.
+The dashboard and API are bound to `127.0.0.1`: access them through an SSH tunnel, or serve the dashboard through the host's WAF (optional, [below](#through-the-waf-optional)). Agent ports (1514/1515) are exposed to the host network so managed hosts can reach the manager.
 
----
+## At a glance
+
+| Fact        | Value                         |
+| ----------- | ----------------------------- |
+| Template id | `wazuh-server`                |
+| Tested with | not yet tested behind a WAF   |
+| Configs     | 0                             |
+| Upstream    | `https://wazuh.dashboard`     |
 
 ## Prerequisites
 
@@ -48,9 +75,7 @@ Run the playbook:
 ansible-playbook playbook.yml --tags wazuh_agent --ask-vault-pass
 ```
 
----
-
-## Setup
+## Install
 
 **1. Clone or copy this directory onto the Wazuh server.**
 
@@ -125,7 +150,7 @@ The certificate lives in the `wazuh-manager-etc` volume and is valid for ten yea
 
 ```bash
 # Open an SSH tunnel to the Wazuh server
-ssh -L 8443:localhost:8443 admin@wazuh-server
+ssh -L 8443:localhost:20443 admin@wazuh-server
 
 # In your browser:
 # https://localhost:8443
@@ -135,28 +160,42 @@ ssh -L 8443:localhost:8443 admin@wazuh-server
 
 Accept the self-signed certificate warning on first visit (the certificate is issued by the root CA generated in step 3, which your browser does not trust by default).
 
----
+### Through the WAF (optional)
 
-## Adding managed hosts
+> [!WARNING]
+> The dashboard shows every alert of every host, and its `admin` login is the indexer's password, which grants full access to all the events. Served on the internet, that login page is open to everyone. Prefer the tunnel or the VPN. If you must serve it, run it on a host that serves nothing else, give the `admin` account a long random password, and create named accounts with fewer rights for daily use.
 
-Agents enroll automatically when the `wazuh_agent` role runs. After the playbook run completes, verify enrollment from the manager:
+On a Wazuh server this playbook provisions, give the project's entry a `waf:` section. The dashboard listens on the host's loopback (`127.0.0.1:20443`) and answers HTTPS only, with its own certificate, so the WAF connects with TLS (`upstream_tls`):
 
-```bash
-# List registered agents
-docker exec wazuh-manager /var/ossec/bin/agent_control -l
-
-# Check a specific agent's connection status (replace 001 with agent ID)
-docker exec wazuh-manager /var/ossec/bin/agent_control -i 001
+```yaml
+projects:
+  - name: wazuh
+    repo: "https://git.example.org/you/wazuh-server.git"
+    waf:
+      server_names: [wazuh.example.org]
+      upstream_port: 20443
+      upstream_tls: true
 ```
 
-A healthy agent shows `Status: Active`.
+The host then applies [template.json](template.json) with every update, under the same rules as a project's labels ([projects role](../../roles/projects/README.md#waf-settings-from-the-projects-template)). With a BunkerWeb of your own instead, import the template as the community templates' [installation guide 🡽](https://github.com/bunkerity/bunkerweb-templates#install) describes, then set `SERVER_NAME` and `REVERSE_PROXY_HOST`.
 
----
+The dashboard's searches hold query text that can look like an attack to the Core Rule Set. `sudo waf-log wazuh --request <Request ID>` names the rule behind a 403, and the [bunkerweb README](../../roles/bunkerweb/README.md#when-the-waf-blocks-someone-it-should-not) shows how to exclude it for one path.
 
-## Directory structure
+## Settings
+
+[template.json](template.json) gives the dashboard's site these BunkerWeb settings, on top of the WAF's defaults (on a provisioned host, [the host's](../../roles/common/defaults/main/waf.yml)):
+
+- `REDIRECT_HTTP_TO_HTTPS` (`yes`): the admin password never crosses the network unencrypted.
+- `ALLOWED_METHODS` (`GET|POST|HEAD|PUT|DELETE|OPTIONS`): the methods the dashboard's own API calls use.
+- `LIMIT_REQ_URL_1` and `LIMIT_REQ_RATE_1` (`^/auth/login$`, `1r/s`): one login attempt a second per address, against password guessing.
+- `REVERSE_PROXY_HOST` (`https://wazuh.dashboard`): HTTPS, because the dashboard answers nothing else. On a provisioned host, `upstream_tls: true` does the same.
+- `SERVER_NAME`, `USE_REVERSE_PROXY`, `REVERSE_PROXY_URL` and `AUTO_LETS_ENCRYPT` are placeholders for a BunkerWeb elsewhere. A provisioned host ignores them, and `REVERSE_PROXY_HOST`: the `projects` entry names the site and its upstream.
+
+## Files
 
 ```
 samples/wazuh-server/
+├── template.json                # BunkerWeb template for the dashboard (optional)
 ├── docker-compose.yml           # Main three-service stack
 ├── generate-certs.yml           # Certificate generator (run once before main stack)
 ├── .env.example                 # Copy to .env, fill in passwords
@@ -171,7 +210,23 @@ samples/wazuh-server/
         └── admin.pem            # OpenSearch admin certificate
 ```
 
----
+## Validation
+
+Run `jq . template.json` to confirm the template is valid JSON before importing it. Through the WAF, `curl -sI https://wazuh.example.org/` answers with the dashboard's login page, and `sudo waf-log wazuh -f` shows the WAF's answers live while you log in.
+
+## Adding managed hosts
+
+Agents enroll automatically when the `wazuh_agent` role runs. After the playbook run completes, verify enrollment from the manager:
+
+```bash
+# List registered agents
+docker exec wazuh-manager /var/ossec/bin/agent_control -l
+
+# Check a specific agent's connection status (replace 001 with agent ID)
+docker exec wazuh-manager /var/ossec/bin/agent_control -i 001
+```
+
+A healthy agent shows `Status: Active`.
 
 ## Adding this host to the Ansible inventory
 
@@ -202,8 +257,6 @@ projects:
 ```
 
 The `peer_ports` declaration causes the firewall role to automatically open these ports from all other hosts in the inventory — so managed hosts can reach the manager without manual UFW rule configuration.
-
----
 
 ## Retention and storage
 
@@ -241,8 +294,6 @@ Rough storage estimates at default event volume:
 
 Adjust the ISM policy retention period based on your available disk. Compliance requirements (PCI DSS, GDPR) typically mandate 90 days minimum.
 
----
-
 ## Upgrading
 
 Wazuh releases Manager, Indexer, and Dashboard as matching versions — all three must run the same version. Agents must never be **newer** than the manager: Wazuh only guarantees compatibility when the manager is the same version or newer than its agents, so the server is always upgraded first and the agents last.
@@ -254,13 +305,17 @@ Wazuh releases Manager, Indexer, and Dashboard as matching versions — all thre
 
 **A manager on an older release:** keep `wazuh_agent_version` in `settings.yml` at the manager's version until you upgrade it (steps above): an agent newer than its manager can stop reporting. The playbook refuses to downgrade an agent that is newer than the pin, and stops with instructions instead.
 
----
-
 ## Security notes
 
-- **Dashboard** is bound to `127.0.0.1:8443` — reachable only via SSH tunnel. Port 8443 rather than 443, so the stack also runs as a project of this playbook, whose unprivileged accounts can't bind ports below 1024. Never expose the dashboard port directly to the internet.
+- **Dashboard** is bound to `127.0.0.1:20443`, reachable only via SSH tunnel, or through the WAF when you choose to serve it. Port 20443 rather than 443, so the stack also runs as a project of this playbook, whose unprivileged accounts can't bind ports below 1024, and rather than 8443, the WAF's own port. Never publish the dashboard port directly to the internet.
 - **API** (port 55000) is also bound to `127.0.0.1` — same rationale.
 - **Agent ports** (1514/1515) must be reachable from managed hosts. If using Tailscale or WireGuard, bind these to the VPN interface instead of `0.0.0.0` — agents connect via Tailscale IPs, and the ports are never reachable from the public internet.
 - The **enrollment password** (`authd.pass`) is the credential that allows new agents to register. If it leaks, an attacker could enroll a rogue agent. Rotate it by updating `secrets.yml`, re-running the playbook, and updating `authd.pass` on the manager.
 - **Certificates** in `config/certs/` are gitignored. Store them alongside your Ansible vault backup in a secure location — loss requires re-generating certificates and restarting all three services.
 - The `INDEXER_PASSWORD` in `.env` grants full read/write access to the OpenSearch cluster and to the dashboard. Treat it like a root password.
+
+---
+
+<p align="center">
+  <a href="../README.md">All samples</a>
+</p>

@@ -1,34 +1,40 @@
-# Infisical — Self-Hosted Secrets Manager
+<p align="center">
+  <img src="https://raw.githubusercontent.com/homarr-labs/dashboard-icons/main/svg/infisical.svg" alt="Infisical logo" width="96" height="96" />
+</p>
 
-This directory contains a Docker Compose stack that runs
-[Infisical 🡽](https://infisical.com) (MIT licence) as a self-hosted alternative
-to distributing the ansible-vault password as a shared credential.
+<h1 align="center">Infisical</h1>
 
----
+<p align="center">A self-hosted secrets manager instead of a shared vault password, private by default</p>
 
-## Why bother?
+<p align="center">
+  <img src="https://img.shields.io/badge/BunkerWeb-1.6.19-0b5577?labelColor=1d6f93&style=flat" alt="BunkerWeb 1.6.19" />
+  <img src="https://img.shields.io/badge/OWASP_CRS-4-0b5577?labelColor=1d6f93&style=flat" alt="OWASP CRS 4" />
+</p>
 
-ansible-vault encrypts secrets at rest, but the vault password itself must be
-distributed — shared in a team password manager, stored as a CI secret, or
-memorised. Every person who knows it can decrypt every secret simultaneously,
-there is no audit trail of who read what, and rotating one secret means
-re-encrypting the whole file.
+<p align="center">
+  <a href="../README.md">All samples</a> ·
+  <a href="#prerequisites">Prerequisites</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#settings">Settings</a> ·
+  <a href="#files">Files</a> ·
+  <a href="#validation">Validation</a>
+</p>
 
-Infisical replaces this with per-secret access control, a full audit log, and
-a machine identity system for automated pipelines. The Ansible integration is a
-one-line wrapper around your existing playbook invocation.
+[Infisical 🡽](https://infisical.com) (MIT licence), PostgreSQL and Redis as a Compose project: a self-hosted alternative to distributing the ansible-vault password as a shared credential. By default it listens on the host's loopback only, reached through an SSH tunnel. Its BunkerWeb template is for serving it through the WAF, when CI runners or people outside the VPN need it.
 
-> **Teams with more complex requirements** — multi-environment promotion,
-> dynamic database credentials, hardware security module backends — should
-> evaluate [HashiCorp Vault 🡽](https://www.vaultproject.io) instead. Vault is
-> the industry standard and has a first-class `community.hashi_vault` Ansible
-> collection. The trade-off is operational complexity: Vault requires an
-> "unseal" procedure every time its process restarts, and operating it reliably
-> (auto-unseal via a cloud KMS, HA standby nodes, snapshot backups) is a
-> significant commitment. For a single admin or small team, Infisical is the
-> lower-friction path.
+ansible-vault encrypts secrets at rest, but the vault password itself must be distributed: shared in a team password manager, stored as a CI secret, or memorised. Every person who knows it can decrypt every secret at once, there is no audit trail of who read what, and rotating one secret means re-encrypting the whole file. Infisical replaces this with per-secret access control, a full audit log, and a machine identity system for automated pipelines. The Ansible integration is a one-line wrapper around your existing playbook invocation.
 
----
+> [!NOTE]
+> Teams with more complex requirements (multi-environment promotion, dynamic database credentials, hardware security module backends) should evaluate [HashiCorp Vault 🡽](https://www.vaultproject.io) instead. Vault needs an "unseal" procedure every time its process restarts, and operating it reliably is a significant commitment. For a single admin or small team, Infisical is the lower-friction path.
+
+## At a glance
+
+| Fact        | Value                         |
+| ----------- | ----------------------------- |
+| Template id | `infisical`                   |
+| Tested with | not yet tested behind a WAF   |
+| Configs     | 0                             |
+| Upstream    | `http://infisical:8080`       |
 
 ## Prerequisites
 
@@ -45,9 +51,7 @@ one-line wrapper around your existing playbook invocation.
   ```
   See https://infisical.com/docs/cli/overview for other platforms.
 
----
-
-## Setup
+## Install
 
 **1. Copy this directory into a git repo the server can run.**
 
@@ -66,8 +70,8 @@ openssl rand -base64 32   # → AUTH_SECRET
 openssl rand -base64 32   # → DB_PASSWORD
 ```
 
-Set `SITE_URL` to `http://localhost:8080` for SSH-tunnel access, or
-`http://100.x.x.x:8080` if this server is on your Tailscale network.
+Set `SITE_URL` to `http://localhost:8080` for SSH-tunnel access, or to
+`https://secrets.example.org` when it is served through the WAF.
 
 **3. Start Infisical:**
 
@@ -78,10 +82,11 @@ docker compose up -d
 **4. Complete initial setup via SSH tunnel:**
 
 ```bash
-ssh -L 8080:localhost:8080 admin1@your-server.example.com
+ssh -L 8080:localhost:20080 admin1@your-server.example.com
 ```
 
-Open `http://localhost:8080` in your browser. Create an admin account, then
+Open `http://localhost:8080` in your browser (the tunnel's end of the host's
+port 20080). Create an admin account, then
 create an **organisation** and a **project** (e.g. named after your inventory
 group or server hostname).
 
@@ -101,7 +106,43 @@ Generate a **Universal Auth** client ID and client secret. Store these
 somewhere safe — you will need them in step 3 of the
 [Ansible integration](#ansible-integration) section.
 
----
+### Through the WAF (optional)
+
+> [!WARNING]
+> Infisical holds every secret of your infrastructure. Served on the internet, its login page is open to everyone, and a flaw in Infisical becomes a way to all of them. Prefer the tunnel or the VPN. If CI runners or people outside the VPN need it, serve it through the WAF only, require multi-factor authentication for every member (Organisation settings → Security), and give machine identities IP restrictions.
+
+To serve it, give its `projects` entry a `waf:` section. The service listens on the host's loopback (`127.0.0.1:20080`), which is where the WAF reaches it:
+
+```yaml
+projects:
+  - name: infisical
+    repo: "https://git.example.org/you/infisical.git"
+    waf:
+      server_names: [secrets.example.org]
+      upstream_port: 20080
+```
+
+The host then applies [template.json](template.json) with every update, under the same rules as a project's labels ([projects role](../../roles/projects/README.md#waf-settings-from-the-projects-template)). With a BunkerWeb of your own instead, import the template as the community templates' [installation guide 🡽](https://github.com/bunkerity/bunkerweb-templates#install) describes, then set `SERVER_NAME` and `REVERSE_PROXY_HOST`.
+
+## Settings
+
+[template.json](template.json) gives the site these BunkerWeb settings, on top of the WAF's defaults (on a provisioned host, [the host's](../../roles/common/defaults/main/waf.yml)):
+
+- `USE_ANTIBOT` (`no`): the `infisical` CLI, the SDKs and CI runners call the API and cannot solve a JavaScript challenge. The rate limits and bans still apply.
+- `ALLOWED_METHODS` (`GET|POST|HEAD|PUT|PATCH|DELETE|OPTIONS`): the methods of Infisical's REST API.
+- `REDIRECT_HTTP_TO_HTTPS` (`yes`): no secret, password or token crosses the network unencrypted.
+- `LIMIT_REQ_URL_1` and `LIMIT_REQ_RATE_1` (`^/api/v./auth/`, `2r/s`): two authentication requests a second per address (a login takes two), against password guessing and stolen client secrets being tried at speed.
+- `SERVER_NAME`, `USE_REVERSE_PROXY`, `REVERSE_PROXY_HOST`, `REVERSE_PROXY_URL` and `AUTO_LETS_ENCRYPT` are placeholders for a BunkerWeb elsewhere. A provisioned host ignores them: the `projects` entry names the site and its upstream.
+
+## Files
+
+- `template.json` – the BunkerWeb template: the site's settings, and the steps BunkerWeb's web UI shows.
+- `docker-compose.yml` – Infisical, PostgreSQL and Redis, Infisical on the host's loopback only (port 20080).
+- `.env.example` – copy to `.env`, then generate `ENCRYPTION_KEY`, `AUTH_SECRET` and the database password.
+
+## Validation
+
+Run `jq . template.json` to confirm the template is valid JSON before importing it. Through the WAF, `infisical login` from outside the VPN reaches it, and `sudo waf-log infisical -f` shows the WAF's answers live: a 403 there names the rule that blocked a real request.
 
 ## Secret names
 
@@ -134,8 +175,6 @@ to the Infisical secret name to use when populating the project.
 | `vault_monitoring_scrape_password` | `VAULT_MONITORING_SCRAPE_PASSWORD` |
 
 Only populate the secrets that correspond to features you have enabled.
-
----
 
 ## Ansible integration
 
@@ -197,8 +236,6 @@ For CI/CD pipelines, set `INFISICAL_CLIENT_ID` and `INFISICAL_CLIENT_SECRET`
 as CI secrets, then use the same `infisical run --` prefix in your pipeline
 script.
 
----
-
 ## Migrating from ansible-vault
 
 1. Decrypt the existing vault file on the Ansible controller:
@@ -214,22 +251,11 @@ script.
 4. Create the deployment's `group_vars/all/secrets.yml` as shown in step 2 above.
 5. Test with `infisical run -- ansible-playbook playbook.yml -i inventories/production --check`.
 
----
-
-## Directory structure
-
-```
-samples/infisical/
-├── docker-compose.yml    # Infisical + PostgreSQL + Redis
-└── .env.example          # Copy to .env, generate ENCRYPTION_KEY / AUTH_SECRET
-```
-
----
-
 ## Security notes
 
-- Infisical binds to `127.0.0.1:8080` — not reachable from the public internet.
-  Access via SSH tunnel or Tailscale only.
+- Infisical binds to `127.0.0.1:20080`, not reachable from the public internet
+  except through the WAF when you choose to serve it. Otherwise access it via
+  SSH tunnel only.
 - **Back up `ENCRYPTION_KEY` independently of the server.** It is not stored
   inside the database — losing it makes all secrets permanently unreadable, even
   with a complete database restore. Store it in a password manager alongside the
@@ -241,3 +267,9 @@ samples/infisical/
   every secret access with timestamp and identity — review the audit log
   (Organisation → Audit Logs) after any suspected compromise.
 - `.env` is excluded from git by `.gitignore`. Never commit it.
+
+---
+
+<p align="center">
+  <a href="../README.md">All samples</a>
+</p>
