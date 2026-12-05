@@ -111,6 +111,9 @@
       waf:
         server_names: [webtest.molecule.test]
         upstream_port: 20001
+        # A BunkerWeb template the superuser chose (waf-template/), which
+        # plain uses too.
+        template: "{{ playbook_dir }}/waf-template"
         settings:
           # The superuser's setting wins over the project's label of the
           # same name (commits.yml sets bunkerweb.MAX_CLIENT_SIZE: 50m).
@@ -137,8 +140,9 @@
       branch: main
       update_enabled: true
     # A second site behind the WAF whose Compose file never mentions
-    # BunkerWeb: only the inventory's settings below and the host's defaults
-    # apply to it, and webtest's labels never reach it. Its paranoia level,
+    # BunkerWeb: only the inventory's settings below (its template's under
+    # them) and the host's defaults apply to it, and webtest's labels never
+    # reach it. Its paranoia level,
     # 2, is its minimum (the host's is 1).
     _plain:
       name: plain
@@ -148,6 +152,7 @@
       waf:
         server_names: [plain.molecule.test]
         upstream_port: 20002
+        template: "{{ playbook_dir }}/waf-template"
         settings:
           MAX_CLIENT_SIZE: "2k"
           CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=2"'

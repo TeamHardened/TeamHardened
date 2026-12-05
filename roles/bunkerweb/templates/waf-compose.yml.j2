@@ -107,6 +107,8 @@ services:
       # --- Sites --------------------------------------------------------------
       # Values as written: Compose would read "$name" in them as a variable
       # (an empty one), so each $ is written $$, which it reads as one $.
+      # A setting from a template's file (CUSTOM_CONF_<type>_<name>) holds
+      # the whole file, over several lines.
       # MULTISITE: each protected project is its own site with its own
       # settings; settings prefixed with a site's first host name apply to
       # that site only.
@@ -121,7 +123,12 @@ services:
       # {{ s.project }}
       {{ id }}_SERVER_NAME: "{{ s.server_names | join(' ') }}"
       {{ id }}_USE_REVERSE_PROXY: "yes"
-      {{ id }}_REVERSE_PROXY_HOST: "http://{{ bunkerweb_upstream_host }}:{{ s.upstream_port }}"
+{%   if s.upstream_tls %}
+      # The upstream answers HTTPS only (waf.upstream_tls): encrypted on the
+      # host's loopback too, its certificate not checked (it is the
+      # project's own, often self-signed; nothing else listens there).
+{%   endif %}
+      {{ id }}_REVERSE_PROXY_HOST: "{{ 'https' if s.upstream_tls else 'http' }}://{{ bunkerweb_upstream_host }}:{{ s.upstream_port }}"
       {{ id }}_REVERSE_PROXY_URL: "/"
 {%   if s.paranoia_level > 1 %}
       # The Core Rule Set's paranoia level for this site, from its waf.settings

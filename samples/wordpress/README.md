@@ -1,16 +1,47 @@
-# WordPress — a hardened sample project
+<p align="center">
+  <img src="https://raw.githubusercontent.com/homarr-labs/dashboard-icons/main/svg/wordpress.svg" alt="WordPress logo" width="96" height="96" />
+</p>
 
-A hardened sample project: [WordPress 🡽](https://wordpress.org/) and its MariaDB database, shipped with the playbook. It is the first project of the [example profiles](../../inventories/profiles/), and what the first run offers on a host with no projects. It runs rootless, behind the [BunkerWeb WAF](../../roles/bunkerweb/README.md), with a free Let's Encrypt certificate. Nothing needs preparing beyond its host name.
+<h1 align="center">WordPress</h1>
+
+<p align="center">A hardened WordPress site, with its BunkerWeb template</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/BunkerWeb-1.6.19-0b5577?labelColor=1d6f93&style=flat" alt="BunkerWeb 1.6.19" />
+  <img src="https://img.shields.io/badge/OWASP_CRS-4-0b5577?labelColor=1d6f93&style=flat" alt="OWASP CRS 4" />
+</p>
+
+<p align="center">
+  <a href="../README.md">All samples</a> ·
+  <a href="#prerequisites">Prerequisites</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#settings">Settings</a> ·
+  <a href="#files">Files</a> ·
+  <a href="#validation">Validation</a>
+</p>
+
+[WordPress 🡽](https://wordpress.org/) and its MariaDB database, hardened, as a Compose project, together with the BunkerWeb template for its site. It is the first project of the [example profiles](../../inventories/profiles/), and what the first run offers on a host with no projects. On a host this playbook provisions it runs rootless, behind the [BunkerWeb WAF](../../roles/bunkerweb/README.md), with a free Let's Encrypt certificate, and nothing needs preparing beyond its host name. The directory is also a template in the format of [BunkerWeb's community templates 🡽](https://github.com/bunkerity/bunkerweb-templates), so its WAF settings import into any BunkerWeb.
 
 A host can make a container safe to run (its own unprivileged account, the WAF in front, no route around it). The host can't make the application inside it safe to reach. This sample shows the second half: the changes WordPress itself needs, each one explained where it is made.
 
-## What you need
+## At a glance
 
-- A host this playbook provisions, with `container_platform: podman` (the default) or `docker`.
+| Fact        | Value                         |
+| ----------- | ----------------------------- |
+| Template id | `wordpress`                   |
+| Tested with | BunkerWeb 1.6.19, OWASP CRS 4 |
+| Configs     | 0                             |
+| Upstream    | `http://wordpress`            |
+
+## Prerequisites
+
+- A host this playbook provisions, with `container_platform: podman` (the default) or `docker`. Or any Docker or Podman host with a BunkerWeb of its own ([elsewhere](#with-bunkerweb-elsewhere)).
 - A DNS name for the site (`blog.example.com`), with an **A record pointing at the host's public address**. Let's Encrypt checks it before it issues the certificate.
 - A superuser in `admin_users` with an email: they become the site's administrator.
 
-## Set it up
+## Install
+
+### With the host playbook
 
 1. **Point the DNS name at the server**, then run the playbook. The site is this `projects` entry, which comes one of two ways:
    - **From a profile:** its `settings.yml` already lists it, with the placeholder host name `www.example.com`. The first run asks for the real one and writes it there.
@@ -30,15 +61,46 @@ A host can make a container safe to run (its own unprivileged account, the WAF i
 
 2. **Log in.** The run ends by naming the file with your password. Read it with `sudo cat`, keep it in your password manager, and log in at `https://blog.example.com/wp-admin/` with your own user name.
 
-To use another sample or your own repository instead, replace the entry ([the entry, explained](../../roles/common/defaults/main/projects.yml#L136 "§doc projects.wordpress-sample")).
+The host reads [template.json](template.json) with every update, under the same rules as a project's labels ([projects role](../../roles/projects/README.md#waf-settings-from-the-projects-template)). Its host name and upstream come from the entry above, never from the template. To use another sample or your own repository instead, replace the entry ([the entry, explained](../../roles/common/defaults/main/projects.yml#L145 "§doc projects.wordpress-sample")).
 
-## Why it is installed for you
+### Why it is installed for you
 
 A new WordPress site lets **whoever opens it first** create its admin account. Bots watch for new sites, for example from the public certificate logs that list every certificate Let's Encrypt issues, and claim them within minutes. They then upload a plugin that gives them a shell on the server.
 
 So the playbook completes the installer as soon as the site runs, before the first run ends ([the task](../../roles/projects/tasks/samples.yml#L7 "§doc projects.wordpress-install")). [install.php](install.php) runs inside the container as the project's own account, and calls WordPress's own installer. Your account gets a random password that the host generated, and nothing is ever typed or sent over the network.
 
-## What is hardened, and why
+### Making it your own
+
+The sample's files come from the playbook and are copied over on every run, so edits on the server don't last. To change them, copy this directory into a Git repository of your own, then replace `repo: samples/wordpress` with its URL in the entry. The host then follows your repository's commits, checked and rolled back like any project's ([projects role](../../roles/projects/README.md)).
+
+### With BunkerWeb elsewhere
+
+The same files run on any Docker or Podman host:
+
+1. **Start WordPress.** Put a random password in `db_password.txt` and `admin_password.txt` (never committed: `.gitignore`), then run `docker compose up -d`. The site is on `http://127.0.0.1:20001/`. Finish its installer straight away, or run `install.php` the way the playbook does.
+2. **Import the template.** Follow the community templates' [installation guide 🡽](https://github.com/bunkerity/bunkerweb-templates#install) for the web UI or a plugin bundle.
+3. **Adjust the domains.** Set `SERVER_NAME` to the site's host name, and `REVERSE_PROXY_HOST` to where BunkerWeb reaches WordPress: `http://wordpress` on the same Compose network, `http://127.0.0.1:20001` from the same host.
+4. **Save**, then assign the template to the site.
+
+## Settings
+
+[template.json](template.json) gives the site these BunkerWeb settings, on top of the WAF's defaults (on a provisioned host, [the host's](../../roles/common/defaults/main/waf.yml)):
+
+- `REDIRECT_HTTP_TO_HTTPS` (`yes`): plain HTTP on port 80 is redirected to HTTPS, so no login or session cookie ever crosses the network unencrypted. Let's Encrypt's own challenge on port 80 still gets through.
+- `LIMIT_REQ_URL_1` and `LIMIT_REQ_RATE_1` (`^/wp-login.php$`, `1r/s`): one login attempt a second per address, where passwords are guessed. The site's other URLs keep the WAF's generous default.
+- `LIMIT_REQ_URL_2` and `LIMIT_REQ_RATE_2` (`^/xmlrpc.php$`, `1r/s`): the same for XML-RPC, which Apache refuses anyway ([apache/hardening.conf](apache/hardening.conf)). The limit still applies if you allow it again.
+- `SERVER_NAME`, `USE_REVERSE_PROXY`, `REVERSE_PROXY_HOST`, `REVERSE_PROXY_URL` and `AUTO_LETS_ENCRYPT` are placeholders for a BunkerWeb elsewhere. A provisioned host ignores them: the `projects` entry names the site and its upstream, and the host decides certificates.
+
+## Files
+
+- `template.json` – the BunkerWeb template: the site's settings, and the steps BunkerWeb's web UI shows.
+- `docker-compose.yml` – WordPress and MariaDB, each with only the privileges it needs.
+- `apache/hardening.conf`, `php/hardening.ini` – Apache and PHP settings, mounted read-only.
+- `mu-plugins/hardening.php` – a must-use plugin that the dashboard can't switch off.
+- `install.php` – completes WordPress's installer, run by the playbook ([why](#why-it-is-installed-for-you)).
+- `.gitignore` – keeps the password files of a run elsewhere out of Git.
+
+### What is hardened, and why
 
 | Where | What | What it stops |
 |---|---|---|
@@ -46,22 +108,26 @@ So the playbook completes the installer as soon as the site runs, before the fir
 | [docker-compose.yml](docker-compose.yml) | the database's image read-only | a compromised database replacing its own programs |
 | [docker-compose.yml](docker-compose.yml) | memory and process limits | a runaway request or a fork bomb starving the host's other projects |
 | [docker-compose.yml](docker-compose.yml) | no theme or plugin editor (`DISALLOW_FILE_EDIT`), admin only over HTTPS | a stolen admin login being turned into PHP code from the dashboard |
-| [docker-compose.yml](docker-compose.yml) | plain HTTP redirected to HTTPS, by the WAF (a label) | logins and session cookies read or changed on the network |
+| [template.json](template.json) | plain HTTP redirected to HTTPS, logins throttled, by the WAF | logins and session cookies read or changed on the network; password guessing |
 | [apache/hardening.conf](apache/hardening.conf) | no PHP runs from `wp-content/uploads` | an uploaded `photo.php` being run: the most common way into a WordPress site |
 | [apache/hardening.conf](apache/hardening.conf) | XML-RPC refused | hundreds of password guesses per request, and pingback attacks on others |
 | [apache/hardening.conf](apache/hardening.conf), [php/hardening.ini](php/hardening.ini) | no version numbers, no errors in pages | scanners learning which known vulnerabilities to try |
 | [php/hardening.ini](php/hardening.ini) | session cookies HTTPS-only, out of JavaScript's reach | stolen sessions through cross-site scripting or plain HTTP |
 | [mu-plugins/hardening.php](mu-plugins/hardening.php) | account names hidden from visitors, one message for every failed login | guessing logins, half of which is the account's name |
 
-The settings files are mounted read-only, so neither WordPress nor a plugin can change them. The plugin is a "must-use" plugin, which the dashboard can't switch off.
+The settings files are mounted read-only, so neither WordPress nor a plugin can change them.
 
-## How it fits together
+### How it fits together
 
 - **`db`, MariaDB 11.8 LTS,** keeps the content in the volume `db_data`. It publishes no port, so only WordPress, on the project's own network, can reach it. Its root password is random and never stored, because nothing needs it.
 - **`wordpress`, Apache and PHP,** keeps uploads, plugins and themes in the volume `wp_data`. It is published on `127.0.0.1:20001` only, where the firewall lets nothing but the WAF connect.
 - **The passwords are Compose secrets, `db_password` and `admin_password`.** The entry's `secrets:` list has the host generate each once and hand it to the containers at `/run/secrets/<name>` ([projects role](../../roles/projects/README.md#generated-secrets)). WordPress keeps only a hash of the admin password: change it in your profile, and the generated file no longer opens the site.
 - **Volumes and secrets are backed up together** when backups are on ([backup](../../roles/backup/README.md)), and a fresh snapshot is taken before every update.
 - **Updates** come three ways. The host pulls new `wordpress:7-apache` and `mariadb:11.8` images, checks the site's health, and rolls back an update that fails ([projects role](../../roles/projects/README.md#updates-and-rollback)). WordPress updates its own core files and plugins in `wp_data`: the image only installs them on first start. A newer playbook brings newer versions of these files, and the site restarts to read them.
+
+## Validation
+
+Run `jq . template.json` to confirm the template is valid JSON before importing it. On a provisioned host, `curl -sI http://blog.example.com/` answers with a redirect to `https://`, and `sudo waf-log wordpress -f` shows the WAF's answers live while you log in.
 
 ## When the WAF blocks something WordPress needs
 
@@ -77,12 +143,10 @@ The Core Rule Set sometimes blocks legitimate WordPress requests, most often whe
              "id:1000001,phase:1,pass,nolog,ctl:ruleRemoveById=941160"
 ```
 
-The bunkerweb README explains this, and the Core Rule Set's WordPress exclusion plugin, which a superuser can turn on for every WordPress site ([false positives](../../roles/bunkerweb/README.md#sites)).
+In your own copy of the sample, the same exclusion can instead go into the template, as a file under `configs/modsec-crs/` listed in `template.json`. The bunkerweb README explains exclusions, and the Core Rule Set's WordPress exclusion plugin, which a superuser can turn on for every WordPress site ([false positives](../../roles/bunkerweb/README.md#sites)).
 
-## Making it your own
+---
 
-The sample's files come from the playbook and are copied over on every run, so edits on the server don't last. To change them, copy this directory into a Git repository of your own, then replace `repo: samples/wordpress` with its URL in the entry. The host then follows your repository's commits, checked and rolled back like any project's ([projects role](../../roles/projects/README.md)).
-
-## Running it elsewhere
-
-The same files run on any Docker or Podman host. Put a random password in `db_password.txt` and `admin_password.txt` (never committed: `.gitignore`), then run `docker compose up -d`. The site is then on `http://127.0.0.1:20001/`, behind whatever proxy that host uses. Finish its installer straight away, or run `install.php` the way the playbook does.
+<p align="center">
+  <a href="../README.md">All samples</a>
+</p>

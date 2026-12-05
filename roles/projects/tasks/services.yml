@@ -200,10 +200,10 @@
 # MODSECURITY_SEC_RULE_ENGINE: DetectionOnly makes ModSecurity log what it
 # would block, without blocking it: the way to find every false positive of
 # a new application, and a site without its main protection while it lasts.
-# A project's labels may set it (projectctl writes what they set to
-# /var/lib/projects-waf), a superuser's waf.settings too; either way every
-# run says so.
-- name: Read the WAF settings the projects' labels set
+# A project's template.json or labels may set it (projectctl writes what
+# they set to /var/lib/projects-waf), a superuser's waf.settings or
+# waf.template too; either way every run says so.
+- name: Read the WAF settings the projects' templates and labels set
   ansible.builtin.slurp:
     src: "/var/lib/projects-waf/{{ item.name }}.json"
   register: _projects_waf_labels
@@ -219,14 +219,18 @@
       ⚠️  WARNING: the WAF only LOGS attacks on project '{{ item.item.name }}'
       ({{ item.item.waf.server_names | default([]) | join(', ') }}), it does not
       block them: MODSECURITY_SEC_RULE_ENGINE is DetectionOnly
-      ({{ 'its waf.settings' if _inventory else 'its Compose labels' }}). Use it
+      ({{ 'its waf: section' if _inventory else 'its template.json or Compose labels' }}). Use it
       to find false positives (sudo waf-log {{ item.item.name }}), exclude
       them, then remove it.
   loop: "{{ _projects_waf_labels.results | default([]) }}"
   loop_control:
     label: "{{ item.item.name | default('') }}"
   vars:
-    _inventory: "{{ (item.item.waf.settings | default({})).MODSECURITY_SEC_RULE_ENGINE | default('') == 'DetectionOnly' }}"
+    # The site's settings as the bunkerweb role collected them: its
+    # waf.settings over its waf.template.
+    _inventory: >-
+      {{ ((bunkerweb_sites | default([]) | selectattr('project', 'equalto', item.item.name | default('')) | first | default({}, true)).settings
+          | default({})).MODSECURITY_SEC_RULE_ENGINE | default('') == 'DetectionOnly' }}
     _labels: >-
       {{ ((item.content | b64decode | from_json).settings | default({})).MODSECURITY_SEC_RULE_ENGINE | default('') == 'DetectionOnly'
          if item.content is defined else false }}

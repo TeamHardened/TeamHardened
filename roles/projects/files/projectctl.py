@@ -51,6 +51,7 @@ import os
 import pwd
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -279,7 +280,8 @@ def compose(name, *args, with_override=True, check=True, timeout=1800):
     if with_override and os.path.exists(override_file(name)):
         argv += ["-f", override_file(name)]
     if name == WAF_PROJECT and with_override:
-        # Each protected project's WAF settings, from its labels (waf_apply).
+        # Each protected project's WAF settings, from its template.json and
+        # labels (waf_apply).
         for f in sorted(os.listdir(WAF_SITES_DIR)) if os.path.isdir(WAF_SITES_DIR) else []:
             if f.endswith(".json"):
                 argv += ["-f", os.path.join(WAF_SITES_DIR, f)]
@@ -742,7 +744,8 @@ WAF_WEAKER = {
 # CRS rules that set the CRS up or sum the scores up and block: removing
 # one of them would switch the rule set off rather than one false positive.
 CRS_KEEP = [(900000, 901999), (949000, 949999), (959000, 959999), (980000, 980999)]
-MODSEC_FIELD = r"(ARGS|ARGS_NAMES|REQUEST_HEADERS|REQUEST_COOKIES|REQUEST_COOKIES_NAMES):[A-Za-z0-9_.-]{1,64}"
+MODSEC_FIELD = (r"(ARGS|ARGS_GET|ARGS_POST|ARGS_NAMES|FILES|FILES_NAMES|REQUEST_HEADERS"
+                r"|REQUEST_COOKIES|REQUEST_COOKIES_NAMES):[A-Za-z0-9_.-]{1,64}")
 MODSEC_TAG = r"(attack|language|platform)-[a-z0-9-]{2,32}"
 
 
@@ -751,13 +754,40 @@ def modsec_id_ok(rid):
     return 900000 <= n <= 999999 and not any(lo <= n <= hi for lo, hi in CRS_KEEP)
 
 
+def own_rule_id(seed):
+    """A rule ID of the host's own, from 100000000 up: neither the CRS's,
+    BunkerWeb's nor the templates' (all below 10000000), and two sites'
+    rules never share one (the seed names the project)."""
+    return 100000000 + zlib.crc32(seed.encode()) % 800000000
+
+
+def ctl_problem(a):
+    """None for a ctl: action that removes one CRS rule (for one field, or by
+    tag), else why it is refused."""
+    c = re.fullmatch(r"ctl:ruleRemoveById=([0-9]{6})", a) or \
+        re.fullmatch(r"ctl:ruleRemoveTargetById=([0-9]{6});(%s)" % MODSEC_FIELD, a) or \
+        re.fullmatch(r"ctl:ruleRemoveByTag=(%s)" % MODSEC_TAG, a)
+    if not c:
+        return "action %s is not accepted (only pass, nolog and ctl:ruleRemove…)" % a[:80]
+    if not c.group(0).startswith("ctl:ruleRemoveByTag") and not modsec_id_ok(c.group(1)):
+        return "rule %s is the Core Rule Set's setup or blocking rule" % c.group(1)
+    return None
+
+
 def waf_modsec(name, label, value, minimum):
     """(directive, problem) for one ModSecurity label. The directive is
     rebuilt from what the grammar allows, with an ID of its own (the label's
     is not kept: two sites' rules must never share one)."""
-    own = 100000000 + zlib.crc32(("%s/%s" % (name, label)).encode()) % 800000000
+    return modsec_rule(label, value, minimum, label.startswith("CUSTOM_CONF_MODSEC_CRS_"),
+                       own_rule_id("%s/%s" % (name, label)))
+
+
+def modsec_rule(label, value, minimum, crs, own):
+    """(directive, problem) for one one-line ModSecurity directive, a label's
+    or a template's (where it is, in label): before the Core Rule Set loads
+    (crs) only the paranoia level, after it the rule removals below."""
     v = " ".join(value.split())
-    if label.startswith("CUSTOM_CONF_MODSEC_CRS_"):
+    if crs:
         m = re.fullmatch(r'SecAction "id:[0-9]+,phase:1,(?:pass,nolog|nolog,pass)(?:,t:none)?,'
                          r'setvar:tx\.blocking_paranoia_level=([1-4])"', v)
         if not m:
@@ -790,13 +820,9 @@ def waf_modsec(name, label, value, minimum):
     for a in actions.rstrip(",").split(","):
         if a in ("pass", "nolog", "t:none"):
             continue
-        c = re.fullmatch(r"ctl:ruleRemoveById=([0-9]{6})", a) or \
-            re.fullmatch(r"ctl:ruleRemoveTargetById=([0-9]{6});(%s)" % MODSEC_FIELD, a) or \
-            re.fullmatch(r"ctl:ruleRemoveByTag=(%s)" % MODSEC_TAG, a)
-        if not c:
-            return None, "%s: action %s is not accepted (only pass, nolog and ctl:ruleRemove…)" % (label, a)
-        if not c.group(0).startswith("ctl:ruleRemoveByTag") and not modsec_id_ok(c.group(1)):
-            return None, "%s: rule %s is the Core Rule Set's setup or blocking rule" % (label, c.group(1))
+        problem = ctl_problem(a)
+        if problem:
+            return None, "%s: %s" % (label, problem)
         ctls.append(a)
     if not ctls:
         return None, "%s: the rule removes nothing (no ctl:ruleRemove… action)" % label
@@ -804,11 +830,27 @@ def waf_modsec(name, label, value, minimum):
             % (var, op, path, own, phase, ",".join(ctls))), None
 
 
+def waf_setting_problem(key, value):
+    """None when a project may give its site this setting with this value;
+    "superuser" for a setting only the superuser gives; else the reason it
+    is ignored."""
+    if any(re.fullmatch(n, key) for n in WAF_SUPERUSER_ONLY):
+        return "superuser"
+    rule = next((r for r in WAF_SETTINGS if re.fullmatch(r[0], key)), None)
+    if rule is None:
+        return "not a setting projects set on this host (see roles/projects/README.md)"
+    if not re.fullmatch(rule[1], value) or (rule[2] and not rule[2](value)):
+        return "%r is not a value this host accepts" % value[:200]
+    return None
+
+
 def waf_settings(name, cfg):
-    """(settings, notes) from the site service's bunkerweb.* labels: the
-    BunkerWeb settings for this project's site, unprefixed, and a note for
-    every label ignored. A label this host does not take is never an error:
-    the same Compose file may run elsewhere, behind another WAF that does."""
+    """(settings, notes) for this project's site: its template.json first
+    (waf_template), then the bunkerweb.* labels of the service that
+    publishes its upstream, which win over the template. The BunkerWeb
+    settings unprefixed, and a note for everything ignored. Something this
+    host does not take is never an error: the same files may run elsewhere,
+    behind another WAF that does."""
     p = project(name)
     if not p.get("waf_server_names") or not cfg:
         return {}, []
@@ -816,6 +858,11 @@ def waf_settings(name, cfg):
     locked = set(p.get("waf_locked") or [])
     minimum = int(p.get("waf_paranoia_min") or 1)
     settings, notes, superuser_only = {}, [], []
+    for key, value in waf_template(name, minimum, notes, superuser_only).items():
+        if key in locked:
+            notes.append("template.json %s ignored: the superuser set it for this site" % key)
+        else:
+            settings[key] = value
     for svc, scfg in sorted(cfg.get("services", {}).items()):
         labels = {k[10:]: str(v) for k, v in (scfg.get("labels") or {}).items() if k.startswith("bunkerweb.")}
         if not labels:
@@ -840,15 +887,12 @@ def waf_settings(name, cfg):
                     notes.append("bunkerweb.%s ignored: the superuser set it for this site" % key)
                 else:
                     settings[out] = got[1]
-            elif any(re.fullmatch(n, key) for n in WAF_SUPERUSER_ONLY):
-                superuser_only.append("bunkerweb." + key)
             else:
-                rule = next((r for r in WAF_SETTINGS if re.fullmatch(r[0], key)), None)
-                if rule is None:
-                    notes.append("bunkerweb.%s ignored: not a setting projects set on this host "
-                                 "(see roles/projects/README.md)" % key)
-                elif not re.fullmatch(rule[1], value) or (rule[2] and not rule[2](value)):
-                    notes.append("bunkerweb.%s ignored: %r is not a value this host accepts" % (key, value))
+                problem = waf_setting_problem(key, value)
+                if problem == "superuser":
+                    superuser_only.append("bunkerweb." + key)
+                elif problem:
+                    notes.append("bunkerweb.%s ignored: %s" % (key, problem))
                 else:
                     settings[key] = value
     if superuser_only:
@@ -856,6 +900,272 @@ def waf_settings(name, cfg):
                         "certificates, whitelists and ModSecurity itself (the inventory's waf: section)"
                      % ", ".join(superuser_only))
     return settings, notes
+
+
+# §doc projects.waf-template — A site's WAF settings from its template.json
+# =============================================================================
+# WAF settings from the project's own BunkerWeb template
+# =============================================================================
+#
+# A project may carry a BunkerWeb template at the root of its repository,
+# in the format of BunkerWeb's community templates: template.json, whose
+# "settings" are its site's settings and whose "configs" name files under
+# configs/<type>/. The same directory then also imports into any
+# BunkerWeb's web UI. Here it is held to the rules of the labels above, read
+# with every commit, and the labels win over it:
+#   - settings: those of WAF_SETTINGS. The routing a template carries as a
+#     placeholder (SERVER_NAME, REVERSE_PROXY_HOST ...) is the host's and is
+#     skipped quietly; other superuser-only settings are ignored with a note.
+#   - configs: ModSecurity only (modsec-crs/ before the Core Rule Set loads,
+#     modsec/ after it), every directive one of the rule removals the labels
+#     take, or a rule that removes rules for one path (below), written as the
+#     templates' guide writes them (continued lines, one action per line,
+#     chained conditions). Each is rebuilt from what the grammar allows, with
+#     an ID of the host's own. NGINX snippets (server-http/) only from a
+#     superuser's template (waf.template in the inventory).
+# Every file is opened without following a symbolic link, inside the
+# checkout only: a link in the repository cannot make root read anything
+# else.
+
+TEMPLATE_FILE = "template.json"
+TEMPLATE_MAX_BYTES = 256 * 1024
+TEMPLATE_CONFIG = re.compile(r"(modsec-crs|modsec|server-http)/([A-Za-z0-9_.-]{1,64})\.conf")
+# What the host decides for every site; templates carry placeholders for it.
+TEMPLATE_HOST_OWNED = re.compile(r"SERVER_NAME|USE_REVERSE_PROXY|REVERSE_PROXY_HOST|REVERSE_PROXY_URL|AUTO_LETS_ENCRYPT")
+SECRULE = re.compile(r'SecRule (\S+) "([^"]*)"(?: "([^"]*)")?')
+T_ACTION = r"t:(none|normalizePath|normalisePath|lowercase|urlDecodeUni)"
+RULE_START = re.compile(r"(REQUEST_FILENAME|REQUEST_URI)")
+RULE_START_OP = re.compile(r"@(beginsWith|streq|endsWith) (/[A-Za-z0-9/_.~%-]{0,200})")
+RULE_LINK = re.compile(r"&?(ARGS|ARGS_GET|ARGS_POST):[A-Za-z0-9_.-]{1,64}"
+                       r"|ARGS_NAMES|ARGS_GET_NAMES|ARGS_POST_NAMES|REQUEST_METHOD|REQUEST_FILENAME")
+RULE_LINK_OP = re.compile(r"@(beginsWith|streq|endsWith|eq) ([A-Za-z0-9/_.~%:-]{1,200})")
+
+
+def read_in_checkout(name, rel):
+    """The text of a file in the project's checkout, None when it is not
+    there. Each directory on the way and the file itself are opened without
+    following a symbolic link (ValueError), so nothing outside the checkout
+    is read; also ValueError for anything but a regular UTF-8 file of at
+    most TEMPLATE_MAX_BYTES."""
+    parts = rel.split("/")
+    fd = os.open(project_dir(name), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts[:-1]:
+            nfd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+        ffd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:  # ELOOP (a symbolic link), ENOTDIR
+        raise ValueError("%s is not a plain file in the checkout" % rel) from exc
+    finally:
+        os.close(fd)
+    with os.fdopen(ffd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError("%s is not a plain file" % rel)
+        data = f.read(TEMPLATE_MAX_BYTES + 1)
+    if len(data) > TEMPLATE_MAX_BYTES:
+        raise ValueError("%s is larger than %d KB" % (rel, TEMPLATE_MAX_BYTES // 1024))
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("%s is not UTF-8 text" % rel) from exc
+
+
+def modsec_directives(text):
+    """[(line, directive)]: a ModSecurity file's directives, each joined
+    across its continued lines (a backslash at the end) with its whitespace
+    collapsed, comments left out. A comment inside a continued directive
+    (the templates' guide forbids it: ModSecurity does not read it as a
+    comment) gives (line, None), and the rest of that directive is skipped."""
+    out, cur, start, broken = [], [], 0, False
+    for no, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if broken:
+            broken = line.endswith("\\")
+            continue
+        if not cur:
+            if not line or line.startswith("#"):
+                continue
+            start = no
+        elif line.startswith("#"):
+            out.append((start, None))
+            cur, broken = [], True
+            continue
+        more = line.endswith("\\")
+        cur.append(line[:-1] if more else line)
+        if not more:
+            out.append((start, " ".join(" ".join(cur).split())))
+            cur = []
+    if cur:
+        out.append((start, None))
+    return out
+
+
+def rule_actions(text):
+    return [a.strip() for a in (text or "").split(",") if a.strip()]
+
+
+def template_secrule(group, own):
+    """(directive, problem) for a rule that removes rules where its
+    conditions hold: a first condition on the path (REQUEST_FILENAME or
+    REQUEST_URI, @streq, @beginsWith or @endsWith), then optionally chained
+    ones on a query or form field, its name, or the method, with literal
+    values; actions only an id, phase 1 or 2, pass, nolog, transformations
+    and ctl: removals (on the first rule)."""
+    m = SECRULE.fullmatch(group[0])
+    if not m or not RULE_START.fullmatch(m.group(1)) or not RULE_START_OP.fullmatch(m.group(2)):
+        return None, ("not one of the accepted forms: a rule removal (SecRuleRemoveById, "
+                      "SecRuleUpdateTargetById), or SecRule REQUEST_FILENAME \"@streq /path\" with "
+                      "ctl:ruleRemove… actions")
+    phase, ts, ctls, chain = None, [], [], False
+    for a in rule_actions(m.group(3)):
+        if re.fullmatch(r"id:[0-9]{1,9}|pass|nolog", a):
+            continue
+        if re.fullmatch(r"phase:[12]", a):
+            phase = a[6:]
+        elif re.fullmatch(T_ACTION, a):
+            ts.append(a)
+        elif a == "chain":
+            chain = True
+        else:
+            problem = ctl_problem(a)
+            if problem:
+                return None, problem
+            ctls.append(a)
+    if not phase:
+        return None, "the rule has no phase:1 or phase:2"
+    if not ctls:
+        return None, "the rule removes nothing (no ctl:ruleRemove… action)"
+    lines = ['SecRule %s "%s" "%s"' % (m.group(1), m.group(2), ",".join(
+        ["id:%d" % own, "phase:" + phase, "pass"] + ts + ["nolog"] + ctls + (["chain"] if chain else [])))]
+    for link in group[1:]:
+        if not chain:
+            break
+        lm = SECRULE.fullmatch(link or "")
+        if not lm or not RULE_LINK.fullmatch(lm.group(1)) or not RULE_LINK_OP.fullmatch(lm.group(2)):
+            return None, ("a chained condition is not one this host takes (a query or form field, "
+                          "its name or the method, with @streq, @beginsWith, @endsWith or @eq and a plain value)")
+        acts = rule_actions(lm.group(3))
+        if any(a != "chain" and not re.fullmatch(T_ACTION, a) for a in acts):
+            return None, "a chained condition may only have transformations (t:) and chain"
+        chain = "chain" in acts
+        lines.append('SecRule %s "%s"%s' % (lm.group(1), lm.group(2), (' "%s"' % ",".join(acts)) if acts else ""))
+    if chain:
+        return None, "the last rule of the chain says chain"
+    return "\n".join(lines), None
+
+
+def template_config(name, path, text, minimum):
+    """(directives, paranoia directive or None, problems) for one ModSecurity
+    file of the template."""
+    crs = path.startswith("modsec-crs/")
+    kept, paranoia, problems = [], None, []
+    dirs = modsec_directives(text)
+    i = 0
+    while i < len(dirs):
+        line, d = dirs[i]
+        i += 1
+        where = "configs/%s line %d" % (path, line)
+        if d is None:
+            problems.append("%s: a comment inside a continued directive" % where)
+            continue
+        group = [d]
+        while True:
+            m = SECRULE.fullmatch(group[-1] or "")
+            if not m or "chain" not in rule_actions(m.group(3)):
+                break
+            group.append(dirs[i][1] if i < len(dirs) else None)
+            i += 1
+        seed = re.search(r"\bid:([0-9]+)", d)
+        own = own_rule_id("%s/template/%s/%s" % (name, path, seed.group(1) if seed else line))
+        if d.startswith("SecRule "):
+            got, problem = template_secrule(group, own)
+        elif crs and not d.startswith("SecAction "):
+            got, problem = None, ("only rules for one path (SecRule … ctl:ruleRemove…) and the paranoia "
+                                  "level take effect before the Core Rule Set loads; removals belong in configs/modsec/")
+        elif not crs and d.startswith("SecAction "):
+            got, problem = None, "the paranoia level belongs in configs/modsec-crs/"
+        else:
+            got, problem = modsec_rule(where, d, minimum, crs, own)
+            if problem:
+                problem = problem[len(where) + 2:]
+            elif got[0] == "PARANOIA":
+                paranoia, got = got[1], None
+            else:
+                got = got[1]
+        if problem:
+            problems.append("%s: %s" % (where, problem))
+        elif got:
+            kept.append(got)
+    return kept, paranoia, problems
+
+
+def waf_template(name, minimum, notes, superuser_only):
+    """The settings the project's template.json gives its site, filtered as
+    labels are; what is ignored goes to notes (superuser-only settings to
+    superuser_only)."""
+    try:
+        text = read_in_checkout(name, TEMPLATE_FILE)
+    except ValueError as exc:
+        notes.append("template ignored: %s" % exc)
+        return {}
+    if text is None:
+        return {}
+    try:
+        tpl = json.loads(text)
+    except ValueError as exc:
+        notes.append("template.json ignored: not valid JSON (%s)" % str(exc)[:120])
+        return {}
+    if not isinstance(tpl, dict):
+        notes.append("template.json ignored: not a JSON object")
+        return {}
+    out = {}
+    tset = tpl.get("settings") or {}
+    for key, value in sorted(tset.items() if isinstance(tset, dict) else []):
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,99}", key):
+            notes.append("template.json setting %r ignored: not a BunkerWeb setting name" % str(key)[:60])
+        elif TEMPLATE_HOST_OWNED.fullmatch(key):
+            continue  # a placeholder: the host routes the site
+        elif not isinstance(value, str) or "\n" in value or "\r" in value:
+            notes.append("template.json %s ignored: its value is not one line of text" % key)
+        else:
+            problem = waf_setting_problem(key, value)
+            if problem == "superuser":
+                superuser_only.append("template.json " + key)
+            elif problem:
+                notes.append("template.json %s ignored: %s" % (key, problem))
+            else:
+                out[key] = value
+    configs = tpl.get("configs") or []
+    for path in configs if isinstance(configs, list) else []:
+        m = TEMPLATE_CONFIG.fullmatch(path) if isinstance(path, str) else None
+        if not m:
+            notes.append("template.json config %r ignored: not configs/<modsec-crs|modsec|server-http>/<name>.conf"
+                         % str(path)[:80])
+            continue
+        if m.group(1) == "server-http":
+            superuser_only.append("template.json configs/" + path)
+            continue
+        try:
+            body = read_in_checkout(name, "configs/" + path)
+        except ValueError as exc:
+            notes.append("template.json config ignored: %s" % exc)
+            continue
+        if body is None:
+            notes.append("template.json config configs/%s ignored: the file is missing" % path)
+            continue
+        kept, paranoia, problems = template_config(name, path, body, minimum)
+        notes.extend("%s; ignored" % pr for pr in problems)
+        if paranoia:
+            out["CUSTOM_CONF_MODSEC_CRS_PARANOIA"] = paranoia
+        if kept:
+            key = "CUSTOM_CONF_%s_%s" % ("MODSEC_CRS" if m.group(1) == "modsec-crs" else "MODSEC",
+                                         re.sub(r"[^A-Za-z0-9_-]", "_", m.group(2))[:40])
+            out[key] = "\n".join(kept)
+    return out
 
 
 def waf_site_file(name):
@@ -935,8 +1245,9 @@ def waf_restore(name, before):
 
 # §doc projects.waf-apply — A site's labels applied, rolled back if the WAF breaks
 def waf_apply(name, cfg):
-    """Apply the project's site settings to the WAF; False (and the previous
-    settings back) if the WAF stops serving the site. Every change alerts
+    """Apply the project's site settings (its template.json and labels) to
+    the WAF; False (and the previous settings back) if the WAF stops serving
+    the site. Every change alerts
     the security list and the project's admins, as a warning when it lowers
     the site's protection."""
     if not project(name).get("waf_server_names") or name == WAF_PROJECT:
@@ -948,9 +1259,9 @@ def waf_apply(name, cfg):
     before, after = waf_write(name, settings, notes)
     if before == after:
         if notes != old_notes:
-            alert(name, "WAF labels ignored: %s on %s" % (name, S["hostname"]),
-                  "Project %s has labels this host's WAF does not take (they may be meant for another\n"
-                  "host's WAF); its site's settings did not change:\n\n%s\n\nServer: %s\n"
+            alert(name, "WAF settings ignored: %s on %s" % (name, S["hostname"]),
+                  "Project %s has WAF settings (template.json, labels) this host's WAF does not take\n"
+                  "(they may be meant for another WAF); its site's settings did not change:\n\n%s\n\nServer: %s\n"
                   % (name, "\n".join("  " + n for n in notes), S["hostname"]), "notice")
         return True
     changes = ["  %s: %s -> %s" % (k, old.get(k, "(default)"), settings.get(k, "(default)"))
@@ -973,11 +1284,11 @@ def waf_apply(name, cfg):
         return False
     weaker = [k for k in settings if old.get(k) != settings[k] and waf_weakens(k, settings[k])]
     alert(name, "WAF settings changed: %s on %s" % (name, S["hostname"]),
-          "Project %s changed its site's WAF settings (its Compose labels):\n\n%s\n\n%s%s"
+          "Project %s changed its site's WAF settings (its template.json and Compose labels):\n\n%s\n\n%s%s"
           "Server: %s\nEvery request: sudo waf-log %s\n"
           % (name, "\n".join(changes),
              ("These lower the site's protection: %s\n\n" % ", ".join(weaker)) if weaker else "",
-             ("Ignored labels:\n%s\n\n" % "\n".join("  " + n for n in notes)) if notes else "",
+             ("Ignored:\n%s\n\n" % "\n".join("  " + n for n in notes)) if notes else "",
              S["hostname"], name), "warning" if weaker else "notice")
     return True
 
@@ -1344,7 +1655,8 @@ def apply_project(name):
                       % (name, " | ".join(res.stderr.strip().splitlines()[-3:])))
     log("%s started" % name)
     if not waf_apply(name, cfg):
-        raise Failure("the WAF stopped serving %s with its labels' settings; they were rolled back" % name)
+        raise Failure("the WAF stopped serving %s with its template's and labels' settings; they were rolled back"
+                      % name)
 
 
 def cmd_stop(name):

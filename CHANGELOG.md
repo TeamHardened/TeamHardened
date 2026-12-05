@@ -6,6 +6,8 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-12-04
 
+- **BunkerWeb templates: a site's WAF settings and rule files in one piece.** A `template.json` at the root of a project's repository, in the format of [BunkerWeb's community templates 🡽](https://github.com/bunkerity/bunkerweb-templates), is read by the updater with every commit, under the same rules as the project's labels (which win over it); its ModSecurity files may hold rule removals written over several lines, each rebuilt with an ID of the host's own ([projects role](roles/projects/README.md#waf-settings-from-the-projects-template)). A superuser may instead name a template directory in the inventory (`waf.template`), which is taken as written, under the site's `waf.settings` ([bunkerweb role](roles/bunkerweb/README.md#sites)). `waf.upstream_tls: true` serves a project that answers HTTPS only.
+- **The WordPress sample's WAF settings moved from its labels to its `template.json`**, with the same effect.
 - **Fixed: a `$` followed by a name in a WAF setting was lost.** Compose read `$name` in the WAF's settings as one of its variables, an empty one, so a value such as a regular expression with `$1` reached BunkerWeb cut short, without a warning. Each `$` is now written as Compose expects (`$$`). Run the playbook on hosts with the WAF.
 
 ## 2026-12-03

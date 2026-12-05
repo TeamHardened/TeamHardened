@@ -1,6 +1,6 @@
 # Sample projects
 
-Compose projects to start from: each directory holds a `docker-compose.yml`, the files it mounts, and a README that explains its hardening and how to run it. Name one in a `projects` entry by its path (`repo: samples/<name>`), and the playbook copies it from itself and runs it as a project, rootless, in its own account. Once you change it, copy it into a Git repository of your own and give that repository's URL instead. The [projects role](../roles/projects/README.md) explains both.
+Compose projects to start from: each directory holds a `docker-compose.yml`, the files it mounts, and a README that explains its hardening and how to run it. A sample served through the WAF is also a [BunkerWeb template 🡽](https://github.com/bunkerity/bunkerweb-templates): its `template.json` holds the site's WAF settings, which the host applies under the rules of a project's labels, and which import into any BunkerWeb's web UI. Name one in a `projects` entry by its path (`repo: samples/<name>`), and the playbook copies it from itself and runs it as a project, rootless, in its own account. Once you change it, copy it into a Git repository of your own and give that repository's URL instead. The [projects role](../roles/projects/README.md) explains both.
 
 | Sample | What it is | Where it runs | Tested as a project |
 |---|---|---|---|

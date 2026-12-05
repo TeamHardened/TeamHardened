@@ -1,0 +1,19 @@
+{
+  "id": "molecule-shared",
+  "name": "A template two test sites share",
+  "settings": {
+    "SERVER_NAME": "www.example.com",
+    "USE_REVERSE_PROXY": "yes",
+    "REVERSE_PROXY_HOST": "http://myapp",
+    "PERMISSIONS_POLICY": "geolocation=()"
+  },
+  "configs": ["modsec-crs/shared_false_positives.conf", "server-http/hello.conf"],
+  "steps": [
+    {
+      "title": "Shared settings",
+      "subtitle": "What the test checks",
+      "settings": ["PERMISSIONS_POLICY"],
+      "configs": ["modsec-crs/shared_false_positives.conf"]
+    }
+  ]
+}

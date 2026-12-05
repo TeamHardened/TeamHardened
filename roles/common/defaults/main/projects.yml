@@ -125,6 +125,15 @@ projects: []
 #     upstream_port: 20001             # Compose: publish it as "127.0.0.1:20001:<port>"
 #                                      # (loopback only). Kubernetes: the WAF reaches the
 #                                      # kubernetes: Service instead.
+#     upstream_tls: false              # Compose: true when the service answers HTTPS only (a
+#                                      # dashboard with its own certificate): the WAF then
+#                                      # connects with TLS, without checking the certificate
+#     template: bunkerweb-templates/templates/nextcloud
+#                                      # optional: a BunkerWeb template (a directory with
+#                                      # template.json), relative to the inventory directory;
+#                                      # its settings and files are the site's, under settings:
+#                                      # below. A template.json in the project's own repository
+#                                      # is read by the updater instead, under the labels' rules.
 #     settings: {}                     # extra BunkerWeb settings for this site, in BunkerWeb's
 #                                      # own names and values, as in bunkerweb_settings
 #                                      # (waf.yml); they win over the project's own

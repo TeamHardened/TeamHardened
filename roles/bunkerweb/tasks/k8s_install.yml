@@ -17,16 +17,20 @@
     bunkerweb_k8s_site_list: >-
       {%- set out = [] -%}
       {%- for p in host_projects | default([]) if p.waf is defined -%}
+        {#- The template under waf.settings, as on Compose hosts (sites.yml). -#}
+        {%- set t = p.waf | waf_template(inventory_dir) -%}
         {%- set _ = out.append({'project': p.name,
                                 'server_names': p.waf.server_names | default([]),
                                 'service': p.kubernetes.service | default(''),
                                 'namespace': p.kubernetes.namespace | default(''),
                                 'port': p.kubernetes.port | default(0),
-                                'paranoia_level': (p.waf.settings | default({}) | waf_paranoia)[0]
+                                'paranoia_level': (t[0] | waf_paranoia)[0]
                                                   | default(bunkerweb_paranoia_minimum, true) | int,
-                                'paranoia_problem': (p.waf.settings | default({}) | waf_paranoia)[2],
-                                'settings': p.waf.settings | default({})
-                                            | dict2items | rejectattr('key', 'in', (p.waf.settings | default({}) | waf_paranoia)[1])
+                                'paranoia_problem': (t[0] | waf_paranoia)[2],
+                                'template_problem': t[1],
+                                'given': p.waf.settings | default({}),
+                                'settings': t[0]
+                                            | dict2items | rejectattr('key', 'in', (t[0] | waf_paranoia)[1])
                                             | items2dict}) -%}
       {%- endfor -%}
       {{ out }}
@@ -51,16 +55,18 @@
       - item.namespace != bunkerweb_k8s_namespace
       - item.port | default(0) | int >= 1
       - item.port | default(0) | int <= 65535
-      - (item.settings | default({})).keys() | reject('match', '^[A-Z][A-Z0-9_]*$') | list | length == 0
-      - (item.settings | default({})).values() | map('string') | select('search', '[\n\r]') | list | length == 0
+      - item.given.keys() | reject('match', '^[A-Z][A-Z0-9_]*$') | list | length == 0
+      - item.given.values() | map('string') | select('search', '[\n\r]') | list | length == 0
       - item.paranoia_problem == ''
+      - item.template_problem == ''
     fail_msg: >-
       projects '{{ item.project }}' (waf: and kubernetes:):
       server_names must be a non-empty list of lowercase host names; service
       and namespace Kubernetes names (lowercase letters, digits, -), the
       namespace not the WAF's own ({{ bunkerweb_k8s_namespace }}); port the
       Service's port (1-65535); settings keys BunkerWeb setting names with
-      single-line values. {{ item.paranoia_problem }} Got: {{ item | to_json }}
+      single-line values. {{ item.paranoia_problem }} {{ item.template_problem }}
+      Got: {{ item | combine({'settings': item.settings.keys() | list}) | to_json }}
     quiet: true
   loop: "{{ bunkerweb_k8s_site_list }}"
   loop_control:

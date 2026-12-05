@@ -166,7 +166,7 @@
       retries: 60
       delay: 5
 
-    # The sample's bunkerweb.REDIRECT_HTTP_TO_HTTPS label: plain HTTP on
+    # The sample's REDIRECT_HTTP_TO_HTTPS (its template.json): plain HTTP on
     # port 80 is sent to HTTPS, path and all.
     - name: Request the site over plain HTTP
       ansible.builtin.uri:

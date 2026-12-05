@@ -133,22 +133,25 @@ for name in sys.argv[1:]:
 {{-   found | first | regex_search('blocking_paranoia_level=([1-4])', '\\1') | first if found else '' -}}
 {%- endmacro %}
 {% set host_paranoia = paranoia(bunkerweb_settings) or '1' %}
-# Each site's own settings from its projects entry (waf.settings), with its
-# paranoia level minimum (its directive there, else the host's).
+# Each site's own settings from its projects entry (waf.settings, then the
+# template it names), with its paranoia level minimum (its directive there,
+# else the host's).
 site_settings() {
     case "$1" in
 {% for p in projects | default([]) if p.waf is defined %}
 {%   set plain_settings = p.waf.settings | default({}) | dict2items
                           | rejectattr('value', 'search', 'blocking_paranoia_level') | items2dict %}
         {{ p.name | quote }}) echo {{ (((plain_settings | dictsort | map('join', '=') | list)
+                                       + (['template ' ~ p.waf.template] if p.waf.template is defined else [])
                                        + ['paranoia level at least ' ~ (paranoia(p.waf.settings) or host_paranoia)])
                                       | join(' ')) | quote }} ;;
 {% endfor %}
         *) echo "none" ;;
     esac
 }
-# Each site's settings from its own Compose labels, as projectctl last
-# applied them (world-readable, nothing in them is secret).
+# Each site's settings from its own template.json and Compose labels, as
+# projectctl last applied them (world-readable, nothing in them is secret).
+# A setting from a template's file is the file's rules: shown by name only.
 label_settings() {
     python3 -I -c '
 import json, re, sys
@@ -157,10 +160,11 @@ try:
 except (OSError, ValueError):
     d = {}
 if sys.argv[2:] == ["ignored"]:
-    labels = sorted({m for n in d.get("ignored", []) for m in re.findall(r"bunkerweb\.[A-Za-z0-9_-]+", n)})
+    labels = sorted({m for n in d.get("ignored", [])
+                     for m in re.findall(r"bunkerweb\.[A-Za-z0-9_-]+|template\.json(?: config)? ?[A-Za-z0-9_/.-]*|configs/[A-Za-z0-9_/.-]+", n)})
     print(" ".join(labels) or "none")
 else:
-    print(" ".join("%s=%s" % kv for kv in sorted(d.get("settings", {}).items())) or "none")' "$@" 2>/dev/null || echo none
+    print(" ".join(k if "\n" in v else "%s=%s" % (k, v) for k, v in sorted(d.get("settings", {}).items())) or "none")' "$@" 2>/dev/null || echo none
 }
 if [ -n "${WAF[*]}" ]; then
     W=${WAF[0]%% *}
@@ -168,9 +172,9 @@ if [ -n "${WAF[*]}" ]; then
     for w in "${WAF[@]}"; do
         printf '  %-24s %s\n' "${w%% *}" "${w#* }"
         printf '  %-24s %sset by the superuser:%s %s%s%s\n' "" "$D" "$N" "$Y" "$(site_settings "${w%% *}")" "$N"
-        printf '  %-24s %sset by its labels:%s %s%s%s\n' "" "$D" "$N" "$Y" "$(label_settings "${w%% *}")" "$N"
+        printf '  %-24s %sset by its template and labels:%s %s%s%s\n' "" "$D" "$N" "$Y" "$(label_settings "${w%% *}")" "$N"
         ign=$(label_settings "${w%% *}" ignored)
-        [ "$ign" = none ] || printf '  %-24s %signored labels: %s%s\n' "" "$D" "$ign" "$N"
+        [ "$ign" = none ] || printf '  %-24s %signored: %s%s\n' "" "$D" "$ign" "$N"
     done
     printf '  %sEvery request to these sites passes BunkerWeb first: ModSecurity with the\n' "$D"
 {#   The host's bunkerweb_settings (waf.yml in roles/common), or BunkerWeb's own
@@ -215,7 +219,10 @@ if [ -n "${WAF[*]}" ]; then
     t "The superuser's settings win over labels; the paranoia level can only"
     t "be raised; routing and host names, certificates and whitelists are the"
     t "superuser's alone. A label this host does not take is ignored (it may"
-    t "be meant for another WAF), with a notice in the update alert."
+    t "be meant for another WAF), with a notice in the update alert. The same"
+    t "settings and rule files can also sit in a BunkerWeb template at the root"
+    t "of your repository (template.json, configs/), under the same rules, with"
+    t "the labels winning over it (roles/projects/README.md)."
     L "https://docs.bunkerweb.io/latest/" "Every BunkerWeb setting: "
 fi
 {% endif %}

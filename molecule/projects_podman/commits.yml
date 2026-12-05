@@ -28,6 +28,10 @@
 #  12. (Podman scenario) plain, a second site whose Compose file never
 #      mentions BunkerWeb: webtest's labels do not reach it, and its own
 #      commits leave the WAF as it is
+#  13. a BunkerWeb template in the repository (template.json, configs/):
+#      held to the labels' rules, the labels winning over it; its routing
+#      placeholders skipped, a chained rule exclusion rebuilt and applied,
+#      what only the superuser sets ignored, a symbolic link not followed
 # =============================================================================
 
 - name: Define the commit helpers
@@ -334,7 +338,7 @@
     printf 'sqli-other: %s\n' "$(r "http://127.0.0.1:80/other?id=1%27%20OR%20%271%27=%271")"
     printf 'body-2m: %s\n' "$(head -c 2097152 /dev/zero | r -X POST --data-binary @- http://127.0.0.1:80/)"
     printf 'summary: %s\n' "$(cat /var/lib/projects-waf/webtest.json | tr -d '\n')"
-    printf 'guide: %s\n' "$(runuser -u padmin -- /usr/local/bin/project-help | grep 'set by its labels')"
+    printf 'guide: %s\n' "$(runuser -u padmin -- /usr/local/bin/project-help | grep 'set by its template and labels')"
   register: c9
   until: "c9.stdout is search('sqli-find: 404')"
   retries: 20
@@ -357,7 +361,7 @@
       - "'\"MAX_CLIENT_SIZE\":' not in c9.stdout.split('summary:')[1].split('guide:')[0]"   # not a setting
       - "'bunkerweb.MAX_CLIENT_SIZE ignored' in c9.stdout"      # but a note in the summary
       - "'USE_ANTIBOT' not in c9.stdout"
-      - "c9.stdout is search('guide: .*set by its labels: CUSTOM_CONF_MODSEC_find=SecRule')"
+      - "c9.stdout is search('guide: .*set by its template and labels: CUSTOM_CONF_MODSEC_find=SecRule')"
     fail_msg: "{{ c9_out.stdout }} || {{ c9.stdout }}"
 
 # ---- 10. superuser-only labels ignored, the commit applied -------------------------
@@ -375,7 +379,7 @@
 - name: Look at the project and its guide after the ignored labels
   ansible.builtin.shell: |
     {{ _look }}
-    runuser -u padmin -- /usr/local/bin/project-help | grep 'ignored labels' || echo 'no ignored labels line'
+    runuser -u padmin -- /usr/local/bin/project-help | grep 'ignored: ' || echo 'no ignored line'
   register: c10
   changed_when: false
 
@@ -384,13 +388,13 @@
     that:
       - "'REFUSED' not in c10_out.stdout"
       - c10_out.stdout is search('bunkerweb.REVERSE_PROXY_HOST, bunkerweb.WHITELIST_IP ignored. on this host only the superuser sets')
-      - "'alert raised: WAF labels ignored' in c10_out.stdout"   # the site's settings did not change
+      - "'alert raised: WAF settings ignored' in c10_out.stdout"   # the site's settings did not change
       - _c.state.held_commit is none
       - _c.checkout == _c.origin
       - _c.state.commit == _c.origin
       - _c.served == 'webtest-ok'                                  # still the inventory's upstream
-      - "c10.stdout_lines[1] is search('ignored labels: .*bunkerweb.REVERSE_PROXY_HOST')"
-      - "c10.stdout_lines[1] is search('ignored labels: .*bunkerweb.WHITELIST_IP')"
+      - "c10.stdout_lines[1] is search('ignored: .*bunkerweb.REVERSE_PROXY_HOST')"
+      - "c10.stdout_lines[1] is search('ignored: .*bunkerweb.WHITELIST_IP')"
     fail_msg: "{{ c10_out.stdout }} || {{ c10.stdout }}"
   vars:
     _c: "{{ c10.stdout_lines[0] | from_json }}"
@@ -499,3 +503,128 @@
           - "'sqli-find: 403' in c12.stdout"                # webtest's label removes 942100 there, not here
           - "'site-file: none' in c12.stdout"
         fail_msg: "{{ c12.stdout }}"
+
+# ---- 13. a BunkerWeb template in the repository ----------------------------------
+# The project's own template, as BunkerWeb's community templates are written
+# (it would import into BunkerWeb's web UI as it is). Its settings: the
+# routing placeholders every template carries (skipped quietly), one the
+# superuser set (ignored), one that applies, one a label overrides, and a
+# whitelist (the superuser's). Its configs: a chained exclusion (applied,
+# with an ID of the host's own), a SecAction widening the content types and
+# an NGINX snippet (ignored), and a symbolic link to /etc/shadow (not read).
+- name: Commit a BunkerWeb template to webtest, with one more label, and update
+  ansible.builtin.shell:
+    # cmd: rather than the free form, which joins lines ending in " \"
+    # before the shell sees them: the rule file keeps its continued lines.
+    cmd: |
+      set -e
+      cd /srv/webtest
+      mkdir -p configs/modsec-crs configs/modsec configs/server-http
+      cat > template.json <<'EOF'
+      {
+        "id": "webtest",
+        "name": "The test site",
+        "settings": {
+          "SERVER_NAME": "www.example.com",
+          "USE_REVERSE_PROXY": "yes",
+          "REVERSE_PROXY_HOST": "http://webtest",
+          "AUTO_LETS_ENCRYPT": "yes",
+          "MAX_CLIENT_SIZE": "40m",
+          "X_FRAME_OPTIONS": "DENY",
+          "REFERRER_POLICY": "no-referrer",
+          "USE_WHITELIST": "yes"
+        },
+        "configs": [
+          "modsec-crs/webtest_false_positives.conf",
+          "modsec/escape.conf",
+          "server-http/well-known.conf"
+        ]
+      }
+      EOF
+      cat > configs/modsec-crs/webtest_false_positives.conf <<'EOF'
+      # Lets /tpl-search through rule 942100, for requests marked tpl=1 only.
+      SecRule REQUEST_FILENAME "@streq /tpl-search" \
+          "id:9899301,\
+          phase:1,\
+          pass,\
+          t:none,\
+          nolog,\
+          ctl:ruleRemoveById=942100,\
+          chain"
+          SecRule &ARGS_GET:tpl "@eq 1" \
+              "t:none"
+
+      # Widens the content types: not for a project to change here.
+      SecAction \
+          "id:9899310,\
+          phase:1,\
+          pass,\
+          nolog,\
+          setvar:'tx.allowed_request_content_type=|text/plain|'"
+      EOF
+      printf 'location /x { return 200; }\n' > configs/server-http/well-known.conf
+      ln -sfn /etc/shadow configs/modsec/escape.conf
+      sed -i '0,/^    labels:$/s||    labels:\n      bunkerweb.REFERRER_POLICY: same-origin|' docker-compose.yml
+      git add -A
+      set -- "waf: a BunkerWeb template"
+      {{ _commit }}
+      /usr/local/sbin/projectctl update webtest
+  register: c13_out
+  changed_when: true
+
+- name: Probe the site, and read its site file, summary and guide
+  ansible.builtin.shell: |
+    r() { curl -s -m 10 -o /dev/null -w '%{http_code}' -H 'Host: webtest.molecule.test' "$@" || true; }
+    printf 'tpl-marked: %s\n' "$(r "http://127.0.0.1:80/tpl-search?tpl=1&id=1%27%20OR%20%271%27=%271")"
+    printf 'tpl-unmarked: %s\n' "$(r "http://127.0.0.1:80/tpl-search?id=1%27%20OR%20%271%27=%271")"
+    curl -s -m 10 -o /dev/null -D - -H 'Host: webtest.molecule.test' http://127.0.0.1:80/ | tr -d '\r' \
+      | grep -i '^x-frame-options:\|^referrer-policy:' | sed 's/^/header: /'
+    printf 'site-file: %s\n' "$(tr -d '\n' < /etc/projects/bunkerweb/sites/webtest.json)"
+    printf 'summary: %s\n' "$(tr -d '\n' < /var/lib/projects-waf/webtest.json)"
+    runuser -u padmin -- /usr/local/bin/project-help | grep 'set by its template and labels\|ignored: ' | sed 's/^/guide: /'
+  register: c13
+  until: "c13.stdout is search('tpl-marked: 404')"
+  retries: 20
+  delay: 5
+  changed_when: false
+
+- name: Assert the template applied under the labels' rules
+  ansible.builtin.assert:
+    that:
+      - "'REFUSED' not in c13_out.stdout"
+      - "'updating' not in c13_out.stdout"                     # a template changes the WAF, not the services
+      - "'WAF settings of webtest changed' in c13_out.stdout"
+      - "'template.json MAX_CLIENT_SIZE ignored: the superuser set it' in c13_out.stdout"
+      - c13_out.stdout is search('template.json USE_WHITELIST, template.json configs/server-http/well-known.conf ignored. on this host only the superuser sets')
+      - c13_out.stdout is search('configs/modsec-crs/webtest_false_positives.conf line 14. only a SecAction setting tx.blocking_paranoia_level')
+      - "'configs/modsec/escape.conf is not a plain file in the checkout' in c13_out.stdout"
+      - "'SERVER_NAME' not in c13.stdout.split('summary:')[1]"   # placeholders skipped quietly
+      - "'tpl-marked: 404' in c13.stdout"                       # the chained exclusion applies ...
+      - "'tpl-unmarked: 403' in c13.stdout"                     # ... only where its chain holds
+      - c13.stdout is search('(?mi)^header. x-frame-options. DENY$')        # the template's
+      - c13.stdout is search('(?mi)^header. referrer-policy. same-origin$')  # the label's, over the template's
+      - "'_CUSTOM_CONF_MODSEC_CRS_webtest_false_positives' in c13.stdout"
+      - "'SecRule &ARGS_GET:tpl' in c13.stdout"
+      - "'9899301' not in c13.stdout"                           # an ID of the host's own
+      - "'allowed_request_content_type' not in c13.stdout.split('summary:')[0]"
+      - "'root:' not in c13.stdout"                             # nothing of /etc/shadow anywhere
+      - "'root:' not in c13_out.stdout"
+      - c13.stdout is search('guide. .*set by its template and labels. .*CUSTOM_CONF_MODSEC_CRS_webtest_false_positives( |$)')
+      - c13.stdout is search('guide. .*ignored. .*template.json USE_WHITELIST')
+    fail_msg: "{{ c13_out.stdout }} || {{ c13.stdout }}"
+
+- name: Revert the template, and update
+  ansible.builtin.shell: |
+    {{ _revert }}
+    /usr/local/sbin/projectctl update webtest
+  changed_when: true
+
+- name: Wait for the template's exclusion to be gone
+  ansible.builtin.shell: |
+    curl -s -m 10 -o /dev/null -w 'tpl-marked: %{http_code}\n' -H 'Host: webtest.molecule.test' \
+      "http://127.0.0.1:80/tpl-search?tpl=1&id=1%27%20OR%20%271%27=%271" || true
+  register: c13_revert
+  until: "c13_revert.stdout is search('tpl-marked: 403')"
+  retries: 20
+  delay: 5
+  changed_when: false

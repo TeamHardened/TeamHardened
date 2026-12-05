@@ -110,19 +110,9 @@ services:
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, NET_BIND_SERVICE]
     mem_limit: 512m
     pids_limit: 200
-    # The site's WAF settings (this host's WAF reads them, from an
-    # allowlist; another host ignores them). Plain HTTP on port 80 is
-    # redirected to HTTPS on 443, so no login or session cookie ever
-    # crosses the network unencrypted; Let's Encrypt's own challenge on port
-    # 80 still gets through.
-    labels:
-      bunkerweb.REDIRECT_HTTP_TO_HTTPS: "yes"
-      # One login attempt a second per address, where passwords are guessed
-      # (the site's other URLs: the WAF's generous default).
-      bunkerweb.LIMIT_REQ_URL_1: "^/wp-login.php$"
-      bunkerweb.LIMIT_REQ_RATE_1: "1r/s"
-      bunkerweb.LIMIT_REQ_URL_2: "^/xmlrpc.php$"
-      bunkerweb.LIMIT_REQ_RATE_2: "1r/s"
+    # The site's WAF settings are in template.json, a BunkerWeb template
+    # (README.md, "Settings"): HTTPS only, and one login attempt a second
+    # per address.
     # Apache answering at all: a release that cannot start is rolled back
     # by the host's update timer instead of left serving errors.
     # No space in the PHP code: Podman's Compose support stores the test as

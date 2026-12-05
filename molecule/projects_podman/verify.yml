@@ -365,10 +365,18 @@
         printf 'body-4k: %s\n' "$(head -c 4000 /dev/zero | r -X POST --data-binary @- http://127.0.0.1:80/)"
         printf 'site-file: %s\n' "$(test -e /etc/projects/bunkerweb/sites/plain.json && echo present || echo none)"
         printf 'summary: %s\n' "$(tr -d ' \n' < /var/lib/projects-waf/plain.json)"
-        printf 'waf-env: %s\n' "$(grep -o 'plain\.molecule\.test_[A-Z_]*' /etc/projects/bunkerweb/compose.yml | sort | tr '\n' ' ')"
+        printf 'waf-env: %s\n' "$(grep -o 'plain\.molecule\.test_[A-Za-z_]*' /etc/projects/bunkerweb/compose.yml | LC_ALL=C sort | tr '\n' ' ')"
         printf 'waf-paranoia: %s\n' "$(grep -o 'plain\.molecule\.test_CUSTOM_CONF_MODSEC_CRS_PARANOIA: .*' /etc/projects/bunkerweb/compose.yml)"
         printf 'host-wide-paranoia: %s\n' "$(grep -c '^      CUSTOM_CONF_MODSEC_CRS_PARANOIA:' /etc/projects/bunkerweb/compose.yml)"
-        printf 'projects-json: %s\n' "$(python3 -c 'import json; p = json.load(open("/etc/projects/projects.json"))["projects"]["plain"]; print(p["waf_paranoia_min"], p["waf_locked"])')"
+        printf 'projects-json: %s\n' "$(python3 -c 'import json; p = json.load(open("/etc/projects/projects.json"))["projects"]["plain"]; print(p["waf_paranoia_min"], sorted(p["waf_locked"]))')"
+        # Its template (waf-template/, shared with webtest): a rule exclusion with
+        # a fixed ID both sites hold, an NGINX snippet, a header.
+        printf 'shared-search: %s\n' "$(r "http://127.0.0.1:80/shared-search?id=1%27%20OR%20%271%27=%271")"
+        printf 'shared-search-webtest: %s\n' "$(curl -s -m 10 -o /dev/null -w '%{http_code}' -H 'Host: webtest.molecule.test' "http://127.0.0.1:80/shared-search?id=1%27%20OR%20%271%27=%271" || true)"
+        printf 'tpl-hello: %s\n' "$(curl -s -m 10 -H 'Host: plain.molecule.test' http://127.0.0.1:80/tpl-hello || echo FAIL)"
+        printf 'permissions-policy: %s\n' "$(curl -s -m 10 -o /dev/null -D - -H 'Host: plain.molecule.test' http://127.0.0.1:80/ | tr -d '\r' | grep -i '^permissions-policy:' || echo none)"
+        printf 'fixed-id: %s\n' "$(grep -c 'id:9899201' /etc/projects/bunkerweb/compose.yml)"
+        printf 'placeholder-upstream: %s\n' "$(grep -c 'myapp' /etc/projects/bunkerweb/compose.yml)"
         curl -s -m 10 -o /dev/null -A '' -H 'Host: plain.molecule.test' http://127.0.0.1:80/no-agent || true
         sleep 1
         printf 'pl2-rule: %s\n' "$(/usr/local/sbin/waf-log plain -s -5m | grep -c 'rule 920320  /no-agent')"
@@ -390,11 +398,20 @@
           - "'summary: {\"ignored\":[],\"settings\":{}}' in plain.stdout"
           # In the WAF's own settings: its site, the inventory's setting, and
           # its paranoia level, written per site with an ID of the role's.
-          - "plain.stdout is search('(?m)^waf-env: plain.molecule.test_CUSTOM_CONF_MODSEC_CRS_PARANOIA plain.molecule.test_MAX_CLIENT_SIZE plain.molecule.test_REVERSE_PROXY_HOST plain.molecule.test_REVERSE_PROXY_URL plain.molecule.test_SERVER_NAME plain.molecule.test_USE_REVERSE_PROXY $')"
+          # Its template's settings and files are settings of its own; the
+          # template's routing placeholders are not.
+          - "plain.stdout is search('(?m)^waf-env: plain.molecule.test_CUSTOM_CONF_MODSEC_CRS_PARANOIA plain.molecule.test_CUSTOM_CONF_MODSEC_CRS_shared_false_positives plain.molecule.test_CUSTOM_CONF_SERVER_HTTP_hello plain.molecule.test_MAX_CLIENT_SIZE plain.molecule.test_PERMISSIONS_POLICY plain.molecule.test_REVERSE_PROXY_HOST plain.molecule.test_REVERSE_PROXY_URL plain.molecule.test_SERVER_NAME plain.molecule.test_USE_REVERSE_PROXY $')"
+          - "'placeholder-upstream: 0' in plain.stdout"
           - "plain.stdout is search('waf-paranoia: .*blocking_paranoia_level=2')"
           - "'id:900000' not in plain.stdout"
           - "'host-wide-paranoia: 0' in plain.stdout"            # the host's level 1 is no setting of its own
-          - "\"projects-json: 2 ['MAX_CLIENT_SIZE']\" in plain.stdout"   # its minimum, not a locked setting
+          # Its minimum, not a locked setting; the template's settings are the superuser's.
+          - "\"projects-json: 2 ['CUSTOM_CONF_MODSEC_CRS_shared_false_positives', 'CUSTOM_CONF_SERVER_HTTP_hello', 'MAX_CLIENT_SIZE', 'PERMISSIONS_POLICY']\" in plain.stdout"
+          - "'shared-search: 404' in plain.stdout"                # the template's exclusion, on plain
+          - "'shared-search-webtest: 404' in plain.stdout"        # and on webtest, with the same rule ID
+          - "'fixed-id: 2' in plain.stdout"                       # written as the template has it
+          - "'tpl-hello: hello from the template' in plain.stdout"
+          - "plain.stdout is search('(?mi)^permissions-policy: permissions-policy: geolocation=\\(\\)$')"
           - "'pl2-rule: 0' not in plain.stdout"                   # a paranoia level 2 rule fires for plain
         fail_msg: "{{ plain.stdout }}"
 
@@ -667,7 +684,7 @@
           - "'The WAF in front of your sites (BunkerWeb)' in _g[0]"
           - "'sudo waf-log webtest --blocked' in _g[0]"
           - "'set by the superuser: CUSTOM_CONF_MODSEC_SEARCH=' in _g[0]"
-          - "'set by its labels: none' in _g[0]"            # before commits.yml adds some
+          - "'set by its template and labels: none' in _g[0]"            # before commits.yml adds some
           - "'https://docs.bunkerweb.io/latest/' in _g[0]"
           - "'sudo waf-log webtest --request ID' in _g[0]"
           - "'sudo waf-unban webtest ADDR' in _g[0]"
