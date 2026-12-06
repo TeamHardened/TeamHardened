@@ -1,0 +1,184 @@
+---
+# §doc projects.lock — Compose files only git can change
+# =============================================================================
+# projects role — lock the Compose files of projects with project-admins
+#
+# On production hosts the only way to change what a project with
+# project_admins runs is its git branch. A superuser picks that repository
+# and branch (projects[].repo, branch); who may merge to it decides what the
+# host runs. It can be a repository the project-admin owns and controls
+# independently, or one a superuser owns, with the project-admin contributing
+# pull requests that a superuser merges. Either way, every merged commit
+# reaches the host without a playbook run: the updater (projectctl update)
+# fetches the branch every projects_update_interval_minutes, and before
+# running a new commit checks its Compose file (no host networking, no engine
+# sockets, no ports below 1024, the WAF's upstream on loopback only), backs
+# up the project's data (backup_enabled), and recreates what changed under
+# health checks. A commit that fails any of these is rolled back and held
+# until the branch moves on.
+#
+# WHY root:root 0644 IS NOT ENOUGH: the project directory is writable by the
+# project's group (project-admins edit other files there), and whoever may
+# write a directory may delete any file in it, whoever owns the file. A
+# project-admin could delete the root-owned Compose file and write one of
+# their own, which the service would run at its next restart without anyone
+# reviewing it. The IMMUTABLE flag (chattr +i) closes that: an immutable file
+# cannot be written, deleted, renamed or replaced, by anyone, root included,
+# until root clears the flag (which takes CAP_LINUX_IMMUTABLE, a capability
+# project-admins and rootless containers never have). The same goes for the
+# checkout's .git pointer: replaced, it could point the updater at another
+# project's repository.
+#
+# Who clears it: projectctl, only while it moves the checkout to a commit,
+# with the directory closed to group writes meanwhile (projectctl.py,
+# checkout_unlocked); and this playbook, before copying a newer sample's
+# Compose file (project_repos.yml), checking below that the file it locks
+# is the playbook's. Only files at the top of the checkout can be locked
+# (validate.yml): a directory inside it could be renamed away, file and all.
+#
+# What it does not stop, and is not meant to: a project-admin keeps full use
+# of their project's engine (sudo -u ct-<project> podman|docker), so they can
+# run any container as the project's account by hand, and they can edit the
+# other files in the checkout (configuration the containers mount, .env).
+# A Compose file that passes the checks can likewise do whatever its
+# project's account can: the account is unprivileged, but it reads its own
+# files and data, uses its egress ports and reaches services on the host's
+# loopback. Choose the repository's owner with that in mind. The lock keeps
+# what the project's service runs, at every start and update, equal to what
+# git holds.
+#
+# On dev servers (unsafe_dev_server: true), nothing is locked: project-admins
+# edit their Compose files as part of their development workflow. The dev
+# server login banner and Ansible warning make this trade-off explicit.
+#
+# To delete a project's directory by hand, clear the flag first:
+#   sudo chattr -i /srv/projects/<name>/docker-compose.yml /srv/projects/<name>/.git
+# =============================================================================
+
+- name: List the files to lock
+  ansible.builtin.set_fact:
+    _projects_lock: >-
+      {%- set out = [] -%}
+      {%- for p in host_projects -%}
+        {%- for f in projects_locked_files[p.name] -%}
+          {%- set _ = out.append({'project': p.name, 'file': f, 'path': projects_dir ~ '/' ~ p.name ~ '/' ~ f,
+                                  'checkout': p.repo is match(projects_repo_url_re)}) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
+# A symbolic link has no flags of its own, so a link committed in place of
+# the Compose file could be swapped for another link.
+- name: Read the files to lock
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+    follow: false
+    get_checksum: false
+  loop: "{{ _projects_lock }}"
+  loop_control:
+    label: "{{ item.project }}/{{ item.file }}"
+  register: _projects_lock_stat
+
+- name: Check the files to lock are plain files
+  ansible.builtin.assert:
+    that:
+      - item.stat.isreg | default(false)
+    fail_msg: >-
+      {{ item.item.path }} is {{ 'a symbolic link' if item.stat.islnk | default(false) else 'missing or not a plain file' }}.
+      The Compose files of a project with project_admins are locked on this
+      production host, which only works for a plain file: commit the file
+      itself to the project's repository, at its top.
+    quiet: true
+  loop: "{{ _projects_lock_stat.results }}"
+  loop_control:
+    label: "{{ item.item.project }}/{{ item.item.file }}"
+  when: not ansible_check_mode
+
+# Owner, group and mode first, then the flag: nothing can change them once
+# it is set. A file already immutable (lsattr shows an "i") is left alone.
+# Neither stat nor the file module's attributes will do: stat reads the
+# flags with "lsattr -v", which fails on file systems without inode
+# versions (overlayfs), and "+i" in the file module reports a change on
+# every run, comparing "i" with all of the file's flags ("ie" on ext4).
+# On a file system without the flag, chattr fails and so does this task.
+- name: Lock the Compose files of projects with project-admins
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      for f in {{ _projects_lock_stat.results | selectattr('stat.exists') | map(attribute='item.path') | map('quote') | join(' ') }}; do
+        if ! lsattr -d -- "$f" 2>/dev/null | cut -d' ' -f1 | grep -q i; then
+          chown root:root -- "$f"
+          chmod 0644 -- "$f"
+          chattr +i -- "$f"
+          echo "locked $f"
+        fi
+      done
+    executable: /bin/bash
+  register: _projects_locked
+  changed_when: _projects_locked.stdout | length > 0
+  when: _projects_lock_stat.results | selectattr('stat.exists') | list | length > 0
+
+# Until a file is locked, a project-admin could have replaced it (the first
+# clone, a newer sample, or a project that just got project_admins): it is
+# locked now, so what it holds can be checked once and for all.
+- name: Compare the locked files of each checkout with its commit
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      cd {{ (projects_dir ~ '/' ~ item) | quote }}
+      git_dir=$(git rev-parse --absolute-git-dir)
+      if [ "$git_dir" != {{ (projects_git_dir ~ '/' ~ item) | quote }} ]; then
+        echo "its .git points to $git_dir"
+      fi
+      git diff --name-only HEAD -- {{ _files | map('quote') | join(' ') }}
+  vars:
+    _files: "{{ projects_locked_files[item] | reject('equalto', '.git') | list }}"
+  loop: "{{ _projects_lock | selectattr('checkout') | map(attribute='project') | unique | list }}"
+  register: _projects_lock_git
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Check the locked files of each checkout are its commit's
+  ansible.builtin.assert:
+    that:
+      - item.stdout == ''
+    fail_msg: >-
+      {{ projects_dir }}/{{ item.item }}: {{ item.stdout_lines | join(', ') }}
+      differs from the commit the project runs, though only git may change
+      it. Someone changed it by hand before it was locked (a project-admin
+      replacing it, or a superuser editing it). Look at the change
+      (sudo git -C {{ projects_dir }}/{{ item.item }} diff), commit it to the
+      repository if it is wanted, then restore the file:
+      sudo chattr -i <file> && sudo git -C {{ projects_dir }}/{{ item.item }} checkout HEAD -- <file>,
+      and run the playbook again.
+    quiet: true
+  loop: "{{ _projects_lock_git.results | default([]) | rejectattr('skipped', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Compare the locked files of each sample with the playbook's
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ projects_dir }}/{{ item.project }}/{{ item.path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  check_mode: true
+  loop: "{{ _projects_sample_files | default([]) | selectattr('state', 'equalto', 'file') | selectattr('locked') | list }}"
+  loop_control:
+    label: "{{ item.project }}/{{ item.path }}"
+  register: _projects_lock_samples
+
+- name: Check the locked files of each sample are the playbook's
+  ansible.builtin.assert:
+    that:
+      - not item.changed
+    fail_msg: >-
+      {{ projects_dir }}/{{ item.item.project }}/{{ item.item.path }} was
+      changed between the copy and its lock in this run. Look at it, then run
+      the playbook again: it copies the sample's file again.
+    quiet: true
+  loop: "{{ _projects_lock_samples.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.project }}/{{ item.item.path }}"
+  when: not ansible_check_mode

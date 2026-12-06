@@ -11,6 +11,7 @@
         'build_account': p.build_account,
         'build_network': p.build_network,
         'compose_file': p.compose_file,
+        'locked_files': projects_locked_files[p.name] | default([]),
         'repo': p.repo,
         'branch': p.branch,
         'waf_upstream_port': p.waf.upstream_port | default(''),

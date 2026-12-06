@@ -14,19 +14,22 @@
 #            `systemctl --user` uses; RHEL and SUSE ship it by default.
 #   acl    — setfacl, used to grant each project account read access to its
 #            own project directory only.
+#   e2fsprogs — chattr and lsattr, which set and read the immutable flag that
+#            locks the Compose files of projects with project-admins
+#            (lock.yml). Usually already there; listed so it stays.
 projects_packages:
   podman:
-    Debian: [podman, passt, uidmap, acl, git, dbus-user-session]
-    RedHat: [podman, passt, shadow-utils, acl, git]
-    Suse: [podman, passt, shadow, acl, git]
+    Debian: [podman, passt, uidmap, acl, e2fsprogs, git, dbus-user-session]
+    RedHat: [podman, passt, shadow-utils, acl, e2fsprogs, git]
+    Suse: [podman, passt, shadow, acl, e2fsprogs, git]
   # Docker itself (with its rootless extras: RootlessKit, dockerd-rootless.sh)
   # comes from the docker role's verified repository; these are the rest.
   # passt provides pasta, the network stack that keeps clients' addresses
   # (docs/design/rootless-docker-plan.md, phase 0).
   docker:
-    Debian: [passt, uidmap, acl, git, dbus-user-session]
-    RedHat: [passt, shadow-utils, acl, git]
-    Suse: [passt, shadow, acl, git]
+    Debian: [passt, uidmap, acl, e2fsprogs, git, dbus-user-session]
+    RedHat: [passt, shadow-utils, acl, e2fsprogs, git]
+    Suse: [passt, shadow, acl, e2fsprogs, git]
 
 # Per engine: the CLI projectctl drives, and each account's API socket
 # (under /run/user/<uid>) that docker-compose talks to. Only that account

@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-06
+
+- **Fixed: a project-admin could replace their project's Compose file without git.** On production hosts the Compose file of a project with project-admins is root-owned and read-only, but the project's directory is writable by its project-admins, and whoever may write a directory may delete any file in it. So a project-admin (or an attacker with their login) could delete the Compose file and write their own, which the project's service would run at its next restart, unreviewed. The Compose files and the checkout's `.git` pointer are now immutable (`chattr +i`): nobody can write, delete or replace them until root clears the flag, which only the updater does while git moves the checkout to a commit ([projects role](roles/projects/README.md#project-admins)). Such a project's Compose files must now be at the top of its repository; a symbolic link in their place is refused. To delete a project's directory by hand, clear the flag first: `sudo chattr -i docker-compose.yml .git`. Run the playbook.
+
 ## 2026-12-04
 
 - **BunkerWeb templates: a site's WAF settings and rule files in one piece.** A `template.json` at the root of a project's repository, in the format of [BunkerWeb's community templates 🡽](https://github.com/bunkerity/bunkerweb-templates), is read by the updater with every commit, under the same rules as the project's labels (which win over it); its ModSecurity files may hold rule removals written over several lines, each rebuilt with an ID of the host's own ([projects role](roles/projects/README.md#waf-settings-from-the-projects-template)). A superuser may instead name a template directory in the inventory (`waf.template`), which is taken as written, under the site's `waf.settings` ([bunkerweb role](roles/bunkerweb/README.md#sites)). `waf.upstream_tls: true` serves a project that answers HTTPS only.

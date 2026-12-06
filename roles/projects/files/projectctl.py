@@ -598,15 +598,69 @@ def fetch(name):
     return git(name, "rev-parse", "FETCH_HEAD").stdout.strip() or None
 
 
+# §doc projects.unlock — Locked files, unlocked only while git moves them
+def locked_files(name):
+    """The files only git may change (projects.json locked_files): on a
+    production host, the Compose files of a project with project-admins and
+    the checkout's .git pointer. The playbook locks them (the projects
+    role's lock.yml, which explains why)."""
+    d = project_dir(name)
+    return [os.path.join(d, f) for f in project(name).get("locked_files") or []]
+
+
+def chattr(flag, paths):
+    """Set (+i) or clear (-i) the immutable flag of the plain files among
+    `paths`. A symbolic link has none (checked_config refuses one)."""
+    plain = [p for p in paths if os.path.isfile(p) and not os.path.islink(p)]
+    if plain:
+        subprocess.run(["chattr", flag, "--", *plain], check=True,
+                       capture_output=True, timeout=60)
+
+
+@contextlib.contextmanager
+def checkout_unlocked(name):
+    """Let git rewrite the locked files, and nobody else meanwhile.
+
+    With the flag cleared, the gap it closes is open again: a project-admin
+    may write the project directory, so could delete the Compose file and
+    write their own, which the lock below would then seal. So the
+    directories holding the files are first closed to group writes (on a
+    directory with ACLs, the group bits are the ACL mask, which caps the
+    project-admins' and superusers' entries), and reopened only after the
+    files are root:root 0644 and immutable again. If locking fails, they
+    stay closed (the next playbook run reopens them): fail closed."""
+    files = locked_files(name)
+    if not files:
+        yield
+        return
+    dirs = {d: stat.S_IMODE(os.lstat(d).st_mode) for d in {os.path.dirname(f) for f in files}}
+    for d, mode in dirs.items():
+        os.chmod(d, mode & ~0o022)
+    try:
+        chattr("-i", files)
+        yield
+    finally:
+        for f in files:
+            if os.path.isfile(f) and not os.path.islink(f):
+                os.chown(f, 0, 0, follow_symlinks=False)
+                os.chmod(f, 0o644)
+        chattr("+i", files)
+        for d, mode in dirs.items():
+            os.chmod(d, mode)
+
+
 def move_checkout(name, commit):
     """Point the checkout at `commit`, forward or back. --keep keeps
     uncommitted edits (a dev server's) and refuses, instead of overwriting
     one, when the commit changes the same file. The index is refreshed
     first: the playbook re-owns files (the Compose file root:root), and
     reset would otherwise take the changed metadata for an edit (found in
-    testing)."""
-    git(name, "update-index", "-q", "--refresh")
-    res = git(name, "reset", "--quiet", "--keep", commit)
+    testing). Locked files are unlocked for the reset only
+    (checkout_unlocked), and the index refreshed after that: clearing the
+    flag changes a file's ctime, which git also takes for an edit."""
+    with checkout_unlocked(name):
+        git(name, "update-index", "-q", "--refresh")
+        res = git(name, "reset", "--quiet", "--keep", commit)
     if res.returncode != 0:
         log("  WARN: cannot move the checkout of %s to %s: %s"
             % (name, commit[:12], res.stderr.strip()[-200:]))
@@ -645,6 +699,13 @@ def compose_problems(name, cfg):
 
 def checked_config(name):
     """(Compose model, problems): a file that cannot be read is a problem too."""
+    links = [os.path.relpath(f, project_dir(name)) for f in locked_files(name)
+             if os.path.islink(f) or (os.path.lexists(f) and not os.path.isfile(f))]
+    if links:
+        # A link has no immutable flag, so a project-admin could swap it.
+        return None, ["%s is not a plain file: the Compose files of a project with "
+                      "project-admins are locked on this host, which needs plain files"
+                      % ", ".join(links)]
     try:
         cfg = compose_config(name)
     except (subprocess.SubprocessError, ValueError) as exc:

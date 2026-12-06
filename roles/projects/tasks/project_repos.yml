@@ -21,6 +21,23 @@
     group: "{{ projects_group }}"
     mode: "02775"
 
+# The files lock.yml locks, per project, relative to its directory: on a
+# production host, the Compose files of a project with project_admins, and
+# its checkout's .git pointer (a project from a Git URL). Empty for every
+# other project, and on a dev server (unsafe_dev_server), where
+# project-admins edit their Compose files. projectctl reads it too
+# (projects.json locked_files), to lock them again after moving a checkout.
+- name: List the files only git may change
+  ansible.builtin.set_fact:
+    projects_locked_files: >-
+      {%- set out = {} -%}
+      {%- for p in host_projects -%}
+        {%- set compose = [p.compose_file | default('docker-compose.yml')] if (p.compose_file | default('docker-compose.yml')) is string else p.compose_file -%}
+        {%- set locked = (p.project_admins | default([]) | length > 0) and not (unsafe_dev_server | default(false) | bool) -%}
+        {%- set _ = out.update({p.name: (compose + (['.git'] if p.repo is match(projects_repo_url_re) else [])) if locked else []}) -%}
+      {%- endfor -%}
+      {{ out }}
+
 # git is required to clone and update project repositories. Not installed
 # by default on minimal server images.
 - name: Install git
@@ -82,10 +99,9 @@
         {%- set grp = ('project-' ~ p.name) if p.name in _scoped else projects_group -%}
         {#- The project directory itself: closed to "other" (below). -#}
         {%- set _ = out.append({'project': p.name, 'path': '', 'src': '', 'state': 'directory', 'group': grp, 'mode': '2770'}) -%}
-        {%- set compose = [p.compose_file | default('docker-compose.yml')] if (p.compose_file | default('docker-compose.yml')) is string else p.compose_file -%}
         {%- for f in lookup('community.general.filetree', _playbook_root ~ '/' ~ p.repo, wantlist=True) -%}
-          {%- set protected = f.path in compose and p.name in _scoped and not (unsafe_dev_server | default(false) | bool) -%}
-          {%- set _ = out.append({'project': p.name, 'path': f.path, 'src': f.src | default(''), 'state': f.state,
+          {%- set protected = f.path in projects_locked_files[p.name] -%}
+          {%- set _ = out.append({'project': p.name, 'path': f.path, 'src': f.src | default(''), 'state': f.state, 'locked': protected,
                                   'group': 'root' if protected else grp,
                                   'mode': ('2775' if f.state == 'directory' else '0644' if protected else 'u=rwX,g=rwX,o=rX')}) -%}
         {%- endfor -%}
@@ -107,6 +123,31 @@
   loop: "{{ _projects_sample_files | selectattr('state', 'equalto', 'directory') | list }}"
   loop_control:
     label: "{{ item.project }}/{{ item.path }}"
+
+# A locked Compose file (lock.yml) cannot be replaced, not even by root,
+# while its immutable flag is set. When a newer playbook brings a newer
+# one, the flag is cleared for the copy, and lock.yml sets it again later in
+# this run and checks that the file it locks is the playbook's.
+- name: Find the locked sample files a newer playbook changes
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ projects_dir }}/{{ item.project }}/{{ item.path }}"
+    owner: root
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  check_mode: true
+  loop: "{{ _projects_sample_files | selectattr('state', 'equalto', 'file') | selectattr('locked') | list }}"
+  loop_control:
+    label: "{{ item.project }}/{{ item.path }}"
+  register: _projects_sample_locked
+
+- name: Unlock them for the copy
+  ansible.builtin.command:
+    argv: [chattr, -i, --, "{{ projects_dir }}/{{ item.item.project }}/{{ item.item.path }}"]
+    removes: "{{ projects_dir }}/{{ item.item.project }}/{{ item.item.path }}"
+  loop: "{{ _projects_sample_locked.results | default([]) | selectattr('changed') | list }}"
+  loop_control:
+    label: "{{ item.item.project }}/{{ item.item.path }}"
 
 - name: Copy each sample project's files
   ansible.builtin.copy:
@@ -176,9 +217,9 @@
 # them executable, which git reports as a local modification, so the next
 # run's clone/update step failed.
 #
-# Compose file of a project with project_admins on a production host: left
-# out here, because the next task makes it root:root 0644 (see there). Fixing
-# it up here as well would flip its group and mode back and forth each run.
+# The locked files (a production host's Compose files of a project with
+# project_admins, and its .git pointer) are left out here: lock.yml makes
+# them root:root 0644 and immutable, and chown or chmod would fail on them.
 #
 # The .git pointer file stays root:root 0644 (see "Git data" above).
 # =============================================================================
@@ -188,21 +229,32 @@
     set -euo pipefail
     dir={{ (projects_dir ~ '/' ~ item.name) | quote }}
     grp={{ _project_group | quote }}
-    # List entries (optionally only one type), leaving out the protected
-    # Compose files and the .git pointer. find never follows symbolic links,
-    # and chown -h changes a link, not its target.
+    # A file no longer locked (a dev server, or no project-admins any more)
+    # loses its immutable flag (lock.yml) first: chown and chmod fail on an
+    # immutable file, even when they would change nothing.
+    for f in {{ _unlocked | map('quote') | join(' ') }}; do
+      if [ -f "$f" ] && [ ! -L "$f" ] && lsattr -d -- "$f" 2>/dev/null | cut -d' ' -f1 | grep -q i; then
+        chattr -i -- "$f"
+        echo "unlocked $f"
+      fi
+    done
+    # List entries (optionally only one type), leaving out the locked files
+    # (lock.yml sets theirs) and the .git pointer. find never follows
+    # symbolic links, and chown -h changes a link, not its target.
     git="$dir/.git"
     keep=(-path "$git")
-    for f in {{ _protected_compose | map('quote') | join(' ') }}; do keep+=(-o -path "$f"); done
+    for f in {{ _locked | map('quote') | join(' ') }}; do keep+=(-o -path "$f"); done
     walk() { find "$dir" \( "${keep[@]}" \) -prune -o "$@" -print0; }
     walk | xargs -0r chown -c -h root:"$grp" --
     find "$dir" -mindepth 1 \( "${keep[@]}" \) -prune -o -type d -print0 | xargs -0r chmod -c 2775 --
     chmod -c {{ _top_mode }} "$dir"
     walk -type f | xargs -0r chmod -c u=rwX,g=rwX,o=rX,g-s --
+    {% if '.git' not in projects_locked_files[item.name] %}
     if [ -f "$git" ] && [ ! -L "$git" ]; then
       chown -c root:root "$git"
       chmod -c 0644 "$git"
     fi
+    {% endif %}
   args:
     executable: /bin/bash
   vars:
@@ -214,11 +266,12 @@
     _project_group: >-
       {{ ('project-' ~ item.name) if item.name in projects_scoped_names
          else projects_group }}
-    _protected_compose: >-
-      {{ (_compose_files | map('regex_replace', '^', projects_dir ~ '/' ~ item.name ~ '/') | list)
-         if (item.name in projects_scoped_names
-             and not (unsafe_dev_server | default(false) | bool))
-         else [] }}
+    _locked: >-
+      {{ projects_locked_files[item.name] | map('regex_replace', '^', projects_dir ~ '/' ~ item.name ~ '/') | list }}
+    # Every file lock.yml could have locked, less those it locks now.
+    _unlocked: >-
+      {{ [_compose_files, '.git'] | flatten | reject('in', projects_locked_files[item.name])
+         | map('regex_replace', '^', projects_dir ~ '/' ~ item.name ~ '/') | list }}
     _compose_files: >-
       {{ [item.compose_file | default('docker-compose.yml')] if (item.compose_file | default('docker-compose.yml')) is string
          else item.compose_file }}
@@ -282,42 +335,3 @@
   loop_control:
     label: "{{ item.name }}"
   when: users_projects_with_admins | length > 0
-
-# On production hosts, compose files are root-owned and read-only to group
-# members, so the only way to change what a project runs is its git branch.
-# A superuser picks that repository and branch (projects[].repo, branch); who
-# may merge to it decides what the host runs. It can be a repository the
-# project-admin owns and controls independently, or one a superuser owns,
-# with the project-admin contributing pull requests that a superuser merges.
-# Either way, every merged commit reaches the host without a playbook run:
-# the updater (projectctl update) fetches the branch every
-# projects_update_interval_minutes, and before running a new commit checks
-# its Compose file (no host networking, no engine sockets, no ports below
-# 1024, the WAF's upstream on loopback only), backs up the project's data
-# (backup_enabled), and recreates what changed under health checks. A commit
-# that fails any of these is rolled back and held until the branch moves on.
-#
-# A Compose file that passes can still do whatever its project's account
-# can: the account is unprivileged, but it reads its own files and data,
-# uses its egress ports and reaches services on the host's loopback. Choose
-# the repository's owner with that in mind.
-#
-# On dev servers (unsafe_dev_server: true), this lockdown is skipped — project-admins
-# need to edit compose files as part of their development workflow. The dev
-# server login banner and Ansible warning make this trade-off explicit.
-- name: Protect compose files as root-owned read-only in scoped projects
-  ansible.builtin.file:
-    path: "{{ item }}"
-    owner: root
-    group: root
-    mode: "0644"
-  loop: >-
-    {%- set out = [] -%}
-    {%- for p in users_projects_with_admins -%}
-      {%- set files = [p.compose_file | default('docker-compose.yml')] if (p.compose_file | default('docker-compose.yml')) is string else p.compose_file -%}
-      {%- for f in files -%}{%- set _ = out.append(projects_dir ~ '/' ~ p.name ~ '/' ~ f) -%}{%- endfor -%}
-    {%- endfor -%}
-    {{ out }}
-  when:
-    - users_projects_with_admins | length > 0
-    - not (unsafe_dev_server | default(false) | bool)

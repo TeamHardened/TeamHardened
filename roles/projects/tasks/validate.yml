@@ -187,6 +187,35 @@
       {{ [item.compose_file | default('docker-compose.yml')] if (item.compose_file | default('docker-compose.yml')) is string
          else item.compose_file }}
 
+# The Compose files of a project with project_admins are locked on a
+# production host (lock.yml): immutable, so a project-admin cannot delete one
+# and write their own. The flag guards the file, not the directory it is in:
+# a project-admin may rename any directory inside the checkout, and so could
+# move "deploy/" aside and create a new "deploy/" holding a Compose file of
+# their own. Only the top directory of the checkout is out of their reach
+# (its parent, projects_dir, is not theirs), so locked files live there.
+- name: Check the Compose files of projects with project-admins are at the top of the repository
+  ansible.builtin.assert:
+    that:
+      - _files | select('search', '/') | list | length == 0
+    fail_msg: >-
+      projects entry '{{ item.name }}': it has project_admins, so on this
+      production host its Compose files are locked (made immutable, so only
+      git can change them), which works only for files at the top of the
+      repository. Move {{ _files | select('search', '/') | join(', ') }} to
+      the top of the repository and name it there in compose_file.
+    quiet: true
+  loop: >-
+    {{ host_projects | selectattr('project_admins', 'defined')
+       | rejectattr('project_admins', 'equalto', []) | list }}
+  loop_control:
+    label: "{{ item.name }}"
+  when: not (unsafe_dev_server | default(false) | bool)
+  vars:
+    _files: >-
+      {{ [item.compose_file | default('docker-compose.yml')] if (item.compose_file | default('docker-compose.yml')) is string
+         else item.compose_file }}
+
 # Public ports below 1024 cannot be bound by an unprivileged account. They
 # are redirected by the firewall to port + projects_low_port_offset, which the
 # project publishes instead (firewall.yml).

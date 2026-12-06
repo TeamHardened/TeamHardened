@@ -629,6 +629,16 @@
         printf 'writes-git-pointer: %s\n' "$(w 'echo >> /srv/projects/webtest/.git')"
         printf 'writes-git-config: %s\n' "$(w 'echo >> /var/lib/projects-git/webtest/config')"
         printf 'writes-git-hook: %s\n' "$(w 'touch /var/lib/projects-git/webtest/hooks/post-merge')"
+        # The directory is theirs to write, but the Compose files and the
+        # .git pointer are immutable (lock.yml): no deleting and replacing.
+        d=/srv/projects/webtest
+        printf 'deletes-compose: %s\n' "$(w "rm -f $d/docker-compose.yml")"
+        printf 'deletes-host-compose: %s\n' "$(w "rm -f $d/docker-compose.host.yml")"
+        printf 'renames-over-compose: %s\n' "$(w "cp $d/docker-compose.yml $d/padmin-compose.yml && mv -f $d/padmin-compose.yml $d/docker-compose.yml")"
+        rm -f "$d/padmin-compose.yml"
+        printf 'deletes-git-pointer: %s\n' "$(w "rm -f $d/.git")"
+        printf 'locked: %s\n' "$(lsattr -d $d/docker-compose.yml $d/docker-compose.host.yml $d/.git | cut -d' ' -f1 | grep -c i)"
+        printf 'compose-owner: %s\n' "$(stat -c '%U:%G %a' $d/docker-compose.yml)"
         printf 'after-restart: %s\n' "$(systemctl is-active project-webtest.service)"
       register: sudo_out
       changed_when: false
@@ -657,6 +667,13 @@
           - "'writes-checkout: yes' in sudo_out.stdout"
           - "'writes-git-config: no' in sudo_out.stdout"
           - "'writes-git-hook: no' in sudo_out.stdout"
+          # ... nor delete the root-owned Compose file and write their own
+          - "'deletes-compose: no' in sudo_out.stdout"
+          - "'deletes-host-compose: no' in sudo_out.stdout"
+          - "'renames-over-compose: no' in sudo_out.stdout"
+          - "'deletes-git-pointer: no' in sudo_out.stdout"
+          - "'locked: 3' in sudo_out.stdout"
+          - "'compose-owner: root:root 644' in sudo_out.stdout"
         fail_msg: "{{ sudo_out.stdout }}"
 
     # ---- the project-admin's command guide ---------------------------------------

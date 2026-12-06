@@ -61,7 +61,7 @@ A host marked `unsafe_dev_server=true` in the inventory relaxes this for project
 | A demoted admin keeping old access | [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups"): groups the role no longer grants are removed |
 | A departed admin still able to log in | [suspension](tasks/main.yml#L395 "§doc users.suspension"): shell, password, keys and groups revoked in one run |
 | A UID reused, handing over someone's files | [UIDs checked present and unique](tasks/main.yml#L51 "§doc users.validate"); suspended accounts are kept, never deleted |
-| A project-admin escalating to root | [narrowly scoped sudo](templates/sudoers_admins.j2#L109 "§doc users.sudo-projects"), [one group per project](tasks/main.yml#L184 "§doc users.project-groups"), compose files owned by root |
+| A project-admin escalating to root | [narrowly scoped sudo](templates/sudoers_admins.j2#L109 "§doc users.sudo-projects"), [one group per project](tasks/main.yml#L184 "§doc users.project-groups"), compose files owned by root and [immutable](../projects/tasks/lock.yml#L2 "§doc projects.lock") |
 | A sudo password known to someone other than its admin | accounts are created without one; [each superuser sets their own first one](templates/set-first-password.j2#L6 "§doc users.first-password"), checked against the password policy and never I/O-logged |
 | The cloud image's own account staying root without a password | [cloud-init's grant removed](tasks/image_account_sudo.yml#L11 "§doc users.image-sudo") at the end of every run, once the run no longer needs it |
 | A sudoers typo locking every admin out | the fragment is [validated with visudo](tasks/main.yml#L557 "§doc users.sudoers-deploy") before it replaces the old one |
@@ -156,7 +156,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 > - Membership in per-project Unix groups (`project-<name>`) — not the blanket `projects` group
 > - Scoped sudo limited to starting, stopping and restarting their assigned project services (`project-<name>`), reading their logs (`project-logs <name>`) and applying their project's newest commit now (`projectctl update <name>`), the same commands on Podman and Docker hosts
 > - Write access to `.env` and config files in their project directories
-> - Read-only access to `docker-compose.yml` (root-owned `0644` — editable only via git by superusers)
+> - Read-only access to `docker-compose.yml` (root-owned `0644` and immutable, so it cannot be deleted and replaced either; changed only through git)
 > - Per-project email alerts for service failures, CVE findings, and auto-update rollbacks (on Kubernetes, CVE findings in the namespace their project names)
 >
 > Project-admins are **not** in the OS sudo group, **not** in the `projects` group, and **not** in the `docker` group. They cannot access other projects' directories or escalate to root. All scoped sudo commands are I/O-logged with the same auditability as superuser sessions.
@@ -170,7 +170,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 > **On hosts flagged as development servers, project-admins get writable compose files so they can build and test containerized applications.**
 >
-> Setting `unsafe_dev_server=true` in the inventory for a host relaxes one production safeguard for project-admins: compose files remain group-writable instead of being locked to root. They never join the `docker` group, which is equivalent to root (`docker run -v /:/host --privileged` reaches the whole disk): projects run rootless on either engine, so `sudo -u ct-<project> podman|docker` already gives them their project's engine. All other hardening (firewall, auditd, SSH configuration, IDS, sysctl) runs identically.
+> Setting `unsafe_dev_server=true` in the inventory for a host relaxes one production safeguard for project-admins: compose files remain group-writable instead of being root-owned and immutable. They never join the `docker` group, which is equivalent to root (`docker run -v /:/host --privileged` reaches the whole disk): projects run rootless on either engine, so `sudo -u ct-<project> podman|docker` already gives them their project's engine. All other hardening (firewall, auditd, SSH configuration, IDS, sysctl) runs identically.
 >
 > This is an intentional and documented trade-off: a writable compose file lets a project-admin change what their project runs without review, still inside the project's own account. The playbook makes this visible at three levels:
 >

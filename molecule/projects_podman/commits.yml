@@ -32,6 +32,10 @@
 #      held to the labels' rules, the labels winning over it; its routing
 #      placeholders skipped, a chained rule exclusion rebuilt and applied,
 #      what only the superuser sets ignored, a symbolic link not followed
+#  14. after all of the above, the Compose files and the .git pointer are
+#      still locked (immutable, root:root 0644, the commit's content) and the
+#      project directory open to its group again; a commit that makes a
+#      Compose file a symbolic link (which has no flag to lock) is refused
 # =============================================================================
 
 - name: Define the commit helpers
@@ -628,3 +632,57 @@
   retries: 20
   delay: 5
   changed_when: false
+
+# ---- 14. the locked Compose files ------------------------------------------
+- name: Define the look at the locked files
+  ansible.builtin.set_fact:
+    _look_locked: |
+      d=/srv/projects/webtest
+      printf 'locked: %s\n' "$(lsattr -d $d/docker-compose.yml $d/docker-compose.host.yml $d/.git | cut -d' ' -f1 | grep -c i)"
+      printf 'owner: %s\n' "$(stat -c '%U:%G %a' $d/docker-compose.yml $d/docker-compose.host.yml | sort -u | tr '\n' ' ')"
+      printf 'top: %s\n' "$(stat -c '%a' $d)"
+      if git -C $d diff --quiet HEAD -- docker-compose.yml docker-compose.host.yml; then echo 'clean: yes'; else echo 'clean: no'; fi
+
+- name: Look at the locked files after every update and rollback above
+  ansible.builtin.shell: "{{ _look_locked }}"
+  register: c14_before
+  changed_when: false
+
+- name: Commit docker-compose.host.yml as a symbolic link, and update
+  ansible.builtin.shell:
+    cmd: |
+      cd /srv/webtest
+      cp docker-compose.host.yml host-real.yml
+      ln -sf host-real.yml docker-compose.host.yml
+      git add host-real.yml docker-compose.host.yml
+      set -- "host Compose file: a symbolic link"
+      {{ _commit }}
+      /usr/local/sbin/projectctl update webtest
+  register: c14_out
+  changed_when: true
+
+- name: Look at the locked files after the refused commit
+  ansible.builtin.shell: "{{ _look_locked }}"
+  register: c14
+  changed_when: false
+
+- name: Assert the files stayed locked, and the link was refused
+  ansible.builtin.assert:
+    that:
+      - "'locked: 3' in c14_before.stdout"
+      - "'owner: root:root 644 ' in c14_before.stdout"
+      - "'top: 2770' in c14_before.stdout"
+      - "'clean: yes' in c14_before.stdout"
+      - "'REFUSED commit' in c14_out.stdout"
+      - "'docker-compose.host.yml is not a plain file' in c14_out.stdout"
+      - "'locked: 3' in c14.stdout"
+      - "'owner: root:root 644 ' in c14.stdout"
+      - "'top: 2770' in c14.stdout"
+      - "'clean: yes' in c14.stdout"
+    fail_msg: "{{ c14_before.stdout }} || {{ c14_out.stdout }} || {{ c14.stdout }}"
+
+- name: Revert the refused commit, and update
+  ansible.builtin.shell: |
+    {{ _revert }}
+    /usr/local/sbin/projectctl update webtest
+  changed_when: true

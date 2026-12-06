@@ -30,7 +30,7 @@
 - name: Clone project repositories and set their ownership
   ansible.builtin.include_tasks: project_repos.yml
   # Repositories stay root-owned; compose files of projects with
-  # project_admins stay root:root 0644 on production hosts.
+  # project_admins are locked on production hosts (lock.yml).
 
 - name: Render the BunkerWeb WAF project
   ansible.builtin.include_tasks: waf.yml
@@ -45,6 +45,12 @@
 # After the checkouts and the secrets exist, before anything starts.
 - name: Label the files project containers read (SELinux)
   ansible.builtin.include_tasks: selinux.yml
+
+# After the labels (restorecon cannot relabel an immutable file), before
+# anything starts: on a production host, only git changes the Compose files
+# of a project with project-admins.
+- name: Lock the Compose files of projects with project-admins
+  ansible.builtin.include_tasks: lock.yml
 
 # Before the firewall block is rewritten: a removed project's containers are
 # stopped while their egress rules still apply.
