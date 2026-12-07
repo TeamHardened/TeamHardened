@@ -721,7 +721,7 @@ The [bunkerweb](roles/bunkerweb/README.md) role deploys an NGINX-based Web Appli
 ### License
 
 <details>
-<summary><strong>Selecting Apache-2.0 vs MIT licensing for security tools</strong></summary>
+<summary><strong>Selecting Apache-2.0 over MIT, and over BunkerWeb's AGPL-3.0</strong></summary>
 
 > Apache 2.0 was chosen over the more common MIT license for two reasons specific to security tooling:
 >
@@ -729,7 +729,11 @@ The [bunkerweb](roles/bunkerweb/README.md) role deploys an NGINX-based Web Appli
 >
 > - **Patent retaliation clause.** If a user of this project initiates patent litigation against any contributor alleging that the project infringes their patents, their patent license terminates immediately. This discourages companies from simultaneously benefiting from the project and attacking its contributors with patent claims.
 >
-> Both licenses are equally permissive for end users: you can fork, modify, embed in proprietary infrastructure, and redistribute without obligation to release changes. The difference is only in the patent protections provided to contributors and users.
+> Apache-2.0 and MIT are equally permissive for end users: you can fork, modify, embed in proprietary infrastructure, and redistribute without obligation to release changes. The difference is only in the patent protections provided to contributors and users.
+>
+> **Why not AGPL-3.0, like BunkerWeb?** BunkerWeb, the web application firewall the [bunkerweb](roles/bunkerweb/README.md) role deploys, is licensed under the [GNU AGPL-3.0 🡽](https://github.com/bunkerity/bunkerweb/blob/master/LICENSE.md), a strong copyleft license: anyone who distributes a modified copy, or lets others use a modified copy over a network, must publish their changes under the same license. That suits a server program whose authors want every improvement to come back to it. It does not suit this playbook, which each deployment copies and adapts with its own hosts, settings and policies, often inside infrastructure code that is not public. Under copyleft, passing an adapted copy to a client or another team would oblige you to publish it, and the playbook could not be combined with code under incompatible licenses.
+>
+> The two licenses do not conflict. This playbook contains none of BunkerWeb's code: it pulls BunkerWeb's official, unmodified container images and writes their settings, as it does for every other program it installs, so each remains a separate work under its own license. If you modify BunkerWeb itself and let others use it over a network, the AGPL applies to your modified BunkerWeb, not to this playbook.
 
 </details>
 
