@@ -118,8 +118,12 @@ jobs:
         # Manual Packer install replaces hashicorp/setup-packer@main which may
         # not be available on self-hosted Forgejo/Gitea act_runner instances.
         run: |
+          # The zip's sha256, from HashiCorp's signed SHA256SUMS for this version:
+          # change both together (ci/README.md,
+          # "Upgrading Packer and its plugins").
           curl -fsSL https://releases.hashicorp.com/packer/1.16.1/packer_1.16.1_linux_amd64.zip \
             -o /tmp/packer.zip
+          echo "af38a9e93e4ed1b9ca68206ae969c64c300c82a3dde46a780dfa629f0867f651  /tmp/packer.zip" | sha256sum -c -
           sudo unzip -o /tmp/packer.zip -d /usr/local/bin/
           rm /tmp/packer.zip
           packer version
@@ -180,8 +184,12 @@ jobs:
         # Manual Packer install replaces hashicorp/setup-packer@main which may
         # not be available on self-hosted Forgejo/Gitea act_runner instances.
         run: |
+          # The zip's sha256, from HashiCorp's signed SHA256SUMS for this version:
+          # change both together (ci/README.md,
+          # "Upgrading Packer and its plugins").
           curl -fsSL https://releases.hashicorp.com/packer/1.16.1/packer_1.16.1_linux_amd64.zip \
             -o /tmp/packer.zip
+          echo "af38a9e93e4ed1b9ca68206ae969c64c300c82a3dde46a780dfa629f0867f651  /tmp/packer.zip" | sha256sum -c -
           sudo unzip -o /tmp/packer.zip -d /usr/local/bin/
           rm /tmp/packer.zip
           packer version

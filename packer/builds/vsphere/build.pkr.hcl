@@ -28,14 +28,21 @@
 # =============================================================================
 
 packer {
+  # Exact versions, never ">=": `packer init` installs the newest release a
+  # constraint allows, so a range takes whatever was published last, unseen.
+  # (In December 2026 HashiCorp's release-signing keys were reported stolen,
+  # so a signature alone no longer proves a new release is HashiCorp's.) To
+  # upgrade a plugin, read its release notes, then change its version here
+  # and in every other build that uses it (ci/README.md, "Upgrading Packer
+  # and its plugins").
   required_plugins {
     # The ansible provisioner is a plugin of its own since Packer 1.10.
     ansible = {
-      version = ">= 1.1.0"
+      version = "= 1.1.6"
       source  = "github.com/hashicorp/ansible"
     }
     vsphere = {
-      version = ">= 1.2.0"
+      version = "= 2.5.0"
       source  = "github.com/hashicorp/vsphere"
     }
   }

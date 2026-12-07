@@ -646,7 +646,11 @@ build-linode:
   before_script:
     # Install Packer
     - apt-get update && apt-get install -y wget unzip
+    # The zip's sha256, from HashiCorp's signed SHA256SUMS for this version:
+    # change both together (ci/README.md,
+    # "Upgrading Packer and its plugins").
     - wget -q https://releases.hashicorp.com/packer/1.16.1/packer_1.16.1_linux_amd64.zip
+    - echo "af38a9e93e4ed1b9ca68206ae969c64c300c82a3dde46a780dfa629f0867f651  packer_1.16.1_linux_amd64.zip" | sha256sum -c -
     - unzip packer_1.16.1_linux_amd64.zip -d /usr/local/bin/
     - rm packer_1.16.1_linux_amd64.zip
     # Install Ansible
@@ -688,7 +692,11 @@ build-hetzner:
   before_script:
     # Install Packer
     - apt-get update && apt-get install -y wget unzip
+    # The zip's sha256, from HashiCorp's signed SHA256SUMS for this version:
+    # change both together (ci/README.md,
+    # "Upgrading Packer and its plugins").
     - wget -q https://releases.hashicorp.com/packer/1.16.1/packer_1.16.1_linux_amd64.zip
+    - echo "af38a9e93e4ed1b9ca68206ae969c64c300c82a3dde46a780dfa629f0867f651  packer_1.16.1_linux_amd64.zip" | sha256sum -c -
     - unzip packer_1.16.1_linux_amd64.zip -d /usr/local/bin/
     - rm packer_1.16.1_linux_amd64.zip
     # Install Ansible

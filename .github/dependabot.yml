@@ -51,6 +51,13 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # No PRs for HashiCorp's actions (setup-packer): in December 2026 its
+    # release-signing keys and GitHub bot accounts were reported stolen, so a
+    # new release could be the attackers'. Bump by hand after checking it
+    # against HashiCorp's announcement; remove this once HashiCorp confirms
+    # it replaced its keys (ci/README.md, "Upgrading Packer and its plugins").
+    ignore:
+      - dependency-name: "hashicorp/*"
     groups:
       # One PR for all minor/patch bumps; a major version (which may change
       # inputs or behaviour) still gets its own PR for a closer look.

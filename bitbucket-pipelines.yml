@@ -673,7 +673,12 @@ pipelines:
             # Install Packer — Bitbucket does not have a setup-packer action
             - apt-get update && apt-get install -y curl unzip
             - export PACKER_VERSION="1.16.1"
+            # The zip's sha256, from HashiCorp's signed SHA256SUMS for this
+            # version: change both together (ci/README.md,
+            # "Upgrading Packer and its plugins").
+            - export PACKER_SHA256="af38a9e93e4ed1b9ca68206ae969c64c300c82a3dde46a780dfa629f0867f651"
             - curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" -o /tmp/packer.zip
+            - echo "${PACKER_SHA256}  /tmp/packer.zip" | sha256sum -c -
             - unzip -o /tmp/packer.zip -d /usr/local/bin/
             - packer version
 
@@ -703,7 +708,12 @@ pipelines:
             # Install Packer
             - apt-get update && apt-get install -y curl unzip
             - export PACKER_VERSION="1.16.1"
+            # The zip's sha256, from HashiCorp's signed SHA256SUMS for this
+            # version: change both together (ci/README.md,
+            # "Upgrading Packer and its plugins").
+            - export PACKER_SHA256="af38a9e93e4ed1b9ca68206ae969c64c300c82a3dde46a780dfa629f0867f651"
             - curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" -o /tmp/packer.zip
+            - echo "${PACKER_SHA256}  /tmp/packer.zip" | sha256sum -c -
             - unzip -o /tmp/packer.zip -d /usr/local/bin/
             - packer version
 
@@ -731,7 +741,12 @@ pipelines:
               script:
                 - apt-get update && apt-get install -y curl unzip
                 - export PACKER_VERSION="1.16.1"
+                # The zip's sha256, from HashiCorp's signed SHA256SUMS for this
+                # version: change both together (ci/README.md,
+                # "Upgrading Packer and its plugins").
+                - export PACKER_SHA256="af38a9e93e4ed1b9ca68206ae969c64c300c82a3dde46a780dfa629f0867f651"
                 - curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" -o /tmp/packer.zip
+                - echo "${PACKER_SHA256}  /tmp/packer.zip" | sha256sum -c -
                 - unzip -o /tmp/packer.zip -d /usr/local/bin/
                 - packer version
                 - pip install -r ci/requirements.txt
@@ -749,7 +764,12 @@ pipelines:
               script:
                 - apt-get update && apt-get install -y curl unzip
                 - export PACKER_VERSION="1.16.1"
+                # The zip's sha256, from HashiCorp's signed SHA256SUMS for this
+                # version: change both together (ci/README.md,
+                # "Upgrading Packer and its plugins").
+                - export PACKER_SHA256="af38a9e93e4ed1b9ca68206ae969c64c300c82a3dde46a780dfa629f0867f651"
                 - curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" -o /tmp/packer.zip
+                - echo "${PACKER_SHA256}  /tmp/packer.zip" | sha256sum -c -
                 - unzip -o /tmp/packer.zip -d /usr/local/bin/
                 - packer version
                 - pip install -r ci/requirements.txt

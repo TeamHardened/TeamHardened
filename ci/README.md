@@ -38,10 +38,19 @@ brew install gitleaks                # macOS
 For Packer validation:
 
 ```bash
-# Download from https://developer.hashicorp.com/packer/install
-# or on macOS:
-brew tap hashicorp/tap && brew install hashicorp/tap/packer
+# Linux x86_64: the version CI uses, checked against the sha256 in HashiCorp's
+# signed SHA256SUMS BEFORE it is unpacked (see "Upgrading Packer and its
+# plugins" below for where the hash comes from).
+PACKER_VERSION=1.16.1
+PACKER_SHA256=af38a9e93e4ed1b9ca68206ae969c64c300c82a3dde46a780dfa629f0867f651
+curl -fsSLo /tmp/packer.zip "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip"
+echo "${PACKER_SHA256}  /tmp/packer.zip" | sha256sum -c - \
+  && unzip -o /tmp/packer.zip packer -d ~/.local/bin/
+rm -f /tmp/packer.zip
+packer version
 ```
+
+HashiCorp's apt and dnf repositories and Homebrew tap install the newest release, which is not always the one checked here. If you install Packer from one of them, hold it at a version you checked (`sudo apt-mark hold packer` on Debian and Ubuntu).
 
 For the image digest watch's signature checks ([cosign 🡽](https://github.com/sigstore/cosign), only needed for `ci/check-image-digests.sh`):
 
@@ -279,6 +288,23 @@ Packer reads one file, or every `.pkr.hcl` in one directory. So each platform is
 ```bash
 for d in packer/builds/*/; do cp packer/variables/common.pkr.hcl "$d"; done
 ```
+
+#### Upgrading Packer and its plugins
+
+Packer and its plugins are pinned to exact versions, and every manual Packer download is checked against a sha256 written beside it. Nothing updates them on its own: Dependabot cannot read the versions in workflow steps or `.pkr.hcl` files, and it is told to ignore HashiCorp's GitHub Actions ([.github/dependabot.yml](../.github/dependabot.yml)). This matters more than usual: in December 2026 HashiCorp's release-signing keys were reported stolen ([Aikido's report 🡽](https://www.aikido.dev/blog/stolen-hashicorp-release-keys-users-at-risk)), so a release published after that can carry a valid signature and still not be HashiCorp's. Until HashiCorp says it has replaced its keys, upgrade only for a fix you need, and compare a new release with HashiCorp's announcement of it.
+
+**Packer.** Download the new version's `packer_<version>_SHA256SUMS` and `packer_<version>_SHA256SUMS.sig` from `https://releases.hashicorp.com/packer/<version>/`, and check the signature with HashiCorp's release key, whose fingerprint is `C874011F0AB405110D02105534365D9472D7468F` ([HashiCorp security 🡽](https://www.hashicorp.com/security)):
+
+```bash
+curl -fsSL https://www.hashicorp.com/.well-known/pgp-key.txt | gpg --dearmor > /tmp/hashicorp.gpg
+gpg --show-keys /tmp/hashicorp.gpg      # the fingerprint above, or stop
+gpgv --keyring /tmp/hashicorp.gpg packer_<version>_SHA256SUMS.sig packer_<version>_SHA256SUMS
+grep linux_amd64 packer_<version>_SHA256SUMS
+```
+
+Write the new version and that line's sha256 everywhere the old ones are: `git grep -n 'packer/1\.16\.1\|PACKER_VERSION\|version: "1\.16'` finds the Forgejo, Gitea, GitLab and Bitbucket downloads, the GitHub `setup-packer` steps, and the install block above. The `hashicorp/packer` image used by GitLab and Bitbucket is pinned in `ci/image-digests.lock` ([Image digest watch](#9-image-digest-watch-check-image-digestssh)).
+
+**Plugins.** Each `packer/builds/<platform>/build.pkr.hcl` pins its plugins with `version = "= <version>"`; the Ansible plugin is in all six. Read the plugin's release notes, change the version in every build that uses it, and run `sh ci/check-packer.sh`, which installs the new version (`packer init`) and validates every platform with it.
 
 ---|---|
 | `linode` | `linode_token` |
