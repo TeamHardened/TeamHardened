@@ -1,0 +1,34 @@
+# Findings in this repository's history that were reviewed and are not secrets
+# (gitleaks, full history, 2026-12-09). Each line is one finding's fingerprint
+# (commit:file:rule:line), so only that finding is ignored: a real secret added
+# anywhere later, even in the same file, is still reported. Never add a
+# fingerprint without reading the finding first.
+
+# CI test vault (deleted): synthetic CITEST/citest values
+e19369d305f46b75da17ccc8527f3cd38d4813fa:ci/test-vault/secrets.yml:tailscale-authkey:27
+# CI test vault (deleted): synthetic CITEST/citest values
+e19369d305f46b75da17ccc8527f3cd38d4813fa:ci/test-vault/secrets.yml:generic-api-key:31
+# CI test vault (deleted): synthetic CITEST/citest values
+e19369d305f46b75da17ccc8527f3cd38d4813fa:ci/test-vault/secrets.yml:ansible-vault-plaintext:31
+# CI test vault (deleted): synthetic CITEST/citest values
+e19369d305f46b75da17ccc8527f3cd38d4813fa:ci/test-vault/secrets.yml:swarm-join-token:34
+# CI test vault (deleted): synthetic CITEST/citest values
+e19369d305f46b75da17ccc8527f3cd38d4813fa:ci/test-vault/secrets.yml:swarm-join-token:35
+# CI test vault (deleted): synthetic CITEST/citest values
+e19369d305f46b75da17ccc8527f3cd38d4813fa:ci/test-vault/secrets.yml:private-key:48
+# CI test vault (deleted): synthetic CITEST/citest values
+e19369d305f46b75da17ccc8527f3cd38d4813fa:ci/test-vault/secrets.yml:ansible-vault-plaintext:68
+# CI test vault (deleted): synthetic CITEST/citest values
+e19369d305f46b75da17ccc8527f3cd38d4813fa:ci/test-vault/secrets.yml:private-key:73
+# example with the key elided (deleted)
+b23ee9ac08f566380fadca84fe3b2d09a9f46739:docs/sftp-backup/README.md:private-key:83
+# Molecule test value (molecule-...)
+d798d6ff9bdd6d050ad917ccf4a1e2cad7991410:molecule/backup/side_effect.yml:generic-api-key:22
+# Molecule test value (Molecule...)
+10d4576ea34e9b1d2cdad0a03ca92f26d9df41d2:molecule/gui/vars.yml:generic-api-key:47
+# "your-password" placeholder in a comment
+2a1cc192c66f433e23d7c7d511efefc1db7af6db:packer/variables/proxmox.pkr.hcl:hashicorp-tf-password:28
+# "your-password" placeholder in a comment
+2a1cc192c66f433e23d7c7d511efefc1db7af6db:packer/variables/vsphere.pkr.hcl:hashicorp-tf-password:29
+# example command; the password is read from a file
+fcfa1b883eb7196e37a79e9c539540d129120852:roles/monitoring_server/README.md:curl-auth-user:174
