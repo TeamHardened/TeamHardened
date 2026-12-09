@@ -697,7 +697,7 @@
           - "'sudo projectctl update webtest' in _g[0]"
           - "'sudo -u ct-webtest podman ps' in _g[0]"
           - "'sudo project-logs webtest -n 50' in _g[0]"
-          - "'https://github.com/your-org/host-playbook' in _g[0]"
+          - "'https://codefloe.com/TeamHardened/TeamHardened' in _g[0]"
           - "'The WAF in front of your sites (BunkerWeb)' in _g[0]"
           - "'sudo waf-log webtest --blocked' in _g[0]"
           - "'set by the superuser: CUSTOM_CONF_MODSEC_SEARCH=' in _g[0]"

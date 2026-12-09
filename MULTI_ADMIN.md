@@ -36,7 +36,7 @@ A **private GitHub repository** works without any configuration changes — the 
 What the admins share is the **deployment**: the inventory directory with your hosts, settings and encrypted secrets. Keep it in a private repository of its own, cloned inside a checkout of this playbook, where the playbook's `.gitignore` keeps it out of the playbook's own history:
 
 ```bash
-git clone https://github.com/your-org/host-playbook.git && cd host-playbook
+git clone https://codefloe.com/TeamHardened/TeamHardened.git && cd TeamHardened
 git clone git@github.com:your-org/our-servers.git inventories/production
 ```
 

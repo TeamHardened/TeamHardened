@@ -18,8 +18,8 @@
 
 ENGINE={{ projects_engine | default('podman') }}
 PROJECTS_DIR={{ projects_dir | default('/srv/projects') | quote }}
-# Placeholder: this playbook's public repository, once it is published.
-DOCS=https://github.com/your-org/host-playbook
+# This playbook's public repository.
+DOCS=https://codefloe.com/TeamHardened/TeamHardened
 UPDATE_MINUTES={{ projects_update_interval_minutes | default(60) }}
 
 # The projects this person manages: project-<name> groups, or all of the
