@@ -39,6 +39,18 @@
   loop_control:
     label: "{{ item.name }}"
 
+# The folder of the homes, made here rather than left to useradd, whose mode
+# for a missing parent differs by distribution: Rocky 10's makes it 0750
+# root:root, which shuts every account out of its own home. 0755, like
+# /home: anyone may pass through it to their own home; each home is 0700.
+- name: Create the folder that holds the accounts' homes
+  ansible.builtin.file:
+    path: "{{ projects_accounts_home }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Create the accounts
   ansible.builtin.user:
     name: "{{ item.name }}"
@@ -47,7 +59,11 @@
     append: false
     system: true
     home: "{{ projects_accounts_home }}/{{ item.name }}"
-    create_home: true
+    # The next task makes the home. useradd would copy /etc/skel into it,
+    # shell start-up files these accounts never use, and on an SELinux host
+    # (Rocky) give it /etc/skel's label, etc_t, which every file the engine
+    # then writes there would inherit, out of reach of its containers.
+    create_home: false
     shell: /usr/sbin/nologin
     password: "!"
     comment: >-
@@ -63,7 +79,7 @@
   # removed from ct-images by mistake is corrected on the next run.
 
 # §doc projects.homes — Private homes
-- name: Make account homes private
+- name: Create each account's private home
   ansible.builtin.file:
     path: "{{ projects_accounts_home }}/{{ item.name }}"
     state: directory
@@ -74,7 +90,8 @@
   loop_control:
     label: "{{ item.name }}"
   # The home holds the account's image store, volumes and podman secrets.
-  # 0700: no other account (and no other project) can read any of it.
+  # 0700: no other account (and no other project) can read any of it. Made
+  # empty, it takes the label SELinux gives new folders there (var_lib_t).
 
 # §doc projects.secrets — Generated secrets
 # A project's secrets (its entry's secrets: list, e.g. a database password)

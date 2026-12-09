@@ -56,7 +56,7 @@ Because each project's traffic leaves the server as that project's account, the 
 
 | Threat | Mitigation in the code |
 |---|---|
-| A container escape reaching root or other projects | [one account per project](tasks/accounts.yml#L2 "§doc projects.accounts"), [its own ID range](tasks/accounts.yml#L170 "§doc projects.subids"), [a private home](tasks/accounts.yml#L65 "§doc projects.homes"); [root runs no container](files/projectctl.py#L5 "§doc projects.helper") |
+| A container escape reaching root or other projects | [one account per project](tasks/accounts.yml#L2 "§doc projects.accounts"), [its own ID range](tasks/accounts.yml#L187 "§doc projects.subids"), [a private home](tasks/accounts.yml#L81 "§doc projects.homes"); [root runs no container](files/projectctl.py#L5 "§doc projects.helper") |
 | A root Docker daemon next to the projects | [stopped and masked](tasks/install.yml#L11 "§doc projects.docker-engine"); each account's [own daemon](tasks/dockerd.yml#L2 "§doc projects.dockerd") |
 | A container engine socket handed to a container | [refused in Compose files](tasks/inspect.yml#L156 "§doc projects.no-socket") |
 | A project reaching other projects' services on the host | [no host networking](tasks/inspect.yml#L138 "§doc projects.no-host-net"); [the WAF's upstreams guarded](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules") |
@@ -80,7 +80,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > The account owns the project's image store, named volumes and `podman secret`s in `/var/lib/project-accounts/ct-<project>` (mode 0700): Podman's under `.local/share/containers`, Docker's under `.local/share/docker`. Ranges come from a counter that only grows, starting at `projects_subid_base`: two accounts never share IDs, and a deleted account's range is never reused, because files owned by its IDs can outlive it. None of these accounts can log in. Lingering starts each account's systemd user manager, which owns its containers, at boot. Root runs `projectctl`, which only switches between accounts and never runs a container itself.
 >
-> **Configurable:** `projects_accounts_home`, `projects_subid_base`. **In the code:** [the accounts](tasks/accounts.yml#L2 "§doc projects.accounts"), [ID ranges](tasks/accounts.yml#L170 "§doc projects.subids"), [private homes](tasks/accounts.yml#L65 "§doc projects.homes"), [projectctl](files/projectctl.py#L5 "§doc projects.helper").
+> **Configurable:** `projects_accounts_home`, `projects_subid_base`. **In the code:** [the accounts](tasks/accounts.yml#L2 "§doc projects.accounts"), [ID ranges](tasks/accounts.yml#L187 "§doc projects.subids"), [private homes](tasks/accounts.yml#L81 "§doc projects.homes"), [projectctl](files/projectctl.py#L5 "§doc projects.helper").
 
 </details>
 
@@ -294,7 +294,7 @@ Also:
 
 ### Generated secrets
 
-A database password, an API key between two of the project's own containers: secrets the project needs but no person ever has to know. List their names in the project's entry, and the host makes each one once, at random, before the project first starts ([the code](tasks/accounts.yml#L79 "§doc projects.secrets")):
+A database password, an API key between two of the project's own containers: secrets the project needs but no person ever has to know. List their names in the project's entry, and the host makes each one once, at random, before the project first starts ([the code](tasks/accounts.yml#L96 "§doc projects.secrets")):
 
 ```yaml
 projects:
@@ -357,7 +357,7 @@ A fresh host with the other engine, with the data restored there, works the same
 ## Where it lives in the code
 
 - **Settings you change:** [`projects`, the same on every runtime](../common/defaults/main/projects.yml#L8 "§doc projects.projects-setting") and [`container_platform`](../common/defaults/main/host.yml#L16 "§doc projects.platform-setting"); [the project settings](defaults/main.yml#L10 "§doc projects.settings").
-- **The tasks:** [settings checked](tasks/validate.yml#L2 "§doc projects.validate") · [Compose files checked](tasks/inspect.yml#L2 "§doc projects.inspect") · [the accounts](tasks/accounts.yml#L2 "§doc projects.accounts") · [SELinux labels](tasks/selinux.yml#L2 "§doc projects.selinux") · [locked Compose files](tasks/lock.yml#L2 "§doc projects.lock") · [ID ranges](tasks/accounts.yml#L170 "§doc projects.subids") · [private homes](tasks/accounts.yml#L65 "§doc projects.homes") · [short names](tasks/install.yml#L164 "§doc projects.short-names") · [Docker CE, and no root daemon](tasks/install.yml#L11 "§doc projects.docker-engine") · [each account's dockerd](tasks/dockerd.yml#L2 "§doc projects.dockerd") · [firewall data](tasks/firewall.yml#L2 "§doc projects.firewall") · [the update timer](tasks/services.yml#L36 "§doc projects.update-timer") · [removing a project](tasks/remove.yml#L2 "§doc projects.remove")
+- **The tasks:** [settings checked](tasks/validate.yml#L2 "§doc projects.validate") · [Compose files checked](tasks/inspect.yml#L2 "§doc projects.inspect") · [the accounts](tasks/accounts.yml#L2 "§doc projects.accounts") · [SELinux labels](tasks/selinux.yml#L2 "§doc projects.selinux") · [locked Compose files](tasks/lock.yml#L2 "§doc projects.lock") · [ID ranges](tasks/accounts.yml#L187 "§doc projects.subids") · [private homes](tasks/accounts.yml#L81 "§doc projects.homes") · [short names](tasks/install.yml#L164 "§doc projects.short-names") · [Docker CE, and no root daemon](tasks/install.yml#L11 "§doc projects.docker-engine") · [each account's dockerd](tasks/dockerd.yml#L2 "§doc projects.dockerd") · [firewall data](tasks/firewall.yml#L2 "§doc projects.firewall") · [the update timer](tasks/services.yml#L36 "§doc projects.update-timer") · [removing a project](tasks/remove.yml#L2 "§doc projects.remove")
 - **projectctl** (`files/projectctl.py`): [overview](files/projectctl.py#L5 "§doc projects.helper") · [the override](files/projectctl.py#L378 "§doc projects.override") · [image supply](files/projectctl.py#L434 "§doc projects.image-supply") · [the ID check](files/projectctl.py#L447 "§doc projects.hand-over") · [what cleanup keeps](files/projectctl.py#L1728 "§doc projects.cleanup") · [updates and rollback](files/projectctl.py#L1769 "§doc projects.update"); [the log helper](files/project-logs.py#L5 "§doc projects.logs"); [host-wide Podman settings](templates/containers-hardening.conf.j2#L3 "§doc projects.containers-conf"); [a rootless dockerd's unit](templates/dockerd-user.service.j2#L8 "§doc projects.dockerd-unit")
 - **Elsewhere:** [the firewall rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules") (firewall role), [project-admins' sudo](../users/templates/sudoers_admins.j2#L109 "§doc users.sudo-projects") (users role), [the projects' audit rules](../auditd/templates/audit.rules.j2#L548 "§doc auditd.rules-projects") (auditd role).
 
