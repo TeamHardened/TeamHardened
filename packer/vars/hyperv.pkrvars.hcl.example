@@ -14,12 +14,12 @@
 # USAGE (from PowerShell, in the repository):
 #   Copy-Item packer\vars\hyperv.pkrvars.hcl.example packer\vars\hyperv.pkrvars.hcl
 #   # Edit packer\vars\hyperv.pkrvars.hcl
-#   packer build -var-file=packer/vars/hyperv.pkrvars.hcl packer/builds/hyperv/
+#   packer build '-var-file=packer/vars/hyperv.pkrvars.hcl' packer/builds/hyperv/
 # =============================================================================
 
 # ISO URL, and its checksum: "sha256:<hex>", or "file:<URL of the
 # publisher's checksum list>", which Packer reads at the start of the build.
-# Ubuntu 26.04 and Debian 13 have a Hyper-V boot_command so far.
+# Ubuntu 26.04, Debian 13 and Rocky Linux 10 have a Hyper-V boot_command so far.
 # Ubuntu 26.04:
 hyperv_iso_url      = "https://releases.ubuntu.com/26.04/ubuntu-26.04.1-live-server-amd64.iso"
 hyperv_iso_checksum = "file:https://releases.ubuntu.com/26.04/SHA256SUMS"
@@ -27,6 +27,10 @@ hyperv_iso_checksum = "file:https://releases.ubuntu.com/26.04/SHA256SUMS"
 # release, so name the one listed in its SHA256SUMS):
 #   hyperv_iso_url      = "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.8.0-amd64-netinst.iso"
 #   hyperv_iso_checksum = "file:https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/SHA256SUMS"
+# Rocky Linux 10 (with os_family = "rhel"): the minimal ISO, which installs
+# without the network; name the one listed in its CHECKSUM file:
+#   hyperv_iso_url      = "https://download.rockylinux.org/pub/rocky/10/isos/x86_64/Rocky-10.3-20261113.0-x86_64-minimal.iso"
+#   hyperv_iso_checksum = "file:https://download.rockylinux.org/pub/rocky/10/isos/x86_64/CHECKSUM"
 
 # Hyper-V virtual switch name.
 # IMPORTANT: This must match EXACTLY what is shown in:

@@ -138,7 +138,7 @@ packer build -var-file=packer/vars/virtualbox.pkrvars.hcl packer/builds/virtualb
 
 ### Hyper-V (Windows, local)
 
-Ubuntu 26.04 and Debian 13 have a Hyper-V `boot_command` so far (Rocky Linux and openSUSE still wait at their installer's menu).
+Ubuntu 26.04, Debian 13 and Rocky Linux 10 have a Hyper-V `boot_command` so far (openSUSE still waits at its installer's menu). AlmaLinux 10 uses Rocky's kickstart and boot command (`os_family = "rhel"`), but has not been tried.
 
 Additional prerequisites:
 - Windows 10/11 Pro or Enterprise with the Hyper-V feature
@@ -151,7 +151,7 @@ Run it from PowerShell, in the repository's WSL path, with Packer's ISO cache an
 ```powershell
 Set-Location \\wsl.localhost\<distribution>\home\<you>\TeamHardened
 Copy-Item packer\vars\hyperv.pkrvars.hcl.example packer\vars\hyperv.pkrvars.hcl
-# Edit: hyperv_iso_url and os_family (Ubuntu or Debian), hyperv_switch_name,
+# Edit: hyperv_iso_url and os_family (Ubuntu, Debian or Rocky), hyperv_switch_name,
 # hyperv_output_directory (e.g. C:/HyperV/golden-ubuntu), deployment
 
 $env:PACKER_CACHE_DIR = "$env:LOCALAPPDATA\packer\cache"
@@ -159,7 +159,7 @@ packer init packer/builds/hyperv/
 packer build '-var-file=packer/vars/hyperv.pkrvars.hcl' packer/builds/hyperv/
 ```
 
-Quote the `-var-file=` argument: PowerShell splits it at the dot otherwise. The install takes 20–30 minutes for Ubuntu before Packer can log in, about 5 for Debian (its netinst image installs only the packages a server needs).
+Quote the `-var-file=` argument: PowerShell splits it at the dot otherwise. The install takes 20–30 minutes for Ubuntu before Packer can log in, about 5 for Debian (its netinst image installs only the packages a server needs) and about 8 for Rocky Linux (from its minimal ISO, without the network).
 
 ---
 
@@ -243,7 +243,7 @@ Secrets (SMTP credentials, API tokens, etc.) are only needed by feature roles (m
 | OS | Linode | Hetzner | Proxmox | vSphere | VirtualBox | Hyper-V |
 |---|---|---|---|---|---|---|
 | Debian 13 | ✓ | ✓ | ✓ | boot command needed | boot command needed | ✓ |
-| Rocky Linux 10 / AlmaLinux 10 | ✓ | ✓ (Rocky) | boot command needed | boot command needed | boot command needed | boot command needed |
+| Rocky Linux 10 / AlmaLinux 10 | ✓ | ✓ (Rocky) | boot command needed | boot command needed | boot command needed | ✓ (Rocky) |
 | Ubuntu 26.04 LTS | ✓ | check availability | boot command needed | boot command needed | boot command needed | ✓ |
 | openSUSE Leap 16.0 | ✓ | — (not in Hetzner catalog) | boot command needed | boot command needed | boot command needed | boot command needed |
 

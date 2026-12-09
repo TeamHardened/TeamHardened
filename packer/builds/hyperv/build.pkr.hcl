@@ -98,8 +98,8 @@ source "hyperv-iso" "bootstrap" {
   # ---- Boot sequence ----
   # Keys typed at the installer's boot menu, so it installs unattended from
   # the answers Packer serves (http://{{ .HTTPIP }}:{{ .HTTPPort }}/).
-  # Chosen by os_family; Ubuntu 26.04 and Debian 13 are written for Hyper-V
-  # so far. Generation 2 boots the ISO's GRUB (UEFI), not the BIOS menus the
+  # Chosen by os_family; Ubuntu 26.04, Debian 13 and Rocky Linux 10 are
+  # written for Hyper-V so far. Generation 2 boots the ISO's GRUB (UEFI), not the BIOS menus the
   # Proxmox build types into: "c" opens GRUB's command line, where each one
   # loads the installer's kernel with its unattended-install arguments.
   # Ubuntu 26.04: "autoinstall" (install without asking) and NoCloud's
@@ -109,6 +109,9 @@ source "hyperv-iso" "bootstrap" {
   # preseed from url=. The host name is given here too: the installer sets
   # up the network before it reads the preseed, so the preseed's netcfg
   # answers come too late.
+  # Rocky Linux 10 (and AlmaLinux 10): inst.ks names the kickstart, and
+  # inst.repo=cdrom finds the installer and its packages on the ISO whatever
+  # its volume label, which changes with each point release.
   boot_wait = "10s"
   boot_command = lookup({
     ubuntu = [
@@ -121,6 +124,12 @@ source "hyperv-iso" "bootstrap" {
       "c<wait2>",
       "linux /install.amd/vmlinuz auto=true priority=critical url=http://{{ .HTTPIP }}:{{ .HTTPPort }}/debian13-preseed.cfg hostname=golden-image domain=localdomain ---<enter><wait2>",
       "initrd /install.amd/initrd.gz<enter><wait5>",
+      "boot<enter>",
+    ]
+    rhel = [
+      "c<wait2>",
+      "linux /images/pxeboot/vmlinuz inst.repo=cdrom inst.ks=http://{{ .HTTPIP }}:{{ .HTTPPort }}/rocky10-ks.cfg inst.text<enter><wait2>",
+      "initrd /images/pxeboot/initrd.img<enter><wait10>",
       "boot<enter>",
     ]
   }, var.os_family, [])
