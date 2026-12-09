@@ -8,7 +8,7 @@ A vulnerability in software the playbook installs (OpenSSH, nginx, OpenSSL, Dock
 
 ## Supported versions
 
-Only the newest commit on the main branch is supported: fixes are not backported. A deployment stays current by pulling it and running the playbook. [CHANGELOG.md](CHANGELOG.md) marks each change an existing host needs to act on with ⚠️.
+Only the newest commit on the main branch is supported: fixes are not backported. Every supported distribution gets every fix; its tier only says how it is tested ([Supported distributions](docs/distributions.md#support-tiers)). A deployment stays current by pulling it and running the playbook. [CHANGELOG.md](CHANGELOG.md) marks each change an existing host needs to act on with ⚠️.
 
 ## Keeping a deployment patched
 

@@ -23,7 +23,9 @@ The playbook is designed to provision any of the following distributions:
 | Rocky Linux 10 / AlmaLinux 10 | RHEL | SELinux | 2035 |
 | openSUSE Leap 16.1 | SUSE | SELinux | 2028 |
 
-**Release check:** `playbook.yml` pre_tasks ("Verify supported distribution") fail on any release not in this table, with upgrade/rebuild instructions, unless `unsupported_distro_enabled: true` (`settings.yml`) downgrades it to a warning. When adding or dropping a release, update this table, the README table, that check's `_supported_releases` map, and the Molecule platforms together.
+**Release check:** `playbook.yml` pre_tasks ("Verify supported distribution") fail on any release not in this table, with upgrade/rebuild instructions, unless `unsupported_distro_enabled: true` (`settings.yml`) downgrades it to a warning. When adding or dropping a release, update this table, the README table, that check's `_supported_releases` map, the Molecule platforms, and [docs/distributions.md](docs/distributions.md) (tiers, per-family files, the adding and retiring checklists) together.
+
+**Distribution-specific code:** put what differs per family in `roles/<role>/vars/<os_family>.yml` (Debian, RedHat, Suse) whenever a variable can carry it; branch in a task only for steps that exist on one family alone. That keeps each distribution's footprint findable, so its maintainers can own it and it can be retired cleanly (docs/distributions.md).
 
 **MAC strategy:** Roles detect the target OS family and apply SELinux hardening (RHEL/SUSE) or AppArmor hardening (Debian/Ubuntu) accordingly. No role should hardcode a specific MAC system. Use the `ansible_facts.os_family` and `ansible_facts.distribution` facts to branch where behavior differs between families.
 

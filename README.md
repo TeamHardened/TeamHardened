@@ -55,14 +55,14 @@ Expand (▶) sections below to read what each does and why it matters.
 
 ## Requirements
 
-| Distribution | Family | MAC | Support EOL |
-|---|---|---|---|
-| Debian 13 "Trixie" | Debian | AppArmor | [2028 (2030 LTS) 🡽](https://wiki.debian.org/LTS) |
-| Ubuntu Server 26.04 LTS | Debian/Ubuntu | AppArmor | [2031 (2036 Pro) 🡽](https://ubuntu.com/about/release-cycle) |
-| Rocky Linux 10 / AlmaLinux 10 | RHEL | SELinux | 2035 ([Rocky 🡽](https://rockylinux.org/download "planned EOL"), [Alma 🡽](https://wiki.almalinux.org/release-notes/)) |
-| openSUSE Leap 16.1 | SUSE | SELinux | [2028 🡽](https://en.opensuse.org/Lifetime) |
+| Distribution | Family | MAC | Tier | Support EOL |
+|---|---|---|---|---|
+| [Debian 13 "Trixie"](docs/distributions.md#debian-13-trixie) | Debian | AppArmor | 1 | [2028 (2030 LTS) 🡽](https://wiki.debian.org/LTS) |
+| [Ubuntu Server 26.04 LTS](docs/distributions.md#ubuntu-server-2604-lts) | Debian/Ubuntu | AppArmor | 1 | [2031 (2036 Pro) 🡽](https://ubuntu.com/about/release-cycle) |
+| [Rocky Linux 10](docs/distributions.md#rocky-linux-10) / [AlmaLinux 10](docs/distributions.md#almalinux-10) | RHEL | SELinux | 1 / 2 | 2035 ([Rocky 🡽](https://rockylinux.org/download "planned EOL"), [Alma 🡽](https://wiki.almalinux.org/release-notes/)) |
+| [openSUSE Leap 16.1](docs/distributions.md#opensuse-leap-161) | SUSE | SELinux | 2 | [2028 🡽](https://en.opensuse.org/Lifetime) |
 
-Each row is the newest long-term release of its distribution. Support EOL is the end of free security updates, linked to the vendor's schedule; the bracketed date is the paid or community extension (Debian LTS, Ubuntu Pro). openSUSE Leap 16.0 is still accepted until its own end of life, in October 2027; upgrade such a host in place to 16.1 before then.
+Each row is the newest long-term release of its distribution. The tier says how each is tested: Tier 1 by CI on every change, Tier 2 by hand on VMs. Every distribution gets the same fixes, and each can be looked after by its own maintainers ([Supported distributions](docs/distributions.md), which also says how one is added or retired). Support EOL is the end of free security updates, linked to the vendor's schedule; the bracketed date is the paid or community extension (Debian LTS, Ubuntu Pro). openSUSE Leap 16.0 is still accepted until its own end of life, in October 2027; upgrade such a host in place to 16.1 before then.
 
 The playbook refuses to run on any other release (including older releases of these distributions) and explains how to upgrade or rebuild. To run anyway at your own risk, set `unsupported_distro_enabled: true` in `settings.yml` — every run then prints a warning instead of stopping.
 
@@ -717,6 +717,10 @@ The [bunkerweb](roles/bunkerweb/README.md) role deploys an NGINX-based Web Appli
 ☐ [On your runtime — Podman, Docker and Kubernetes: accounts, network isolation, firewall](roles/bunkerweb/README.md#on-your-runtime)
 
 ---
+
+### Contributing
+
+Contributions are welcome, and you can focus on the one distribution you run: [CONTRIBUTING.md](CONTRIBUTING.md) says where to start and what a change needs. Report a security weakness privately, as [SECURITY.md](SECURITY.md) explains.
 
 ### License
 
