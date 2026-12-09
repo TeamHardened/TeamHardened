@@ -9,6 +9,11 @@ security_scanning_aide_config: /etc/aide/aide.conf
 # aideinit (aide 0.19) drops to the _aide user, which cannot write the
 # root-only 0700 /var/lib/aide this role enforces, and fails with exit 18.
 security_scanning_aide_init_command: aide --config /etc/aide/aide.conf --init
+# The aide-common package's tmpfiles rule, which hands /var/lib/aide and
+# /var/log/aide back to the _aide user at every boot (tasks/aide.yml
+# replaces it with a root-only one). Rocky/AlmaLinux's is root-only already;
+# openSUSE ships none.
+security_scanning_aide_tmpfiles_name: aide-common.conf
 # Where tasks/aide.yml writes its own rules: a file of their own beside the
 # package's. aide.conf reads every file in aide.conf.d with @@x_include,
 # which RUNS the executable ones and reads their output, so this one is

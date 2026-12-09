@@ -45,6 +45,30 @@
     masked: true
   when: ansible_facts.os_family == 'Debian'
 
+# §doc scan.aide-tmpfiles — Root-only after every boot
+# Debian/Ubuntu: aide-common's /usr/lib/tmpfiles.d/aide-common.conf makes
+# /var/lib/aide _aide-owned and /var/log/aide 2755 _aide:adm at every boot,
+# for the package's own daily check, which this role masks (above). Until
+# the next playbook run, any account could then read aide-update.log (the
+# list of files AIDE saw change, what an intruder wants to know), and _aide
+# could write beside the baseline. A file of the same name in
+# /etc/tmpfiles.d replaces the package's one whole, and package upgrades
+# leave it alone, so boot keeps the root-only modes the next two tasks set.
+- name: Keep the AIDE directories root-only at boot (Debian/Ubuntu)
+  ansible.builtin.copy:
+    dest: "/etc/tmpfiles.d/{{ security_scanning_aide_tmpfiles_name }}"
+    content: |
+      # Managed by Ansible (security_scanning role): replaces the aide-common
+      # package's rule of the same name in /usr/lib/tmpfiles.d, which hands
+      # these directories to the _aide user. AIDE runs as root here.
+      d /run/aide       0700 root root
+      d /var/log/aide   0700 root root
+      d /var/lib/aide   0700 root root
+    owner: root
+    group: root
+    mode: "0644"
+  when: security_scanning_aide_tmpfiles_name is defined
+
 - name: Create AIDE database directory
   ansible.builtin.file:
     path: /var/lib/aide
@@ -233,8 +257,9 @@
     group: root
     # 0700 as the package's own tmpfiles rule on Rocky/AlmaLinux sets it
     # (d /var/log/aide 0700): systemd-tmpfiles re-applies that at boot and on
-    # package installs, so any other mode would change back and forth. The
-    # group is root, so 0750 granted nothing anyway.
+    # package installs, so any other mode would change back and forth (on
+    # Debian/Ubuntu the rule above sets the same). The group is root, so 0750
+    # granted nothing anyway.
     mode: "0700"
 
 # Rotation of /var/log/aide/ (aide-check.log, written by the check script
