@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Purpose
 
-An open source Ansible playbook to provision a Linux host server for containers: Compose projects run rootless (Podman by default, or one rootless Docker daemon per project), Kubernetes nodes, or a hardened root Docker daemon for containers managed by hand (`container_platform: docker_root`). Goals in priority order:
+TeamHardened is an open source Ansible playbook to provision a Linux host server for containers: Compose projects run rootless (Podman by default, or one rootless Docker daemon per project), Kubernetes nodes, or a hardened root Docker daemon for containers managed by hand (`container_platform: docker_root`). Goals in priority order:
 
 1. **Security hardening** — defense-in-depth using well-understood Linux primitives
 2. **Ease of maintenance** — clear variable names, sensible defaults, minimal manual steps after first run
@@ -102,7 +102,7 @@ The bootstrap tag covers only the first 5 roles to avoid locking yourself out be
 ### Directory Layout
 
 ```
-host/
+TeamHardened/
 ├── playbook.yml          # top-level play, defines role order
 ├── launch.yml            # creates servers from the golden images (launch role), before playbook.yml
 ├── ansible.cfg           # inventory path, remote user, SSH key, pipelining

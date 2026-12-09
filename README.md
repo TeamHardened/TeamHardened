@@ -1,4 +1,6 @@
-# host
+# TeamHardened
+
+**Comprehensive, layered security hardening for Linux servers hosting any web service within containers managed by teams. All clearly explained.**
 
 An open-source Ansible playbook that provisions a security hardened Linux server for hosting containers (rootless Podman, Docker or Kubernetes) with a comprehensive, layered security posture. Designed for administrators hoping to understand every measure they deploy more than follow a script. Any proprietary tooling it integrates with is clearly marked, alongside open-source alternatives.
 

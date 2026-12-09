@@ -27,7 +27,7 @@
     <!-- The audisp-syslog plugin logs as program "audispd". -->
     <pattern>audispd</pattern>
     <rules>
-      <rule provider='host-playbook-webhook' id='b3e81a64-2d7f-4c90-8f15-6a9d4e2c1b07' class='system'
+      <rule provider='teamhardened-webhook' id='b3e81a64-2d7f-4c90-8f15-6a9d4e2c1b07' class='system'
             context-scope='host' context-id='${.audit.auid}' context-timeout='{{ webhook_grouping_window_seconds | int }}'>
         <patterns>
           <pattern>@ANYSTRING::@</pattern>
