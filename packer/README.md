@@ -52,7 +52,7 @@ Platform-specific prerequisites:
 - **Proxmox**: Proxmox VE API access; the build machine must be routable to Proxmox; network path from the build VM to Packer's HTTP server
 - **vSphere**: vCenter credentials; same HTTP server reachability requirement as Proxmox
 - **VirtualBox**: VirtualBox installed locally (not available in CI)
-- **Hyper-V**: Windows host with Hyper-V enabled; run Packer as Administrator (not available in CI)
+- **Hyper-V**: Windows host with Hyper-V enabled, your account in its "Hyper-V Administrators" group, and WSL for Ansible (not available in CI)
 
 ---
 
@@ -138,19 +138,27 @@ packer build -var-file=packer/vars/virtualbox.pkrvars.hcl packer/builds/virtualb
 
 ### Hyper-V (Windows, local)
 
+Ubuntu 26.04 is the one OS with a Hyper-V `boot_command` so far (the other families still wait at their installer's menu).
+
 Additional prerequisites:
-- Windows host with Hyper-V role enabled
-- An external virtual switch with internet access
-- Run PowerShell as Administrator
-- Write the `boot_command` in `packer/builds/hyperv/` for your OS first: none is written yet, so the build waits at the installer's menu (`packer/builds/proxmox/` has Debian 13's)
+- Windows 10/11 Pro or Enterprise with the Hyper-V feature
+- Your Windows account in the local "Hyper-V Administrators" group (sign out and in after adding it). Being an administrator is not enough: User Account Control hands your ordinary, unelevated programs, WSL included, a token with the Administrators group turned off.
+- WSL, with this repository cloned in its default distribution and the toolchain installed there (`.venv`, [Commands](../CLAUDE.md#commands)). Ansible does not run on Windows: the build runs it in WSL through [ansible-playbook-wsl.cmd](scripts/ansible-playbook-wsl.cmd), and Ansible reaches Packer's SSH proxy, on Windows' own 127.0.0.1, through Windows ([tcp-relay.ps1](scripts/tcp-relay.ps1)).
+- A virtual switch with internet access. The "Default Switch" works: allow `packer.exe` when Windows' firewall asks, the first time, so the VM can fetch its install answers.
+
+Run it from PowerShell, in the repository's WSL path, with Packer's ISO cache and the exported VM on a Windows disk (Hyper-V's own service reads and writes them, and cannot reach `\\wsl.localhost\` paths):
 
 ```powershell
+Set-Location \\wsl.localhost\<distribution>\home\<you>\TeamHardened
 Copy-Item packer\vars\hyperv.pkrvars.hcl.example packer\vars\hyperv.pkrvars.hcl
-# Edit: hyperv_iso_url, hyperv_iso_checksum, hyperv_switch_name
+# Edit: hyperv_switch_name, hyperv_output_directory (e.g. C:/HyperV/golden-ubuntu), deployment
 
+$env:PACKER_CACHE_DIR = "$env:LOCALAPPDATA\packer\cache"
 packer init packer/builds/hyperv/
-packer build -var-file=packer/vars/hyperv.pkrvars.hcl packer/builds/hyperv/
+packer build '-var-file=packer/vars/hyperv.pkrvars.hcl' packer/builds/hyperv/
 ```
+
+Quote the `-var-file=` argument: PowerShell splits it at the dot otherwise. The install takes 20–30 minutes before Packer can log in.
 
 ---
 

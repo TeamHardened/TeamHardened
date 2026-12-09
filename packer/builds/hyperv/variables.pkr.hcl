@@ -2,7 +2,6 @@
 # builds/hyperv/variables.pkr.hcl — Hyper-V-specific Packer variable declarations
 #
 # NOTE: Hyper-V builds require a Windows host with Hyper-V enabled.
-#       The hyperv-iso builder is built into Packer — no plugin is required.
 # =============================================================================
 
 # URL to the OS ISO file.
@@ -29,6 +28,24 @@ variable "hyperv_iso_checksum" {
 variable "hyperv_switch_name" {
   type        = string
   description = "Hyper-V virtual switch name. Must have external network access for Packer's HTTP server and package downloads. Must match exactly as shown in Hyper-V Manager → Virtual Switch Manager."
+}
+
+# Where the exported VM goes: a directory that does not exist yet, on a
+# Windows disk (Hyper-V's service cannot write to \\wsl.localhost\ paths).
+variable "hyperv_output_directory" {
+  type        = string
+  description = "Directory for the exported VM, on a Windows disk; it must not exist yet. Default: output-<build name> in the directory Packer runs in."
+  default     = null
+}
+
+# The command Packer runs Ansible with. Unset: the WSL wrapper
+# (packer/scripts/ansible-playbook-wsl.cmd), since Packer's Hyper-V builder
+# runs only on Windows and Ansible does not. CI's checks validate this build
+# on Linux, where the wrapper cannot run, and set ansible-playbook.
+variable "hyperv_ansible_command" {
+  type        = string
+  description = "Command that runs Ansible. Default: packer/scripts/ansible-playbook-wsl.cmd (Ansible in WSL). ci/check-packer.sh sets ansible-playbook."
+  default     = null
 }
 
 # Name for the resulting VM.

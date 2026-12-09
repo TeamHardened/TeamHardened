@@ -1,0 +1,3 @@
+# Windows batch files need CRLF line endings: cmd.exe misreads some LF-only
+# scripts (labels, long lines). packer/scripts/ansible-playbook-wsl.cmd
+*.cmd text eol=crlf

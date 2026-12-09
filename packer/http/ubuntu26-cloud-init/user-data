@@ -2,83 +2,77 @@
 # =============================================================================
 # Ubuntu 26.04 LTS Subiquity autoinstall configuration
 #
-# This file is served by Packer's built-in HTTP server during ISO-based builds.
-# Ubuntu's Subiquity installer reads it from the cloud-init NoCloud datasource
-# at the URL specified in boot_command:
-#   ds=nocloud-net;s=http://{{ .HTTPIP }}:{{ .HTTPPort }}/ubuntu26-cloud-init/
+# Served by Packer's built-in HTTP server during ISO-based builds. Ubuntu's
+# Subiquity installer reads it through cloud-init's NoCloud datasource, at
+# the address the build's boot_command gives on the kernel command line:
+#   autoinstall ds=nocloud;s=http://{{ .HTTPIP }}:{{ .HTTPPort }}/ubuntu26-cloud-init/
+# (meta-data, beside this file, must exist too, or NoCloud ignores both.)
 #
-# IMPORTANT — PASSWORD PLACEHOLDER:
-#   The password field below contains a PLACEHOLDER HASH that will not work.
-#   Before using this file, replace it with a real SHA-512 hash:
+# SECURITY NOTE: like debian13-preseed.cfg, the installer creates no user
+# account, only root's build-time password, which Packer logs in with. The
+# bootstrap roles then refuse root over SSH (ssh role) and lock root's
+# password (users role), and sysprep.sh removes the password outright and
+# deletes the SSH host keys before the image is saved.
 #
-#     python3 -c "import crypt; print(crypt.crypt('packer', crypt.mksalt(crypt.METHOD_SHA512)))"
+# Written and tested for Hyper-V (packer/builds/hyperv/); the other ISO
+# builds have no Ubuntu boot_command yet.
 #
-#   Or using openssl:
-#     openssl passwd -6 'packer'
-#
-#   Never reuse this password on a real server.
-#
-# WARNING — UNFINISHED: no build has a boot_command for Ubuntu yet, and
-# sysprep.sh does NOT delete the ubuntu user below: an image built from this
-# file as it is would keep that account, its password and its sudo rights.
-# Rework it as debian13-preseed.cfg was (root only, with a build password the
-# bootstrap roles lock and sysprep.sh removes) before using it.
-#
-# REFERENCE: https://ubuntu.com/server/docs/install/autoinstall-reference
+# REFERENCE: https://canonical-subiquity.readthedocs-hosted.com/en/latest/reference/autoinstall-reference.html 🡽
 # =============================================================================
 
 autoinstall:
   version: 1
 
-  # System locale.
   locale: en_US.UTF-8
-
-  # Keyboard layout.
   keyboard:
     layout: us
 
-  # Initial user account. The ubuntu user gets sudo access for Ansible.
-  identity:
-    hostname: golden-image
-    username: ubuntu
-    # WARNING: PLACEHOLDER HASH — replace before using this file!
-    # Generate with: openssl passwd -6 'packer'
-    # This hash is for the temporary build user only; sysprep.sh deletes
-    # the ubuntu user before the snapshot is taken.
-    password: "$6$rounds=4096$saltsalt$REPLACE_WITH_REAL_HASH_SEE_COMMENTS_ABOVE"
+  # ---------------------------------------------------------------------------
+  # Accounts: root only
+  # ---------------------------------------------------------------------------
+  # Subiquity needs either "identity" (which always creates a user account
+  # with sudo rights) or "user-data". This uses user-data, so no account is
+  # created: one the installer made would stay in the image with a known
+  # password. The installed system's cloud-init gets these settings:
+  #   users: []         no default "ubuntu" account either
+  #   disable_root      false: cloud-init would otherwise put a "log in as
+  #                     ubuntu" command in root's authorized_keys
+  # Root's build-time password is set by late-commands below.
+  user-data:
+    disable_root: false
+    users: []
 
-  # Enable SSH server and allow password authentication during the build.
-  # The ssh role later deploys a hardened sshd_config that disables password auth.
+  # The SSH server, with password logins for the build (Subiquity writes
+  # them to /etc/ssh/sshd_config.d/50-cloud-init.conf, which the ssh role
+  # deletes; its hardened sshd_config refuses passwords and root).
   ssh:
     install-server: true
     allow-pw: true
 
-  # Packages installed during the autoinstall phase.
-  # Additional packages (hardening tools, Docker deps) are installed by Ansible.
+  # Installed with the system; the bootstrap roles install the rest.
+  #   linux-cloud-tools-virtual   Hyper-V's daemons, hv_kvp_daemon above all:
+  #                               it tells Hyper-V the VM's IP address,
+  #                               which is how Packer (and Get-VM) finds it.
+  #                               It only starts on Hyper-V.
   packages:
     - openssh-server
     - python3
     - sudo
     - curl
+    - linux-cloud-tools-virtual
 
-  # LVM partitioning: mirrors the Debian preseed autopart --type=lvm approach.
-  # LVM allows online volume resizing without rebooting.
+  # LVM, like the Debian preseed: volumes can grow without a reboot.
   storage:
     layout:
       name: lvm
 
-  # Late commands run after package installation, chrooted into the new system.
+  # ---------------------------------------------------------------------------
+  # Late commands: the build-time root login
+  # ---------------------------------------------------------------------------
+  # Run in the installed system (curtin in-target). Root's password "packer"
+  # matches ssh_password in the build; PermitRootLogin yes lets Packer log
+  # in with it. The ssh role's hardened sshd_config replaces this file, and
+  # sysprep.sh removes the password. Never use it on a real server.
   late-commands:
-    - |
-      curtin in-target -- bash -c '
-        # Enable root SSH login for Packer communicator (build-time only).
-        # The ssh role disables this permanently during the full provisioning run.
-        sed -i "s/^#\?PermitRootLogin.*/PermitRootLogin yes/" /etc/ssh/sshd_config
-        sed -i "s/^#\?PasswordAuthentication.*/PasswordAuthentication yes/" /etc/ssh/sshd_config
-
-        # Grant passwordless sudo to the ubuntu build user.
-        # Required for Ansible become: true before the users role creates
-        # proper admin accounts. Removed by sysprep.sh before snapshot.
-        echo "ubuntu ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/ubuntu-initial
-        chmod 440 /etc/sudoers.d/ubuntu-initial
-      '
+    - curtin in-target -- sh -c 'echo root:packer | chpasswd'
+    - curtin in-target -- sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config

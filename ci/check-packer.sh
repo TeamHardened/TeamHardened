@@ -62,6 +62,8 @@ for spec in linode:linode_token: hetzner:hcloud_token: \
     set -- -var-file="$work/$platform.pkrvars.hcl" -var "os_family=$family"
     [ -n "$secret" ] && set -- "$@" -var "$secret=ci-placeholder"
     [ -n "$sum" ] && set -- "$@" -var "$sum=$checksum"
+    # Hyper-V runs Ansible through a Windows wrapper, which cannot run here.
+    [ "$platform" = hyperv ] && set -- "$@" -var "hyperv_ansible_command=ansible-playbook"
     if ! out=$(packer validate "$@" "$dir" 2>&1); then
       echo "FAIL: $platform ($family):"
       echo "$out"

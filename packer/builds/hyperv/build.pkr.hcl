@@ -4,21 +4,24 @@
 # Creates a Hyper-V VM with the bootstrap Ansible roles pre-applied.
 # This is local-only and requires a Windows host with Hyper-V enabled.
 #
-# NOTE: The hyperv-iso source is built into Packer — no plugin is required.
-#
 # REQUIREMENTS:
 #   - Windows 10/11 Pro/Enterprise or Windows Server 2016+ with Hyper-V role
-#   - Packer running as Administrator (Hyper-V requires elevated privileges)
-#   - A virtual switch with external network access (for preseed HTTP server
-#     and package downloads during Ansible provisioning)
+#   - Packer run by a member of the "Hyper-V Administrators" group (or from
+#     an elevated prompt): an administrator's ordinary, unelevated programs
+#     have no Hyper-V rights
+#   - WSL, with this repository and its toolchain (.venv) in the default
+#     distribution: Ansible does not run on Windows (see the ansible
+#     provisioner below)
+#   - A virtual switch with internet access (for the HTTP server serving the
+#     install answers, and package downloads)
 #
 # HOW HYPER-V BUILDS WORK:
 #   ISO-based, like VirtualBox. The key considerations:
 #
-#   VIRTUAL SWITCH: The build VM must reach Packer's HTTP server. Use a Hyper-V
-#   "External" virtual switch connected to a physical NIC. The "Default Switch"
-#   (NAT) may work but is not guaranteed to allow inbound connections from the
-#   VM back to the Packer host.
+#   VIRTUAL SWITCH: The build VM must reach Packer's HTTP server. The
+#   "Default Switch" (NAT) works once Windows' firewall lets packer.exe accept
+#   connections (it asks the first time); an "External" switch on a physical
+#   NIC puts the VM on your LAN instead.
 #
 #   GENERATION 2 / UEFI: hyperv_generation = 2 enables UEFI firmware and
 #   Secure Boot. Generation 2 VMs cannot use legacy BIOS boot and require
@@ -29,7 +32,8 @@
 #   Linux Integration Services (LIS) in the kernel as of kernel 4.x and later.
 #   No additional driver installation is required.
 #
-# USAGE (from PowerShell as Administrator):
+# USAGE (from PowerShell, in the repository: \\wsl.localhost\<distribution>\...):
+#   packer init packer/builds/hyperv/
 #   packer build -var-file=packer/vars/hyperv.pkrvars.hcl packer/builds/hyperv/
 # =============================================================================
 
@@ -65,6 +69,11 @@ source "hyperv-iso" "bootstrap" {
   memory    = var.hyperv_memory
   disk_size = var.hyperv_disk_size
 
+  # Where the finished VM is exported. On a Windows disk: Hyper-V's own
+  # service writes it, and cannot reach \\wsl.localhost\ paths. Unset,
+  # output-<build name> in the directory Packer runs in.
+  output_directory = var.hyperv_output_directory
+
   # The virtual switch the build VM connects to.
   # Must match exactly as shown in Hyper-V Manager → Virtual Switch Manager.
   switch_name = var.hyperv_switch_name
@@ -77,31 +86,44 @@ source "hyperv-iso" "bootstrap" {
   enable_secure_boot   = var.hyperv_enable_secure_boot
   secure_boot_template = var.hyperv_secure_boot_template
 
+  # 1 MiB blocks, as Microsoft recommends for Linux guests: the default
+  # 32 MiB makes the dynamic VHDX grow by 32 MiB for every small write.
+  disk_block_size = 1
+
   # ---- HTTP server (preseed/kickstart) ----
   http_directory = "${path.root}/../../http"
   http_port_min  = 8080
   http_port_max  = 8090
 
   # ---- Boot sequence ----
-  # NOTE: boot_command is OS-specific. See packer/builds/proxmox/ for
-  # Debian 13 and Rocky Linux 10 examples.
-  # NOTE: Generation 2 VMs use a UEFI boot menu. The boot_command may differ
-  # from BIOS-based VMs (e.g. no <esc> for GRUB, use <wait> timings that match
-  # the UEFI shell startup).
-  boot_wait = "5s"
-  boot_command = [
-    # TODO: Replace with OS-specific boot commands.
-    # See packer/http/ for preseed/kickstart files.
-    # See packer/builds/proxmox/ comments for examples.
-    # NOTE: Adjust wait times for Hyper-V's UEFI startup sequence.
-  ]
+  # Keys typed at the installer's boot menu, so it installs unattended from
+  # the answers Packer serves (http://{{ .HTTPIP }}:{{ .HTTPPort }}/).
+  # Chosen by os_family; only Ubuntu 26.04 is written (and tested) for
+  # Hyper-V so far. Generation 2 boots the ISO's GRUB (UEFI), not the BIOS
+  # menus the Proxmox build types into.
+  # Ubuntu 26.04: "c" opens GRUB's command line, where the kernel is loaded
+  # with "autoinstall" (install without asking) and NoCloud's address for
+  # packer/http/ubuntu26-cloud-init/ (quoted: GRUB would end the command at
+  # the ";").
+  boot_wait = "10s"
+  boot_command = lookup({
+    ubuntu = [
+      "c<wait2>",
+      "linux /casper/vmlinuz autoinstall 'ds=nocloud;s=http://{{ .HTTPIP }}:{{ .HTTPPort }}/ubuntu26-cloud-init/' ---<enter><wait2>",
+      "initrd /casper/initrd<enter><wait5>",
+      "boot<enter>",
+    ]
+  }, var.os_family, [])
 
   # ---- Communicator ----
   communicator = "ssh"
   ssh_username = "root"
   ssh_password = "packer"
   ssh_port     = 22
-  ssh_timeout  = "20m"
+  # The whole OS install happens before SSH answers. Ubuntu's installer
+  # downloads its security updates as it installs, through Hyper-V's NAT:
+  # more than 20 minutes on a workstation.
+  ssh_timeout = "45m"
 
   # Shutdown command after provisioning.
   shutdown_command = "sudo systemctl poweroff"
@@ -121,7 +143,14 @@ build {
   }
 
   # Step 2: Run the bootstrap Ansible play.
+  # Ansible does not run on Windows: this runs it in WSL, through
+  # packer/scripts/ansible-playbook-wsl.cmd (which explains how). Ansible
+  # talks to Packer's SSH proxy, as in the other builds (the proxy logs in
+  # with Packer's own password login; a password build has no key Ansible
+  # could use directly). The proxy listens on Windows' 127.0.0.1, which WSL
+  # cannot reach, so the wrapper sends ssh through Windows (tcp-relay.ps1).
   provisioner "ansible" {
+    command       = coalesce(var.hyperv_ansible_command, abspath("${path.root}/../../scripts/ansible-playbook-wsl.cmd"))
     playbook_file = "${path.root}/../../bootstrap.yml"
     user          = var.build_username
     ansible_env_vars = [
@@ -140,5 +169,13 @@ build {
   provisioner "shell" {
     script          = "${path.root}/../../scripts/sysprep.sh"
     execute_command = "sudo bash '{{ .Path }}'"
+  }
+
+  # The deployment's record of its images (packer/README.md): each build
+  # appends where its exported VM is. A dotfile, so Ansible does not read it
+  # as inventory.
+  post-processor "manifest" {
+    output     = "${local.ansible_project_root}/${var.deployment}/.packer-manifest.json"
+    strip_path = true
   }
 }

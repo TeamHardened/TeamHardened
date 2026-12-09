@@ -6,20 +6,22 @@
 #
 # REQUIREMENTS:
 #   - Windows 10/11 Pro/Enterprise or Windows Server 2016+ with Hyper-V role
-#   - Packer running from an elevated (Administrator) PowerShell prompt
-#   - A Hyper-V virtual switch with external network access
+#   - Your Windows account in the "Hyper-V Administrators" group (or an
+#     elevated PowerShell prompt)
+#   - WSL with this repository and its .venv, for the Ansible step
+#   - A Hyper-V virtual switch with internet access
 #
-# USAGE (from Administrator PowerShell):
+# USAGE (from PowerShell, in the repository):
 #   Copy-Item packer\vars\hyperv.pkrvars.hcl.example packer\vars\hyperv.pkrvars.hcl
 #   # Edit packer\vars\hyperv.pkrvars.hcl
 #   packer build -var-file=packer/vars/hyperv.pkrvars.hcl packer/builds/hyperv/
 # =============================================================================
 
-# ISO URL.
-hyperv_iso_url = "REPLACE_WITH_ISO_URL_OR_FILE_PATH"
-
-# ISO checksum. Format: sha256:<hex-hash>
-hyperv_iso_checksum = "sha256:REPLACE_WITH_CHECKSUM"
+# ISO URL, and its checksum: "sha256:<hex>", or "file:<URL of the
+# publisher's checksum list>", which Packer reads at the start of the build.
+# Ubuntu 26.04 (the only os_family with a Hyper-V boot_command so far):
+hyperv_iso_url      = "https://releases.ubuntu.com/26.04/ubuntu-26.04.1-live-server-amd64.iso"
+hyperv_iso_checksum = "file:https://releases.ubuntu.com/26.04/SHA256SUMS"
 
 # Hyper-V virtual switch name.
 # IMPORTANT: This must match EXACTLY what is shown in:
@@ -28,10 +30,17 @@ hyperv_iso_checksum = "sha256:REPLACE_WITH_CHECKSUM"
 #   1. Reach Packer's HTTP server (ports 8080-8090) for the preseed/kickstart
 #   2. Reach the internet for package downloads during Ansible provisioning
 # Common switch names: "Default Switch", "External Switch", "LAN"
+# The Default Switch (NAT) works once Windows' firewall lets packer.exe
+# accept connections: allow it when Windows asks, on the first build.
 hyperv_switch_name = "REPLACE_WITH_EXACT_SWITCH_NAME"
 
 # VM name.
 hyperv_vm_name = "golden-bootstrap"
+
+# Where the exported VM goes: a directory that does not exist yet, on a
+# Windows disk (Hyper-V's own service writes it, and cannot reach
+# \\wsl.localhost\ paths).
+hyperv_output_directory = "C:/HyperV/golden-bootstrap"
 
 # VM resources.
 hyperv_cpus   = 2
@@ -53,6 +62,6 @@ hyperv_enable_secure_boot = true
 # includes the Microsoft UEFI CA that signs the Linux shim bootloader.
 hyperv_secure_boot_template = "MicrosoftUEFICertificateAuthority"
 
-# OS family — affects Ansible variable loading.
-# Options: debian | rhel | ubuntu | suse
-os_family = "debian"
+# OS family: chooses the boot_command (packer/builds/hyperv/build.pkr.hcl).
+# Written for Hyper-V so far: ubuntu
+os_family = "ubuntu"
