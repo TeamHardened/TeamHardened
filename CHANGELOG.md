@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-09
+
+- **Fixed: every run stopped on an Ubuntu host not attached to Ubuntu Pro** ("object of type 'dict' has no attribute 'status'"), in the base role, at the check that warns when Ubuntu Pro's `esm-apps` is off. An unattached host lists its Ubuntu Pro services without a status, and the check stopped at the first one. It now counts such a service as not enabled, and warns as intended. Run the playbook on Ubuntu hosts.
+
 ## 2026-12-07
 
 - **Packer plugins are pinned to exact versions, and every Packer download is checked.** In December 2026 HashiCorp's release-signing keys were reported stolen, so a release published after that can be signed and still not be HashiCorp's. The builds asked for plugins by range (`>= 1.1.0`), so each `packer init` installed the newest one; each now names one version, all released before the theft: ansible 1.1.6, hcloud 1.8.2, hyperv 1.1.5, linode 1.13.1, proxmox 1.2.4, virtualbox 1.1.5, vsphere 2.5.0. The Forgejo, Gitea, GitLab and Bitbucket pipelines check the Packer 1.16.1 zip against its sha256 before unpacking it, and Dependabot no longer proposes new HashiCorp actions. If you build images on your own machine, run `packer init` again on each platform directory, and hold Packer at the version you have (`sudo apt-mark hold packer` where it came from HashiCorp's apt repository) until HashiCorp confirms it has replaced its keys ([Upgrading Packer and its plugins](ci/README.md#upgrading-packer-and-its-plugins)). Hosts and settings are unaffected.

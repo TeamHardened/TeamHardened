@@ -119,8 +119,12 @@
 - name: Warn that universe packages get no security updates (Ubuntu)
   vars:
     _pro: "{{ _ubuntu_pro.stdout | default('') | from_json if (_ubuntu_pro.rc | default(1)) == 0 else {} }}"
+    # A host not attached to Ubuntu Pro lists its services without a
+    # "status" (only whether each is available): such a service is not
+    # enabled, and the filter must not stop at the missing key.
     _esm_apps: >-
       {{ _pro.services | default([]) | selectattr('name', 'equalto', 'esm-apps')
+         | selectattr('status', 'defined')
          | selectattr('status', 'equalto', 'enabled') | list | length > 0 }}
   ansible.builtin.debug:
     msg: >-
