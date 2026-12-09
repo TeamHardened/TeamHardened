@@ -19,9 +19,14 @@
 
 # ISO URL, and its checksum: "sha256:<hex>", or "file:<URL of the
 # publisher's checksum list>", which Packer reads at the start of the build.
-# Ubuntu 26.04 (the only os_family with a Hyper-V boot_command so far):
+# Ubuntu 26.04 and Debian 13 have a Hyper-V boot_command so far.
+# Ubuntu 26.04:
 hyperv_iso_url      = "https://releases.ubuntu.com/26.04/ubuntu-26.04.1-live-server-amd64.iso"
 hyperv_iso_checksum = "file:https://releases.ubuntu.com/26.04/SHA256SUMS"
+# Debian 13 (with os_family = "debian"; "current" moves to each point
+# release, so name the one listed in its SHA256SUMS):
+#   hyperv_iso_url      = "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.8.0-amd64-netinst.iso"
+#   hyperv_iso_checksum = "file:https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/SHA256SUMS"
 
 # Hyper-V virtual switch name.
 # IMPORTANT: This must match EXACTLY what is shown in:

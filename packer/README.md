@@ -12,7 +12,7 @@ This directory builds **golden images**: pre-configured machine images that have
 
 2. **Full provisioning run** (ansible-playbook + playbook.yml): runs on every new node. Installs the container runtime (rootless Podman by default), IDS, scanning tools, and any feature roles. Consumes the golden image as its starting point.
 
-This separation means spinning up a new server takes minutes instead of 20+ minutes — the slow, idempotent OS-hardening work is pre-baked.
+This separation means a new server is hardened from its first boot (key-only SSH, TOTP enrollment for its admins, the firewall), never open to the internet with the provider's defaults while it waits for its first run, which logs in as your admin account rather than as root with a password. On platforms that install from an ISO it also saves the OS install. It does not save the full provisioning run, whose work depends on the deployment: in the Hyper-V lab that run took about 8 minutes on Debian 13 and 20 on Ubuntu 26.04.
 
 ---
 
@@ -138,7 +138,7 @@ packer build -var-file=packer/vars/virtualbox.pkrvars.hcl packer/builds/virtualb
 
 ### Hyper-V (Windows, local)
 
-Ubuntu 26.04 is the one OS with a Hyper-V `boot_command` so far (the other families still wait at their installer's menu).
+Ubuntu 26.04 and Debian 13 have a Hyper-V `boot_command` so far (Rocky Linux and openSUSE still wait at their installer's menu).
 
 Additional prerequisites:
 - Windows 10/11 Pro or Enterprise with the Hyper-V feature
@@ -151,14 +151,15 @@ Run it from PowerShell, in the repository's WSL path, with Packer's ISO cache an
 ```powershell
 Set-Location \\wsl.localhost\<distribution>\home\<you>\TeamHardened
 Copy-Item packer\vars\hyperv.pkrvars.hcl.example packer\vars\hyperv.pkrvars.hcl
-# Edit: hyperv_switch_name, hyperv_output_directory (e.g. C:/HyperV/golden-ubuntu), deployment
+# Edit: hyperv_iso_url and os_family (Ubuntu or Debian), hyperv_switch_name,
+# hyperv_output_directory (e.g. C:/HyperV/golden-ubuntu), deployment
 
 $env:PACKER_CACHE_DIR = "$env:LOCALAPPDATA\packer\cache"
 packer init packer/builds/hyperv/
 packer build '-var-file=packer/vars/hyperv.pkrvars.hcl' packer/builds/hyperv/
 ```
 
-Quote the `-var-file=` argument: PowerShell splits it at the dot otherwise. The install takes 20–30 minutes before Packer can log in.
+Quote the `-var-file=` argument: PowerShell splits it at the dot otherwise. The install takes 20–30 minutes for Ubuntu before Packer can log in, about 5 for Debian (its netinst image installs only the packages a server needs).
 
 ---
 
@@ -241,14 +242,14 @@ Secrets (SMTP credentials, API tokens, etc.) are only needed by feature roles (m
 
 | OS | Linode | Hetzner | Proxmox | vSphere | VirtualBox | Hyper-V |
 |---|---|---|---|---|---|---|
-| Debian 13 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Rocky Linux 10 / AlmaLinux 10 | ✓ | ✓ (Rocky) | ✓ | ✓ | ✓ | ✓ |
-| Ubuntu 26.04 LTS | ✓ | check availability | ✓ | ✓ | ✓ | ✓ |
-| openSUSE Leap 16.0 | ✓ | — (not in Hetzner catalog) | ✓ | ✓ | ✓ | ✓ |
+| Debian 13 | ✓ | ✓ | ✓ | boot command needed | boot command needed | ✓ |
+| Rocky Linux 10 / AlmaLinux 10 | ✓ | ✓ (Rocky) | boot command needed | boot command needed | boot command needed | boot command needed |
+| Ubuntu 26.04 LTS | ✓ | check availability | boot command needed | boot command needed | boot command needed | ✓ |
+| openSUSE Leap 16.0 | ✓ | — (not in Hetzner catalog) | boot command needed | boot command needed | boot command needed | boot command needed |
 
 Notes:
 - Cloud platforms (Linode, Hetzner) use their own base images and do not require preseed files
-- ISO-based platforms (Proxmox, vSphere, VirtualBox, Hyper-V) use the files in `packer/http/`
+- ISO-based platforms (Proxmox, vSphere, VirtualBox, Hyper-V) install from the answer files in `packer/http/`, which the installer is told about by the build's `boot_command`. "Boot command needed": the answer file exists, but nobody has written and tested the keys that start it on that platform yet, so the build waits at the installer's menu
 - Ubuntu 26.04 and openSUSE 16.0 availability on cloud platforms depends on provider release schedules
 
 ---

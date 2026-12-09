@@ -98,19 +98,29 @@ source "hyperv-iso" "bootstrap" {
   # ---- Boot sequence ----
   # Keys typed at the installer's boot menu, so it installs unattended from
   # the answers Packer serves (http://{{ .HTTPIP }}:{{ .HTTPPort }}/).
-  # Chosen by os_family; only Ubuntu 26.04 is written (and tested) for
-  # Hyper-V so far. Generation 2 boots the ISO's GRUB (UEFI), not the BIOS
-  # menus the Proxmox build types into.
-  # Ubuntu 26.04: "c" opens GRUB's command line, where the kernel is loaded
-  # with "autoinstall" (install without asking) and NoCloud's address for
-  # packer/http/ubuntu26-cloud-init/ (quoted: GRUB would end the command at
-  # the ";").
+  # Chosen by os_family; Ubuntu 26.04 and Debian 13 are written for Hyper-V
+  # so far. Generation 2 boots the ISO's GRUB (UEFI), not the BIOS menus the
+  # Proxmox build types into: "c" opens GRUB's command line, where each one
+  # loads the installer's kernel with its unattended-install arguments.
+  # Ubuntu 26.04: "autoinstall" (install without asking) and NoCloud's
+  # address for packer/http/ubuntu26-cloud-init/ (quoted: GRUB would end the
+  # command at the ";").
+  # Debian 13: "auto=true priority=critical" asks nothing and reads the
+  # preseed from url=. The host name is given here too: the installer sets
+  # up the network before it reads the preseed, so the preseed's netcfg
+  # answers come too late.
   boot_wait = "10s"
   boot_command = lookup({
     ubuntu = [
       "c<wait2>",
       "linux /casper/vmlinuz autoinstall 'ds=nocloud;s=http://{{ .HTTPIP }}:{{ .HTTPPort }}/ubuntu26-cloud-init/' ---<enter><wait2>",
       "initrd /casper/initrd<enter><wait5>",
+      "boot<enter>",
+    ]
+    debian = [
+      "c<wait2>",
+      "linux /install.amd/vmlinuz auto=true priority=critical url=http://{{ .HTTPIP }}:{{ .HTTPPort }}/debian13-preseed.cfg hostname=golden-image domain=localdomain ---<enter><wait2>",
+      "initrd /install.amd/initrd.gz<enter><wait5>",
       "boot<enter>",
     ]
   }, var.os_family, [])
