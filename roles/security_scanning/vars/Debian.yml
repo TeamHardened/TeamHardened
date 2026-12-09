@@ -29,6 +29,11 @@ security_scanning_clamav_packages:
   - clamav
   - clamav-freshclam
 security_scanning_freshclam_service: clamav-freshclam
+# A second updater the clamav-freshclam package enables beside the service
+# (Debian 13), its timer first: tasks/clamav.yml stops and masks them.
+security_scanning_freshclam_once_units:
+  - clamav-freshclam-once.timer
+  - clamav-freshclam-once.service
 
 security_scanning_logwatch_package: logwatch
 

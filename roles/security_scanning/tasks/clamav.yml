@@ -79,3 +79,42 @@
     name: "{{ security_scanning_freshclam_service }}"
     state: started
     enabled: true
+
+# §doc scan.freshclam-one — One signature updater, not two
+# Debian 13's clamav-freshclam package also enables clamav-freshclam-once:
+# a one-shot freshclam, started at every boot and by a daily timer, meant
+# for hosts that do not run the service. Beside the service the two race for
+# freshclam's log lock at boot, and the loser fails ("Failed to lock the log
+# file"): some boots the one-shot run, others the service itself, which then
+# stays down and updates nothing until the next playbook run. Every later
+# one-shot run fails too, while the service holds the lock. The service
+# checks for signatures every hour (Checks 24 in Debian's freshclam.conf),
+# so the one-shot service and its timer are stopped and masked, which also
+# survives package upgrades. Only the units the package ships (each unit
+# file is checked first). To use the one-shot updater instead, unmask both
+# and disable the service.
+- name: Check whether the package ships a second signature updater
+  ansible.builtin.stat:
+    path: "/usr/lib/systemd/system/{{ item }}"
+  loop: "{{ security_scanning_freshclam_once_units | default([]) }}"
+  register: security_scanning_freshclam_once
+
+# Stopped before they are masked: masking a running timer makes systemd
+# report its unit vanished and leave the timer failed. The timer comes
+# first in the list, so it cannot start the service again in between.
+- name: Stop the package's second signature updater (Debian/Ubuntu)
+  ansible.builtin.systemd:
+    name: "{{ item.item }}"
+    enabled: false
+    state: stopped
+  loop: "{{ security_scanning_freshclam_once.results | selectattr('stat.exists') }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Mask the package's second signature updater (Debian/Ubuntu)
+  ansible.builtin.systemd:
+    name: "{{ item.item }}"
+    masked: true
+  loop: "{{ security_scanning_freshclam_once.results | selectattr('stat.exists') }}"
+  loop_control:
+    label: "{{ item.item }}"
