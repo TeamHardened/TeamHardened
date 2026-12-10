@@ -98,6 +98,8 @@ The same files run on any Docker or Podman host:
 - `apache/hardening.conf`, `php/hardening.ini` – Apache and PHP settings, mounted read-only.
 - `mu-plugins/hardening.php` – a must-use plugin that the dashboard can't switch off.
 - `install.php` – completes WordPress's installer, run by the playbook ([why](#why-it-is-installed-for-you)).
+- `mariadb/root-socket.sql` – run once when the database is created: MariaDB's root gets no password, only a login from inside the container.
+- `set-db-password.sh` – gives the database user a replaced `db_password` ([how](#replacing-the-database-password)).
 - `.gitignore` – keeps the password files of a run elsewhere out of Git.
 
 ### What is hardened, and why
@@ -106,6 +108,7 @@ The same files run on any Docker or Podman host:
 |---|---|---|
 | [docker-compose.yml](docker-compose.yml) | every capability dropped except the few each container needs | an attacker inside a container using Linux privileges it never needed |
 | [docker-compose.yml](docker-compose.yml) | the database's image read-only | a compromised database replacing its own programs |
+| [mariadb/root-socket.sql](mariadb/root-socket.sql) | no password for MariaDB's root, only a login from root inside its container | a root password read from a log or a file opening the database |
 | [docker-compose.yml](docker-compose.yml) | memory and process limits | a runaway request or a fork bomb starving the host's other projects |
 | [docker-compose.yml](docker-compose.yml) | no theme or plugin editor (`DISALLOW_FILE_EDIT`), admin only over HTTPS | a stolen admin login being turned into PHP code from the dashboard |
 | [template.json](template.json) | plain HTTP redirected to HTTPS, logins throttled, by the WAF | logins and session cookies read or changed on the network; password guessing |
@@ -119,11 +122,26 @@ The settings files are mounted read-only, so neither WordPress nor a plugin can 
 
 ### How it fits together
 
-- **`db`, MariaDB 11.8 LTS,** keeps the content in the volume `db_data`. It publishes no port, so only WordPress, on the project's own network, can reach it. Its root password is random and never stored, because nothing needs it.
+- **`db`, MariaDB 11.8 LTS,** keeps the content in the volume `db_data`. It publishes no port, so only WordPress, on the project's own network, can reach it. Its root has no password at all: [mariadb/root-socket.sql](mariadb/root-socket.sql) leaves it only a login from root inside the container, which only the project's own account can open. A password could leak, as the image's random one would, printed in the container's log.
 - **`wordpress`, Apache and PHP,** keeps uploads, plugins and themes in the volume `wp_data`. It is published on `127.0.0.1:20001` only, where the firewall lets nothing but the WAF connect.
 - **The passwords are Compose secrets, `db_password` and `admin_password`.** The entry's `secrets:` list has the host generate each once and hand it to the containers at `/run/secrets/<name>` ([projects role](../../roles/projects/README.md#generated-secrets)). WordPress keeps only a hash of the admin password: change it in your profile, and the generated file no longer opens the site.
 - **Volumes and secrets are backed up together** when backups are on ([backup](../../roles/backup/README.md)), and a fresh snapshot is taken before every update.
 - **Updates** come three ways. The host pulls new `wordpress:7-apache` and `mariadb:11.8` images, checks the site's health, and rolls back an update that fails ([projects role](../../roles/projects/README.md#updates-and-rollback)). WordPress updates its own core files and plugins in `wp_data`: the image only installs them on first start. A newer playbook brings newer versions of these files, and the site restarts to read them.
+
+## Replacing the database password
+
+A password that was seen is replaced ([why](../../roles/users/README.md#a-secret-that-was-seen-is-replaced)). `db_password` has two copies, though: the file, and the one MariaDB keeps for its `wordpress` user, set from the file only when the database was created. A new file alone locks WordPress out, so the database gets the new value too, then the site restarts. As the project's admin, on the host:
+
+```sh
+S=/var/lib/project-accounts/ct-wordpress/project-secrets
+sudo -u ct-wordpress put-secret --generate $S/db_password
+sudo -u ct-wordpress podman exec -i -u root wordpress-db-1 sh -s < /srv/projects/wordpress/set-db-password.sh
+sudo systemctl restart project-wordpress.service
+```
+
+`put-secret` makes a new password without showing it ([users role](../../roles/users/README.md#putting-a-secret-in-place)), and the containers see the new file at once. [set-db-password.sh](set-db-password.sh) runs inside the database's container, as its root, and gives the `wordpress` user the new value, which never appears in a command line. Between the two commands WordPress cannot reach its database; the restart starts every connection afresh. With `container_platform: docker`, write `docker` for `podman`. A project with another name changes `wordpress` in the account, the path, the container and the service.
+
+`admin_password` is simpler: it is only where WordPress's first account starts. Change that password in your WordPress profile, and the file no longer opens the site.
 
 ## Validation
 

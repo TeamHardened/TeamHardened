@@ -33,13 +33,21 @@ services:
       MARIADB_DATABASE: wordpress
       MARIADB_USER: wordpress
       MARIADB_PASSWORD_FILE: /run/secrets/db_password
-      # Nothing needs the root password: a random one, never stored.
-      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+      # MariaDB's root gets no password: mariadb/root-socket.sql, which the
+      # image runs once when it creates the database, leaves it only a login
+      # from root inside this container. Its password is empty until then,
+      # while the image sets up the database with the network off, and root
+      # exists for localhost only (no root@'%'). The image's random password
+      # (MARIADB_RANDOM_ROOT_PASSWORD) would be printed in the container's
+      # log, where every log reader and every copy of the logs sees it.
+      MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"
+      MARIADB_ROOT_HOST: localhost
       # The local "healthcheck" account the health check below uses.
       MARIADB_MYSQL_LOCALHOST_USER: "1"
     secrets: [db_password]
     volumes:
       - db_data:/var/lib/mysql
+      - ./mariadb/root-socket.sql:/docker-entrypoint-initdb.d/root-socket.sql:ro
     # A container starts with a dozen Linux capabilities it mostly never
     # uses; each is something an attacker inside it could use too. MariaDB's
     # entrypoint needs only to hand the data directory to the mysql user

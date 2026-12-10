@@ -1,0 +1,11 @@
+-- Run once, when MariaDB first creates the database (Compose mounts this file
+-- into /docker-entrypoint-initdb.d/).
+--
+-- MariaDB's root gets no password at all: its only way in is the server's
+-- socket, from a program running as root inside the database's container
+-- (unix_socket checks who the connecting process is). A password could be
+-- read from a log, a file or a screen; this login can only be used by whoever
+-- can already run commands in the container, which on this playbook's hosts
+-- is the project's own account. README.md, "Replacing the database password",
+-- uses it.
+ALTER USER 'root'@'localhost' IDENTIFIED VIA unix_socket;

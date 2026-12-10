@@ -324,7 +324,7 @@ sudo -u ct-blog put-secret /var/lib/project-accounts/ct-blog/project-secrets/db_
 sudo -u ct-blog put-secret --generate /var/lib/project-accounts/ct-blog/project-secrets/db_password  # or a new random one
 ```
 
-If the application keeps its own copy, give it the same new value before restarting. A database, for example, stores its user's password when it is first initialised, and reads the secret file only then. Change that password inside the database to the value now in the file, then restart the project (`sudo systemctl restart project-blog.service`). Otherwise the restarted application presents a password the database no longer accepts, or the other way round.
+If the application keeps its own copy, give it the same new value before restarting. A database, for example, stores its user's password when it is first initialised, and reads the secret file only then. Change that password inside the database to the value now in the file, then restart the project (`sudo systemctl restart project-blog.service`). The [WordPress sample](../../samples/wordpress/README.md#replacing-the-database-password) shows each step for MariaDB. Otherwise the restarted application presents a password the database no longer accepts, or the other way round.
 
 ### Project-admins
 
