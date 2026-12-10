@@ -147,6 +147,28 @@
   loop_control:
     label: "{{ item.name }}"
 
+# The WordPress sample's entry has what its files use: a waf section, whose
+# first server name the installer gives the site as its address (the WAF is
+# the only way in: the sample publishes on 127.0.0.1 only), and the two
+# secrets its Compose file names. A secret left out would make Compose look
+# for a password file beside the Compose file, and stop the project.
+- name: Require the WordPress sample's waf section and secrets
+  ansible.builtin.assert:
+    that:
+      - item.waf.server_names | default([]) | length > 0
+      - (['db_password', 'admin_password'] | difference(item.secrets | default([]))) | length == 0
+    fail_msg: >-
+      projects entry '{{ item.name }}': the WordPress sample needs
+      secrets: [db_password, admin_password] and a waf:
+      section with server_names, the site's host name (such as
+      [blog.example.com]), and upstream_port: 20001. The installer gives the
+      site that address, and the WAF is how visitors reach it
+      (samples/wordpress/README.md).
+    quiet: true
+  loop: "{{ host_projects | selectattr('repo', 'defined') | selectattr('repo', 'equalto', 'samples/wordpress') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
 # §doc projects.secrets-check — Secret names
 # A secret's name is its file name on the host and its name in the Compose
 # file, so it is kept simple; listing one twice would hide a typo.
