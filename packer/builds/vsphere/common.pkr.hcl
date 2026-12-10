@@ -85,23 +85,29 @@ locals {
   # to a timestamp for local builds.
   image_tag_resolved = var.image_tag != "" ? var.image_tag : local.timestamp
 
-  # Extra arguments passed to every ansible-provisioner invocation.
-  # These override variables that differ between a normal playbook run and a
-  # Packer build:
-  #   ssh_port=22        — builds always use 22 (cloud default); real value applied later
-  #   container_platform=docker_root — the golden image runs no containers yet
-  #   server_hostname=golden-image — placeholder hostname for the build VM
+  # Extra arguments passed to every ansible-provisioner invocation:
   #   @prompted.yml, @settings.yml — the deployment's own settings (those
   #                        that exist), so the bootstrap roles have its
   #                        admin_users, firewall_public_ports, etc.
+  # then, after them because the last -e wins, the values a build must use
+  # whatever the deployment sets:
+  #   ssh_port=22        — builds always use 22 (cloud default); real value
+  #                        applied later. A deployment's own port would move
+  #                        sshd away from Packer in the middle of the build
+  #   container_platform=docker_root — the golden image runs no containers yet
+  #   server_hostname=golden-image — placeholder hostname: one image serves
+  #                        every host, each named by its own first run
   deployment_settings = [
     for f in ["prompted.yml", "settings.yml"] :
     "${local.ansible_project_root}/${var.deployment}/group_vars/all/${f}"
     if fileexists("${local.ansible_project_root}/${var.deployment}/group_vars/all/${f}")
   ]
-  ansible_extra_arguments = concat([
-    "-e", "ssh_port=22",
-    "-e", "container_platform=docker_root",
-    "-e", "server_hostname=golden-image",
-  ], flatten([for f in local.deployment_settings : ["-e", "@${f}"]]))
+  ansible_extra_arguments = concat(
+    flatten([for f in local.deployment_settings : ["-e", "@${f}"]]),
+    [
+      "-e", "ssh_port=22",
+      "-e", "container_platform=docker_root",
+      "-e", "server_hostname=golden-image",
+    ],
+  )
 }
