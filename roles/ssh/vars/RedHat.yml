@@ -5,12 +5,14 @@
 # Package that provides the OpenSSH server daemon.
 ssh_package: openssh-server
 
-# Package that provides the Google Authenticator PAM module for TOTP 2FA.
-# On RHEL-family systems this package lives in the EPEL repository.
-# The task file enables EPEL before attempting to install this package.
+# Packages for TOTP 2FA: the Google Authenticator PAM module and its enrollment
+# tool, from the EPEL repository (the task file enables EPEL first), and the
+# QR code library the tool loads to draw the code a phone app scans. EPEL's
+# package does not require that library: without it, a new admin's first
+# login says "Scan the QR code below" and shows none.
 # (Note: the EPEL package is named google-authenticator — the *-libpam
 # suffix is the openSUSE naming, see vars/Suse.yml .)
-ssh_totp_package: google-authenticator
+ssh_totp_package: [google-authenticator, qrencode-libs]
 
 # Path to the main sshd configuration file.
 ssh_sshd_config_path: /etc/ssh/sshd_config

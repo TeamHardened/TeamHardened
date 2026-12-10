@@ -6,12 +6,16 @@
 # On openSUSE the package is named "openssh" (no "-server" suffix).
 ssh_package: openssh
 
-# Package that provides the Google Authenticator PAM module for TOTP 2FA.
-# On openSUSE this package may be available in the OBS (Open Build Service)
+# Packages for TOTP 2FA: the Google Authenticator PAM module and its enrollment
+# tool, and the QR code library the tool loads to draw the code a phone app
+# scans. The module only recommends that library, and Ansible's zypper module
+# leaves recommendations out: without it, a new admin's first login says
+# "Scan the QR code below" and shows none.
+# On openSUSE the module may be available in the OBS (Open Build Service)
 # security repository. The install task uses ignore_errors: true and logs a
 # warning if the package is not found so that the rest of the role proceeds —
 # TOTP enrollment can be completed later once the package is available.
-ssh_totp_package: google-authenticator-libpam
+ssh_totp_package: [google-authenticator-libpam, libqrencode4]
 
 # Path to the main sshd configuration file.
 ssh_sshd_config_path: /etc/ssh/sshd_config

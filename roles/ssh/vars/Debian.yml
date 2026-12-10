@@ -5,9 +5,10 @@
 # Package that provides the OpenSSH server daemon.
 ssh_package: openssh-server
 
-# Package that provides the Google Authenticator PAM module for TOTP 2FA.
-# On Debian/Ubuntu this is libpam-google-authenticator.
-ssh_totp_package: libpam-google-authenticator
+# Packages for TOTP 2FA: the Google Authenticator PAM module and its enrollment
+# tool. On Debian/Ubuntu it is libpam-google-authenticator, which depends on
+# libqrencode4, the library that draws the QR code a phone app scans.
+ssh_totp_package: [libpam-google-authenticator]
 
 # Path to the main sshd configuration file.
 ssh_sshd_config_path: /etc/ssh/sshd_config
