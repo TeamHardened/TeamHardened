@@ -837,10 +837,10 @@
       changed_when: false
 
     - name: Read the sudo log lines of these commands
-      # RHEL's sudo wraps long entries onto indented lines: join them first.
+      # sudo logs to syslog; the logging role (not run here) copies its
+      # lines to /var/log/sudo.log, so they are read from the journal.
       ansible.builtin.shell: |
-        awk '/^[^ ]/ { if (e) print e; e = $0; next } { sub(/^ +/, " "); e = e $0 } END { print e }' \
-          /var/log/sudo.log > /tmp/sudo-entries.log
+        journalctl -q -o cat -t sudo > /tmp/sudo-entries.log
         grep -h 'COMMAND=/usr/local/sbin/set-first-password$' /tmp/sudo-entries.log | tail -1
         grep -hE 'COMMAND=(/usr)?/bin/id -u' /tmp/sudo-entries.log | tail -1
       register: first_password_log
@@ -877,8 +877,8 @@
           the forced password dialog at SSH login lifted once it is set;
           a strong one accepted, after which sudo works with it; a
           second first-password refused; set-first-password never I/O-logged
-          (no TSID in its sudo.log line, while ordinary sudo commands have one),
-          and one alert. Got {{ first_password.stdout_lines }}, sudo.log
+          (no TSID in its sudo line, while ordinary sudo commands have one),
+          and one alert. Got {{ first_password.stdout_lines }}, sudo lines
           {{ first_password_log.stdout_lines }}, alerts {{ first_password_alert.stdout }}.
 
     # -------------------------------------------------------------------------
