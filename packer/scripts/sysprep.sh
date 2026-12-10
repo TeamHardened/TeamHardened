@@ -29,6 +29,12 @@ echo "==> [1/9] Removing root's build password"
 # there to unlock; '*' is no password at all. Root is reached only through
 # an admin's sudo.
 usermod -p '*' root
+# And the drop-ins the installers wrote so Packer could log in with it
+# (Rocky's kickstart, openSUSE's Agama profile). The ssh role's
+# sshd_config reads no drop-ins, so they are inert; removed so nothing in
+# the image says root may log in.
+rm -f /etc/ssh/sshd_config.d/01-permitrootlogin.conf \
+      /etc/ssh/sshd_config.d/01-packer-build.conf
 
 echo "==> [2/9] Removing SSH host keys"
 # Delete all SSH host keys. On first boot, cloud-init or the SSH service's

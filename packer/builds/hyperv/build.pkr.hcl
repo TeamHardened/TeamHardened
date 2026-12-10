@@ -98,9 +98,8 @@ source "hyperv-iso" "bootstrap" {
   # ---- Boot sequence ----
   # Keys typed at the installer's boot menu, so it installs unattended from
   # the answers Packer serves (http://{{ .HTTPIP }}:{{ .HTTPPort }}/).
-  # Chosen by os_family; Ubuntu 26.04, Debian 13 and Rocky Linux 10 are
-  # written for Hyper-V so far. Generation 2 boots the ISO's GRUB (UEFI), not the BIOS menus the
-  # Proxmox build types into: "c" opens GRUB's command line, where each one
+  # Chosen by os_family. Generation 2 boots the ISO's GRUB (UEFI), not the
+  # BIOS menus the Proxmox build types into: "c" opens GRUB's command line, where each one
   # loads the installer's kernel with its unattended-install arguments.
   # Ubuntu 26.04: "autoinstall" (install without asking) and NoCloud's
   # address for packer/http/ubuntu26-cloud-init/ (quoted: GRUB would end the
@@ -112,6 +111,8 @@ source "hyperv-iso" "bootstrap" {
   # Rocky Linux 10 (and AlmaLinux 10): inst.ks names the kickstart, and
   # inst.repo=cdrom finds the installer and its packages on the ISO whatever
   # its volume label, which changes with each point release.
+  # openSUSE Leap 16: inst.auto names Agama's profile, which it installs
+  # from without asking, then reboots (the offline installer ISO).
   boot_wait = "10s"
   boot_command = lookup({
     ubuntu = [
@@ -130,6 +131,12 @@ source "hyperv-iso" "bootstrap" {
       "c<wait2>",
       "linux /images/pxeboot/vmlinuz inst.repo=cdrom inst.ks=http://{{ .HTTPIP }}:{{ .HTTPPort }}/rocky10-ks.cfg inst.text<enter><wait2>",
       "initrd /images/pxeboot/initrd.img<enter><wait10>",
+      "boot<enter>",
+    ]
+    suse = [
+      "c<wait2>",
+      "linux /boot/x86_64/loader/linux inst.auto=http://{{ .HTTPIP }}:{{ .HTTPPort }}/opensuse16-agama.jsonnet<enter><wait2>",
+      "initrd /boot/x86_64/loader/initrd<enter><wait10>",
       "boot<enter>",
     ]
   }, var.os_family, [])

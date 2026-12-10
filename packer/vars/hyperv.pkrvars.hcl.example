@@ -19,7 +19,8 @@
 
 # ISO URL, and its checksum: "sha256:<hex>", or "file:<URL of the
 # publisher's checksum list>", which Packer reads at the start of the build.
-# Ubuntu 26.04, Debian 13 and Rocky Linux 10 have a Hyper-V boot_command so far.
+# Ubuntu 26.04, Debian 13, Rocky Linux 10 and openSUSE Leap 16.1 have a
+# Hyper-V boot_command.
 # Ubuntu 26.04:
 hyperv_iso_url      = "https://releases.ubuntu.com/26.04/ubuntu-26.04.1-live-server-amd64.iso"
 hyperv_iso_checksum = "file:https://releases.ubuntu.com/26.04/SHA256SUMS"
@@ -31,6 +32,10 @@ hyperv_iso_checksum = "file:https://releases.ubuntu.com/26.04/SHA256SUMS"
 # without the network; name the one listed in its CHECKSUM file:
 #   hyperv_iso_url      = "https://download.rockylinux.org/pub/rocky/10/isos/x86_64/Rocky-10.3-20261113.0-x86_64-minimal.iso"
 #   hyperv_iso_checksum = "file:https://download.rockylinux.org/pub/rocky/10/isos/x86_64/CHECKSUM"
+# openSUSE Leap 16.1 (with os_family = "suse"): the offline installer ISO;
+# its checksum is the SHA-512 in the .sha512 file published beside it:
+#   hyperv_iso_url      = "https://download.opensuse.org/distribution/leap/16.1/offline/Leap-16.1-offline-installer-x86_64.install.iso"
+#   hyperv_iso_checksum = "sha512:<the hex from Leap-16.1-offline-installer-x86_64.install.iso.sha512>"
 
 # Hyper-V virtual switch name.
 # IMPORTANT: This must match EXACTLY what is shown in:

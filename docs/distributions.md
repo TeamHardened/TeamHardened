@@ -42,7 +42,7 @@ Like Rocky Linux 10, a rebuild compatible with Red Hat Enterprise Linux 10, run 
 
 ### openSUSE Leap 16.1
 
-SELinux; security updates through a daily `zypper patch` timer. No Molecule container exists for it, so it is tested on VMs. Leap 16.0 is still accepted until its end of life (31 October 2027). One difference worth knowing: openSUSE's default audit rules switch syscall auditing off, and the auditd role removes that rule ([distro_rules.yml](../roles/auditd/tasks/distro_rules.yml)). Golden image answer file: [opensuse16-autoyast.xml](../packer/http/opensuse16-autoyast.xml).
+SELinux; security updates through a daily `zypper patch` timer. No Molecule container exists for it, so it is tested on VMs. Leap 16.0 is still accepted until its end of life (31 October 2027). One difference worth knowing: openSUSE's default audit rules switch syscall auditing off, and the auditd role removes that rule ([distro_rules.yml](../roles/auditd/tasks/distro_rules.yml)). Golden image answer file: [opensuse16-agama.jsonnet](../packer/http/opensuse16-agama.jsonnet) (Agama, the installer that replaced YaST in Leap 16).
 
 ## Which files belong to a distribution
 
@@ -52,7 +52,7 @@ Roles read their distribution's differences from one file per family, chosen by 
 |---|---|---|
 | Debian | Debian, Ubuntu | `roles/*/vars/Debian.yml`, `packer/http/debian13-preseed.cfg`, `packer/http/ubuntu26-cloud-init/` |
 | RedHat | Rocky Linux, AlmaLinux | `roles/*/vars/RedHat.yml`, `packer/http/rocky10-ks.cfg` |
-| Suse | openSUSE Leap | `roles/*/vars/Suse.yml`, `packer/http/opensuse16-autoyast.xml` |
+| Suse | openSUSE Leap | `roles/*/vars/Suse.yml`, `packer/http/opensuse16-agama.jsonnet` |
 
 The rest are tasks that branch on the family where a variable is not enough (a SELinux policy, an AppArmor profile): about 300 lines in shared task files. A change to one of those is reviewed by every family it touches. When you write new code, put what differs in the family's `vars/` file whenever a variable can carry it; branch in a task only for steps that exist on one family alone.
 
