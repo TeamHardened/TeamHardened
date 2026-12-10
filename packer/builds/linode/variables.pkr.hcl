@@ -19,8 +19,8 @@ variable "linode_token" {
 }
 
 # Linode region where the build instance is created.
-# The resulting private image is regional — nodes must be created in the same
-# region to use it, or you can clone the image to other regions afterwards.
+# The image is stored in this region (or the nearest one with Object Storage),
+# and can create Linodes in any region.
 # Other common values:
 #   us-central  (Dallas)
 #   us-west     (Fremont)
@@ -29,7 +29,7 @@ variable "linode_token" {
 #   ap-southeast (Singapore)
 variable "linode_region" {
   type        = string
-  description = "Linode region for the build instance. The resulting image is regional. See: https://api.linode.com/v4/regions"
+  description = "Linode region for the build instance. The image can create Linodes in any region. See: https://api.linode.com/v4/regions"
   default     = "us-east"
 }
 
@@ -68,4 +68,10 @@ variable "linode_image_description" {
   type        = string
   description = "Description embedded in the Linode image metadata."
   default     = "Bootstrap golden image built by Packer"
+}
+
+variable "linode_image_limit_mb" {
+  type        = number
+  description = "The account's image size limit in MB: 6144 (6 GB) unless Linode Support raised it. The build stops before the capture when the disk's data is not 10% under it, which Linode requires."
+  default     = 6144
 }

@@ -117,6 +117,23 @@ build {
     execute_command = "sudo bash '{{ .Path }}'"
   }
 
+  # Step 4: Check the image fits. Linode captures a disk only while the data
+  # on it stays 10% under the account's image size limit (6 GB unless
+  # Support raised it: techdocs.akamai.com/cloud-computing/docs/capture-an-image).
+  # Over it, the capture fails after a minute or two with only "Unable to
+  # create image… Please contact support", so the build stops here instead,
+  # naming what takes the space.
+  provisioner "shell" {
+    execute_command  = "sudo env {{ .Vars }} bash '{{ .Path }}'"
+    environment_vars = ["LIMIT_MB=${var.linode_image_limit_mb}"]
+    inline = [
+      "used_mb=$(( $(df --output=used -k / | tail -1) / 1024 ))",
+      "max_mb=$(( LIMIT_MB * 9 / 10 ))",
+      "echo \"==> Disk data: $${used_mb} MB of the $${max_mb} MB an image may hold\"",
+      "if [ \"$${used_mb}\" -ge \"$${max_mb}\" ]; then du -xh --max-depth=2 / 2>/dev/null | sort -rh | head -15; echo \"Too large for a Linode image: raise linode_image_limit_mb after Support raises the account's limit, or install less in the image.\" >&2; exit 1; fi",
+    ]
+  }
+
   # Record the image in the deployment, for launch.yml (roles/launch): each
   # build appends its image's ID to this file, and launch.yml creates
   # servers from the newest one. A dotfile, so Ansible does not read it as

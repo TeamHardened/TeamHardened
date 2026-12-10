@@ -18,8 +18,7 @@
 linode_token = "REPLACE_WITH_LINODE_API_TOKEN"
 
 # Linode region where the build VM is created and the image is saved.
-# The resulting image is regional — nodes must be created in the same region,
-# or you can clone the image to other regions from the Cloud Manager → Images.
+# The image can create Linodes in any region, wherever it is stored.
 linode_region = "us-east"
 
 # Instance type for the build VM. g6-nanode-1 is cheapest (1 vCPU, 1 GB RAM).
@@ -42,3 +41,8 @@ linode_image_label = "golden-bootstrap"
 # Must match the base image OS.
 # Options: debian | rhel | ubuntu | suse
 os_family = "debian"
+
+# Your account's image size limit in MB: 6144 (6 GB) unless Linode Support
+# raised it. Linode captures a disk only while its data is 10% under the
+# limit; the build stops before the capture when it is not.
+# linode_image_limit_mb = 6144
