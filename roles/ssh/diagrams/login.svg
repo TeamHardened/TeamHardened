@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 220" width="800" role="img" aria-labelledby="title desc">
   <title id="title">An admin login, step by step</title>
-  <desc id="desc">An admin login passes six controls in order. 1, the firewall rate limit, stops floods of login attempts. 2, AllowGroups, lets only members of the admin group try, which stops service accounts. 3, the SSH key on the admin's laptop, stops anyone without the key. 4, the TOTP code on the admin's phone, stops a stolen key on its own. 5, sudo logs the session, which stops anonymous root actions. 6, the audit trail (auditd and syslog) stops an intruder erasing the evidence. Steps 3 and 4 are both required.</desc>
+  <desc id="desc">An admin login passes six controls in order. 1, the firewall rate limit, stops floods of login attempts. 2, AllowGroups, lets only members of the admin group try, which stops service accounts. 3, the SSH key on the admin's laptop, stops anyone without the key. 4, the TOTP code on the admin's phone, stops a stolen key on its own. 5, sudo asks for the admin's own password and logs each command under their name, which stops anonymous root actions. 6, the audit trail (auditd and syslog) stops an intruder erasing the evidence. Steps 3 and 4 are both required.</desc>
   <style>
     /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
     .panel { fill: #f8fafc; stroke: #d0d7de; }
@@ -106,7 +106,7 @@
   <rect class="control" x="560" y="44" width="108" height="72" rx="8"/>
   <text class="t-control small" x="570" y="62">5</text>
   <text class="ink title" x="570" y="84">sudo</text>
-  <text class="muted small" x="570" y="104">session logged</text>
+  <text class="muted small" x="570" y="104">own password</text>
   <text class="ink small" x="570" y="140">stops anonymous</text>
   <text class="ink small" x="570" y="156">root actions</text>
   <line class="line" x1="668" y1="79" x2="678" y2="79" marker-end="url(#arrow)"/>

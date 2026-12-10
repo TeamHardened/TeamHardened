@@ -131,6 +131,21 @@ auth    required    pam_deny.so
 # keyring and revokes it at logout ("force revoke"), so secrets cached in the
 # kernel keyring (Kerberos tickets, ecryptfs keys) are not shared with or
 # left behind for other sessions of the same user.
+{% if ssh_session_input_logging_enabled | bool %}
+#
+{# §doc ssh.pam-tty-audit — Session input logging (pam_tty_audit) #}
+# pam_tty_audit (session, required; ssh_session_input_logging_enabled) —
+# asks the kernel to record what is typed at this session's terminal in the
+# audit log (TTY records), under the auid pam_loginuid just set, so it
+# follows the admin through sudo and su. The kernel does the recording: a
+# process of the session cannot turn it off without root, and the records
+# go where the audit log goes (to the remote collector too, with remote
+# syslog). enable=*: every account that logs in here; only the admin group
+# can (AllowGroups), and a session with no terminal (Ansible's) records
+# nothing. Not log_passwd: input typed with echo off (a password prompt) is
+# left out. "required", as pam_loginuid: a session that cannot be recorded
+# is refused rather than let in unrecorded.
+{% endif %}
 {% if ansible_facts.os_family == 'Debian' %}
 
 # Debian / Ubuntu ----------------------------------------------------------------
@@ -149,6 +164,9 @@ account required    pam_nologin.so
 # the stock file so the stack stays correct if SELinux is ever enabled.
 session [success=ok ignore=ignore module_unknown=ignore default=bad]    pam_selinux.so close
 session required    pam_loginuid.so
+{% if ssh_session_input_logging_enabled | bool %}
+session required    pam_tty_audit.so enable=*
+{% endif %}
 session optional    pam_keyinit.so force revoke
 
 # Session modules: systemd login session (pam_systemd), umask, etc.
@@ -197,6 +215,9 @@ account include     password-auth
 # confined staff_u/user_u), which SELinux-based user confinement relies on.
 session required    pam_selinux.so close
 session required    pam_loginuid.so
+{% if ssh_session_input_logging_enabled | bool %}
+session required    pam_tty_audit.so enable=*
+{% endif %}
 session required    pam_selinux.so open env_params
 
 # Polyinstantiated directories (/etc/security/namespace.conf), e.g. a private
@@ -229,6 +250,9 @@ account substack    common-account
 account include     postlogin-account
 
 session required    pam_loginuid.so
+{% if ssh_session_input_logging_enabled | bool %}
+session required    pam_tty_audit.so enable=*
+{% endif %}
 session optional    pam_keyinit.so force revoke
 
 # Session modules: systemd login session (pam_systemd), pam_unix session

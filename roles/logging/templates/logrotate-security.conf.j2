@@ -96,11 +96,11 @@
 }
 
 # -------------------------------------------------------------------------
-# sudo I/O log
-# The users role configures sudo with I/O logging enabled, capturing the full
-# input/output of every sudo session. These logs are invaluable for post-
-# incident forensics: they show exactly what commands a compromised or
-# misbehaving admin ran under elevated privileges.
+# sudo log
+# sudo's own lines (syslog-ng copies them here from the auth log): who ran
+# which command as whom, and every refusal. The full session recordings,
+# when users_sudo_session_logging_enabled is on, are in /var/log/sudo-io and
+# kept within their size by the users role's sudo-io-trim, not here.
 # -------------------------------------------------------------------------
 /var/log/sudo.log {
     {{ log_rotate_frequency }}

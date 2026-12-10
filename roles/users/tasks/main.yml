@@ -458,11 +458,11 @@
 
 # =============================================================================
 # Sudo configuration
-# Deploy a sudoers fragment for the admin group with full I/O logging.
+# Deploy a sudoers fragment for the admin group.
 # validate: runs visudo -cf against the file before placing it — a syntax
 # error in the template would otherwise lock all admins out of sudo.
 #
-# users_sudo_session_logging_enabled (default: true) controls only the
+# users_sudo_session_logging_enabled (default: false) controls only the
 # log_input/log_output/iolog_dir directives inside sudoers_admins.j2. The
 # actual sudo grants (ALL=(ALL:ALL) ALL for superusers, the scoped systemctl
 # rules for project-admins) are never conditional on this variable — the
@@ -473,14 +473,15 @@
 # §doc users.classic-sudo — Classic sudo where sudo-rs is the default
 # Ubuntu 26.04 makes sudo-rs (a rewrite of sudo in Rust) its sudo, through
 # the alternatives system, and keeps the classic sudo installed beside it as
-# /usr/bin/sudo.ws. sudo-rs has no session recording (log_input, log_output,
-# sudoreplay), no logfile and no log_host, so it refuses the admins' sudoers
-# file, and on such a host every admin's session would go unrecorded. The
+# /usr/bin/sudo.ws. Ubuntu 26.04's sudo-rs (0.2.13) refuses the admins'
+# sudoers file: it has no runcwd (sudo-rs 0.2.14), which commands run as a
+# project's account need, and no session recording at all (log_input,
+# log_output, sudoreplay; users_sudo_session_logging_enabled). The
 # alternative is pointed at classic sudo (sudo, sudoedit and visudo together)
 # before any sudoers file is deployed. Set by hand ("manual" mode), it stays
-# when either package is upgraded. To go back to sudo-rs, which Ubuntu chose
-# for its memory safety, you would first have to give up session recording:
-# sudo update-alternatives --auto sudo
+# when either package is upgraded. sudo-rs, written in a memory-safe
+# language, becomes a choice here once the distributions ship a version
+# with runcwd; session recording will still need classic sudo.
 - name: Check whether sudo-rs is installed beside classic sudo
   ansible.builtin.stat:
     path: /usr/bin/sudo.ws
@@ -490,6 +491,17 @@
   community.general.alternatives:
     name: sudo
     path: /usr/bin/sudo.ws
+  when: _users_sudo_ws.stat.exists
+
+# Beside sudo-rs, classic sudo's player of recorded sessions is installed as
+# sudoreplay.ws, outside the alternatives; the link gives it its usual name
+# (sudo's secure_path includes /usr/local/sbin), so `sudo sudoreplay -l`
+# works as everywhere else.
+- name: Give classic sudo's session player its usual name (sudoreplay)
+  ansible.builtin.file:
+    src: /usr/bin/sudoreplay.ws
+    dest: /usr/local/sbin/sudoreplay
+    state: link
   when: _users_sudo_ws.stat.exists
 
 # No point keeping an I/O log directory around when logging is disabled.
@@ -502,7 +514,7 @@
     # 0700: only root can read sudo I/O logs. Admins can see their own
     # session logs via sudo itself, but cannot access other admins' logs.
     mode: "0700"
-  when: users_sudo_session_logging_enabled | default(true) | bool
+  when: users_sudo_session_logging_enabled | bool
 
 - name: Install the trim of sudo's session recordings
   ansible.builtin.template:
@@ -511,7 +523,7 @@
     owner: root
     group: root
     mode: "0700"
-  when: users_sudo_session_logging_enabled | default(true) | bool
+  when: users_sudo_session_logging_enabled | bool
 
 - name: Run it every hour (sudo-io-trim.timer)
   ansible.builtin.copy:
@@ -544,7 +556,7 @@
   loop_control:
     label: "{{ item.name }}"
   register: _users_sudo_io_trim_units
-  when: users_sudo_session_logging_enabled | default(true) | bool
+  when: users_sudo_session_logging_enabled | bool
 
 - name: Start the hourly trim
   ansible.builtin.systemd:
@@ -552,7 +564,7 @@
     daemon_reload: "{{ _users_sudo_io_trim_units is changed }}"
     state: started
     enabled: true
-  when: users_sudo_session_logging_enabled | default(true) | bool
+  when: users_sudo_session_logging_enabled | bool
 
 # §doc users.sudoers-deploy — sudoers fragment, validated with visudo
 - name: Deploy sudoers fragment for admin group
@@ -608,18 +620,6 @@
       nothing else until they do. Until then they cannot use sudo, and
       Ansible cannot become root as them (-K).
   when: _no_password | length > 0
-
-- name: "⚠️  WARNING: sudo I/O session logging is disabled"
-  ansible.builtin.debug:
-    msg:
-      - "⚠️  WARNING: users_sudo_session_logging_enabled is FALSE on {{ inventory_hostname }}."
-      - "sudo access itself is unaffected — grants and command-name logging"
-      - "continue as normal. But full session input/output will NOT be"
-      - "captured, so there is nothing for sudoreplay to replay. A"
-      - "malicious insider's interactive commands (e.g. inside a privileged"
-      - "editor or shell) will leave no recoverable transcript for"
-      - "post-incident review."
-  when: not (users_sudo_session_logging_enabled | default(true) | bool)
 
 # =============================================================================
 # Project-admin notification infrastructure

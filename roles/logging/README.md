@@ -57,7 +57,7 @@ Writing to the log needs no privilege, so anyone on the server could write a lin
 | A broken logging configuration stopping all logging | [checked before syslog-ng restarts](tasks/main.yml#L70 "§doc logging.check") |
 | A blocked call-out going unnoticed | [egress block log and daily digest](tasks/egress_alert.yml#L2 "§doc logging.egress-alert") |
 | An alert lost with its email | [collected into the alert log](templates/syslog-ng-host-alerts.conf.j2#L5 "§doc logging.host-alerts") before [the mailer](files/host-alert-mail.py#L7 "§doc logging.alert-mailer") sends it, retried until it goes through |
-| A local account faking alerts, or mailing anyone through the server | [only root's and trusted accounts' alerts count](templates/syslog-ng.conf.j2#L172 "§doc logging.trusted-alerts") |
+| A local account faking alerts, or mailing anyone through the server | [only root's and trusted accounts' alerts count](templates/syslog-ng.conf.j2#L181 "§doc logging.trusted-alerts") |
 | Inboxes or the provider's sending limit flooded | [an hourly cap](files/host-alert-mail.py#L7 "§doc logging.alert-mailer"), the rest listed in one summary |
 | An intruder with root stopping alerts before they are sent | [the collector sends them](../common/defaults/main/logging.yml#L22 "§doc logging.alert-source") (`alert_email_source: collector`) |
 
@@ -101,7 +101,7 @@ Writing to the log needs no privilege, so anyone on the server could write a lin
 >
 > syslog-ng writes the `local3` lines of root and trusted service accounts to `/var/log/host-alerts.log` (kept for a year like the other security logs). The `host-alert-mail` service follows that file, rebuilds each alert from its lines and sends the summary; an alert it cannot send is retried every minute, and its saved position never passes an unsent alert, so a restart or a rotation loses nothing. More than `alert_mail_max_per_hour` alerts in an hour are held back and listed in one email. Alerts `host-alert` already mailed directly are not sent twice.
 >
-> **Configurable:** `alert_mail_max_per_hour`, `alert_email_source`. **In the code:** [collection](templates/syslog-ng-host-alerts.conf.j2#L5 "§doc logging.host-alerts"), [the filter](templates/syslog-ng.conf.j2#L172 "§doc logging.trusted-alerts"), [the mailer](files/host-alert-mail.py#L7 "§doc logging.alert-mailer"), [the tasks](tasks/host_alerts.yml#L2 "§doc logging.host-alerts-tasks"), [the settings](../common/defaults/main/alerting.yml#L5 "§doc base.alert-settings").
+> **Configurable:** `alert_mail_max_per_hour`, `alert_email_source`. **In the code:** [collection](templates/syslog-ng-host-alerts.conf.j2#L5 "§doc logging.host-alerts"), [the filter](templates/syslog-ng.conf.j2#L181 "§doc logging.trusted-alerts"), [the mailer](files/host-alert-mail.py#L7 "§doc logging.alert-mailer"), [the tasks](tasks/host_alerts.yml#L2 "§doc logging.host-alerts-tasks"), [the settings](../common/defaults/main/alerting.yml#L5 "§doc base.alert-settings").
 
 </details>
 
@@ -146,7 +146,7 @@ These commands only read; they are safe on a production server.
    ls /var/log/auth.log /var/log/secure /var/log/syslog /var/log/messages /var/log/kern.log 2>/dev/null
    ```
 
-   On Debian and Ubuntu `auth.log`, `syslog` and `kern.log`; on Rocky, AlmaLinux and openSUSE `secure`, `messages` and `kern.log`.
+   On Debian and Ubuntu `auth.log`, `syslog` and `kern.log`; on Rocky, AlmaLinux and openSUSE `secure`, `messages` and `kern.log`. sudo's lines, which are in the authentication log, are also copied to `/var/log/sudo.log`, which exists from the first time an admin uses sudo.
 
 3. **Rotation keeps a year, with no conflicts:**
 
@@ -203,9 +203,9 @@ By default this server does. To let the remote collector send it instead, set up
 ## Where it lives in the code
 
 - **Settings you change:** [the remote collector](../common/defaults/main/logging.yml#L7 "§doc logging.remote-setting"), [rotation and the queue](defaults/main.yml#L18 "§doc logging.settings"), [the certificates](../../vault/secrets.yml.example#L110 "§doc logging.vault") (`secrets.yml`).
-- **syslog-ng**, `templates/syslog-ng.conf.j2`: [the system log](templates/syslog-ng.conf.j2#L65 "§doc logging.source-system") · [fail2ban's ban log](templates/syslog-ng.conf.j2#L120 "§doc logging.source-fail2ban") · [the three files](templates/syslog-ng.conf.j2#L194 "§doc logging.files"); the remote copy, `templates/syslog-ng-remote.conf.j2`: [TLS and the disk queue](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") · [what is forwarded](templates/syslog-ng-remote.conf.j2#L102 "§doc logging.remote-filter")
+- **syslog-ng**, `templates/syslog-ng.conf.j2`: [the system log](templates/syslog-ng.conf.j2#L65 "§doc logging.source-system") · [fail2ban's ban log](templates/syslog-ng.conf.j2#L120 "§doc logging.source-fail2ban") · [the log files](templates/syslog-ng.conf.j2#L203 "§doc logging.files"); the remote copy, `templates/syslog-ng-remote.conf.j2`: [TLS and the disk queue](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") · [what is forwarded](templates/syslog-ng-remote.conf.j2#L102 "§doc logging.remote-filter")
 - **The tasks:** [syslog-ng replaces rsyslog](tasks/syslog_ng.yml#L18 "§doc logging.syslog-ng") · [checked before a restart](tasks/main.yml#L70 "§doc logging.check") · [one stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate") · [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate") · [logs this playbook creates](tasks/logrotate.yml#L82 "§doc logging.security-logrotate") · [remote forwarding](tasks/remote_syslog.yml#L26 "§doc logging.remote") · [egress block alerts](tasks/egress_alert.yml#L2 "§doc logging.egress-alert")
-- **Alerts**: [collected](templates/syslog-ng-host-alerts.conf.j2#L5 "§doc logging.host-alerts") · [who counts](templates/syslog-ng.conf.j2#L172 "§doc logging.trusted-alerts") · [the mailer](files/host-alert-mail.py#L7 "§doc logging.alert-mailer") · [its tasks](tasks/host_alerts.yml#L2 "§doc logging.host-alerts-tasks")
+- **Alerts**: [collected](templates/syslog-ng-host-alerts.conf.j2#L5 "§doc logging.host-alerts") · [who counts](templates/syslog-ng.conf.j2#L181 "§doc logging.trusted-alerts") · [the mailer](files/host-alert-mail.py#L7 "§doc logging.alert-mailer") · [its tasks](tasks/host_alerts.yml#L2 "§doc logging.host-alerts-tasks")
 - **The end-of-run logrotate check**, [playbook.yml](../../playbook.yml#L2046 "§doc logging.logrotate-check"); **per distribution**, the file names: `vars/Debian.yml`, `vars/RedHat.yml`, `vars/Suse.yml`.
 
 ## Trade-offs

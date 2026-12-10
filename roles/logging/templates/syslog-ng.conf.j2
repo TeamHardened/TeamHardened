@@ -169,6 +169,15 @@ filter f_not_auth { not facility(auth, authpriv); };
 # (below) as well as the general log.
 filter f_kern { facility(kern); };
 
+# sudo's own lines: who ran which command as whom, from which directory, and
+# the refusals. They are in the auth log too; a file of their own is the
+# quick answer to "what did admins run with sudo". sudo used to write this
+# file itself (its logfile setting); written here it no longer depends on
+# sudo's settings, and the same file serves a sudo that logs only to syslog
+# (sudo-rs). Every program an admin ran as root, sudo or not, is in the
+# audit log (auditd role).
+filter f_sudo { facility(auth, authpriv) and program("sudo"); };
+
 {# §doc logging.trusted-alerts — Only genuine alerts count #}
 # Alerts raised with host-alert (base role): facility local3, from root or
 # from a trusted service account. Any local account can write a local3 line
@@ -191,7 +200,7 @@ filter f_host_alert {
     );
 };
 
-{# §doc logging.files — The three log files #}
+{# §doc logging.files — The log files #}
 # =============================================================================
 # Local log destinations
 # =============================================================================
@@ -217,6 +226,11 @@ destination d_kern {
     file("/var/log/kern.log");
 };
 
+# /var/log/sudo.log: rotated with the security logs (logrotate-security.conf).
+destination d_sudo {
+    file("/var/log/sudo.log");
+};
+
 # =============================================================================
 # Log routing
 # =============================================================================
@@ -240,6 +254,13 @@ log {
     source(s_system);
     filter(f_kern);
     destination(d_kern);
+};
+
+# sudo's lines → sudo.log (also in the auth log above)
+log {
+    source(s_system);
+    filter(f_sudo);
+    destination(d_sudo);
 };
 
 # =============================================================================

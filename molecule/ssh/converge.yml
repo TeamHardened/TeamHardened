@@ -58,6 +58,13 @@
     # console); with it, the nist standard asks for 8 characters.
     console_totp_enabled: true
 
+    # sudo's full session recording (off by default): on here, so verify.yml
+    # can test the hourly trim of its recordings. Session input logging
+    # (ssh_session_input_logging_enabled) stays off: a container cannot set
+    # the kernel's audit state, so it is checked on VMs (the users README,
+    # Check it yourself).
+    users_sudo_session_logging_enabled: true
+
     # GUI-related SSH variables
     gui_x11_forwarding_enabled: false
 

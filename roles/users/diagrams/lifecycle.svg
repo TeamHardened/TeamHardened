@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 236" width="800" role="img" aria-labelledby="title desc">
   <title id="title">An admin account's lifecycle</title>
-  <desc id="desc">An admin account goes through four states, each reached by editing admin_users and running the playbook. Added: an admin_users entry with a fixed UID between 1001 and 1049. Active: the admin has their own account and SSH key, their groups are set exactly by their role, and their sudo sessions are recorded. Role changed: when the role or project assignment changes, the next run removes every group the role no longer grants, and the account returns to active. Suspended: the shell becomes nologin, the password is locked, the keys are removed and all groups are cleared. Throughout, the UID is kept for good and never reused, so files and audit records keep naming the right person.</desc>
+  <desc id="desc">An admin account goes through four states, each reached by editing admin_users and running the playbook. Added: an admin_users entry with a fixed UID between 1001 and 1049. Active: the admin has their own account and SSH key, their groups are set exactly by their role, and the commands they run as root are recorded. Role changed: when the role or project assignment changes, the next run removes every group the role no longer grants, and the account returns to active. Suspended: the shell becomes nologin, the password is locked, the keys are removed and all groups are cleared. Throughout, the UID is kept for good and never reused, so files and audit records keep naming the right person.</desc>
   <style>
     /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
     .panel { fill: #f8fafc; stroke: #d0d7de; }
@@ -77,7 +77,7 @@
   <text class="muted small" x="234" y="78">own account + key</text>
   <text class="muted small" x="234" y="96">groups set exactly</text>
   <text class="muted small" x="234" y="114">by role</text>
-  <text class="muted small" x="234" y="132">sudo recorded</text>
+  <text class="muted small" x="234" y="132">root commands logged</text>
   <line class="line" x1="382" y1="78" x2="416" y2="78" marker-end="url(#arrow)"/>
   <line class="line" x1="416" y1="100" x2="382" y2="100" marker-end="url(#arrow)"/>
 

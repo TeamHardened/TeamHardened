@@ -19,3 +19,27 @@
 # Learn: roles/ssh/README.md#why-ssh-needs-hardening
 # -----------------------------------------------------------------------------
 ssh_port: "{{ ansible_port | default(22) }}"
+
+# §doc ssh.session-input-setting — Session input logging
+# -----------------------------------------------------------------------------
+# Session input logging (off by default)
+#
+# Records what admins TYPE in their SSH and console sessions (commands,
+# answers to prompts, text typed into an editor) in the audit log, including
+# after sudo or su, under the name of the admin who logged in. It is the
+# accountability record of what happened on the server, kept by the kernel
+# (pam_tty_audit), not a program watching anyone's own computer. Every admin
+# is told at login while it is on.
+#
+# The commands themselves are recorded whatever this says: the auditd role
+# logs every program an admin runs as root, under their name. Turn this on
+# when you also need what was typed inside a root shell or an editor (the
+# shell's own commands such as cd or export, the lines changed in vi). It
+# never records input typed with echo off, so passwords at a prompt stay
+# out; a secret typed or pasted where it shows on screen is recorded.
+#
+# Read by the ssh role (the PAM stacks of sshd and the console login) and
+# the users role (the notice at login).
+# Learn: roles/users/README.md#session-logging
+# -----------------------------------------------------------------------------
+ssh_session_input_logging_enabled: false

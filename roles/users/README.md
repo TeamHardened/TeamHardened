@@ -12,9 +12,30 @@ Every administrator gets their own account with exactly the access their role al
 
 ### One person, one account
 
-When several people share `root` or an `admin` account, the logs say "root restarted the database" and nobody can tell who. Here every administrator logs in to their own account and uses `sudo` for anything that needs root, so the record says "alice restarted the database" and `sudo` keeps a transcript of the session. Root's own password is locked, so `sudo` is the only way to become root.
+When several people share `root` or an `admin` account, the logs say "root restarted the database" and nobody can tell who. Here every administrator logs in to their own account and uses `sudo` for anything that needs root, so the record says "alice restarted the database". Root's own password is locked, so `sudo` is the only way to become root.
 
 Each account has a fixed user ID (UID). Linux records file ownership and audit events by UID, not by name, so a UID is never changed and never given to someone else: whoever received a former admin's UID would own every file that admin created, audit logs included.
+
+### Session logging
+
+Admins act with root's power on everyone's behalf, so what they do as root is recorded under their own name. There are three levels of record, from least to most detailed. Only the first is on by default:
+
+| Record | What it holds | Setting | Read it with |
+|---|---|---|---|
+| **Commands** | every program run as root, with its arguments, even from inside a root shell ([auditd](../auditd/README.md)); each `sudo` command also in `/var/log/sudo.log` | always on | `sudo ausearch -k privileged-commands -i` |
+| **Typed input** | what an admin types in an SSH or console session, inside root shells and editors too, such as a shell's own commands (`cd`, `export`) or the lines changed in `vi` | `ssh_session_input_logging_enabled`, off | `sudo aureport --tty -i` |
+| **Full sudo sessions** | what each `sudo` session was given and what it showed on screen, played back like a video | `users_sudo_session_logging_enabled`, off | `sudo sudoreplay -l` |
+
+The command record answers most questions after an incident: who changed what, and when. Typed input fills the gaps the command record leaves, such as a configuration file edited in an editor, where the command record shows only that `vi` was opened. A full sudo session also shows what came back on screen, at the cost of disk space. sudo-rs, the memory-safe sudo some distributions are moving to, cannot record full sessions.
+
+Recording typed input is also what a keylogger does, but it has nothing else in common with one. A keylogger is hidden, runs on someone's own computer, and sends what it captures to whoever planted it. Session logging is limited in four ways:
+
+- **It covers only sessions on this server,** which admins use to act with root's power.
+- **It is announced:** every admin is told at each login while it is on.
+- **It skips passwords:** input typed with echo off, such as a password at a prompt, is never recorded.
+- **Only superusers can read it,** through `sudo`, plus the remote log collector when there is one.
+
+Its purpose is accountability: a change to the server can be traced to the person who made it, and the use of a stolen account can be reconstructed afterwards. Before turning it on, tell your admins, and check whether your employment contracts or local law require their consent.
 
 ### Two kinds of administrator
 
@@ -35,7 +56,7 @@ Not everyone who restarts a service needs to control the whole server. A **super
 <details>
 <summary>An admin account's lifecycle</summary>
 
-An admin account goes through four states, each reached by editing admin_users and running the playbook. Added: an admin_users entry with a fixed UID between 1001 and 1049. Active: the admin has their own account and SSH key, their groups are set exactly by their role, and their sudo sessions are recorded. Role changed: when the role or project assignment changes, the next run removes every group the role no longer grants, and the account returns to active. Suspended: the shell becomes nologin, the password is locked, the keys are removed and all groups are cleared. Throughout, the UID is kept for good and never reused, so files and audit records keep naming the right person.
+An admin account goes through four states, each reached by editing admin_users and running the playbook. Added: an admin_users entry with a fixed UID between 1001 and 1049. Active: the admin has their own account and SSH key, their groups are set exactly by their role, and the commands they run as root are recorded. Role changed: when the role or project assignment changes, the next run removes every group the role no longer grants, and the account returns to active. Suspended: the shell becomes nologin, the password is locked, the keys are removed and all groups are cleared. Throughout, the UID is kept for good and never reused, so files and audit records keep naming the right person.
 
 </details>
 
@@ -55,16 +76,16 @@ A host marked `unsafe_dev_server=true` in the inventory relaxes this for project
 
 | Threat | Mitigation in the code |
 |---|---|
-| A shared account hiding who did what | [named accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts"), and [every sudo session recorded](templates/sudoers_admins.j2#L23 "§doc users.sudo-superusers") |
+| A shared account hiding who did what | [named accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts"), and [every sudo session recorded](templates/sudoers_admins.j2#L25 "§doc users.sudo-superusers") |
 | Root reached without a record | [root password locked](tasks/main.yml#L441 "§doc users.root-lock"); root login over SSH refused by the [ssh](../ssh/README.md) role |
 | Stale keys (departed admins, leaked keys) | [exclusive authorized_keys](tasks/main.yml#L339 "§doc users.keys"): keys not in `admin_users` are removed on every run |
 | A demoted admin keeping old access | [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups"): groups the role no longer grants are removed |
 | A departed admin still able to log in | [suspension](tasks/main.yml#L395 "§doc users.suspension"): shell, password, keys and groups revoked in one run |
 | A UID reused, handing over someone's files | [UIDs checked present and unique](tasks/main.yml#L51 "§doc users.validate"); suspended accounts are kept, never deleted |
-| A project-admin escalating to root | [narrowly scoped sudo](templates/sudoers_admins.j2#L109 "§doc users.sudo-projects"), [one group per project](tasks/main.yml#L184 "§doc users.project-groups"), compose files owned by root and [immutable](../projects/tasks/lock.yml#L2 "§doc projects.lock") |
+| A project-admin escalating to root | [narrowly scoped sudo](templates/sudoers_admins.j2#L107 "§doc users.sudo-projects"), [one group per project](tasks/main.yml#L184 "§doc users.project-groups"), compose files owned by root and [immutable](../projects/tasks/lock.yml#L2 "§doc projects.lock") |
 | A sudo password known to someone other than its admin | accounts are created without one; [each superuser sets their own first one](templates/set-first-password.j2#L6 "§doc users.first-password"), checked against the password policy and never I/O-logged |
 | The cloud image's own account staying root without a password | [cloud-init's grant removed](tasks/image_account_sudo.yml#L11 "§doc users.image-sudo") at the end of every run, once the run no longer needs it |
-| A sudoers typo locking every admin out | the fragment is [validated with visudo](tasks/main.yml#L557 "§doc users.sudoers-deploy") before it replaces the old one |
+| A sudoers typo locking every admin out | the fragment is [validated with visudo](tasks/main.yml#L569 "§doc users.sudoers-deploy") before it replaces the old one |
 
 ### Security measures in detail
 
@@ -114,21 +135,22 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 </details>
 
-<details id="sudo-io-session-logging">
-<summary><strong>sudo I/O session logging</strong></summary>
+<details id="session-logging-settings">
+<summary><strong>Session logging</strong></summary>
 
-> **Records the full input and output of every sudo command to a tamper-evident log for post-incident review.**
+> **Records what admins do as root, at the level of detail you choose: commands always, typed input and full sudo sessions when turned on.**
 >
-> `sudo` logs the command run, but not what it outputs or what was typed interactively. `log_input` and `log_output` in sudoers capture everything — including what a malicious insider typed in a privileged editor or shell. Logs go to `/var/log/sudo-io/<username>/` in a format that `sudoreplay` can replay as a terminal session. Combined with remote syslog forwarding, these logs survive even if the local host is compromised.
+> Each level is explained under [Session logging](#session-logging) above. Every command run as root is recorded by the auditd role whatever these settings say, and sudo's own lines go to `/var/log/sudo.log` (the logging role copies them there from the authentication log).
 >
+> **Typed input** is recorded by the kernel itself, through the PAM module `pam_tty_audit`, which the ssh role adds to the SSH and console logins. A process in the session cannot switch it off without root. The records are in the audit log and go where it goes: into the system log and to the remote collector, and to Wazuh when its agent is installed. Sessions opened through Tailscale SSH (`tailscale_ssh`) bypass sshd's login steps, so their typed input is not recorded.
 >
-> Recordings add up: every Ansible run records a session for each task it runs as root. Every hour `sudo-io-trim` removes the oldest sessions once all of them pass `sudo_io_max_mb` (1024 MiB), and says so in the journal (`journalctl -u sudo-io-trim`). Which commands ran stays in `/var/log/sudo.log` either way; only the oldest transcripts go. Raise the limit if you must be able to replay sessions further back.
+> **Full sudo sessions** are recorded by classic sudo (`log_input`, `log_output`) under `/var/log/sudo-io/<username>/`, and `sudoreplay` plays them back. Recordings add up: every Ansible run records a session for each task it runs as root. Every hour `sudo-io-trim` removes the oldest once they all pass `sudo_io_max_mb` (1024 MiB), and says so in the journal (`journalctl -u sudo-io-trim`).
 >
-> Ubuntu 26.04 ships sudo-rs (a rewrite of sudo in Rust) as its `sudo`, which records no sessions, so the role switches such a host back to the classic sudo that Ubuntu installs beside it ([the task](tasks/main.yml#L473 "§doc users.classic-sudo")).
+> Ubuntu 26.04 ships sudo-rs (a rewrite of sudo in Rust) as its `sudo`. Its version lacks a setting the admins' sudo rules need (`runcwd`, from sudo-rs 0.2.14), and no version records full sessions, so the role switches such a host back to the classic sudo that Ubuntu installs beside it ([the task](tasks/main.yml#L473 "§doc users.classic-sudo")).
 >
-> **Configurable:** [`users_sudo_session_logging_enabled`](defaults/main.yml#L10 "§doc users.settings") — ⚠️ turning it off keeps the command names but loses the session transcripts `sudoreplay` plays back; sudo access itself never depends on it — and `sudo_io_max_mb`. **In the code:** [the task](templates/sudoers_admins.j2#L23 "§doc users.sudo-superusers"), [the trim](templates/sudo-io-trim.j2#L4 "§doc users.sudo-io-trim").
+> **Configurable:** [`ssh_session_input_logging_enabled`](../common/defaults/main/ssh.yml#L23 "§doc ssh.session-input-setting") and [`users_sudo_session_logging_enabled`](defaults/main.yml#L10 "§doc users.settings"), both off by default, and `sudo_io_max_mb`. sudo access never depends on them. **In the code:** [the login step](../ssh/templates/pam_sshd.j2#L136 "§doc ssh.pam-tty-audit"), [at the console](../ssh/tasks/main.yml#L548 "§doc ssh.console-tty-audit"), [the notice at login](templates/admin_profile.j2#L39 "§doc users.session-notice"), [sudo's recording](templates/sudoers_admins.j2#L25 "§doc users.sudo-superusers"), [the trim](templates/sudo-io-trim.j2#L4 "§doc users.sudo-io-trim").
 >
-> [Read more 🡽](https://www.sudo.ws/)
+> Read more: [pam_tty_audit 🡽](https://man7.org/linux/man-pages/man8/pam_tty_audit.8.html), [aureport 🡽](https://man7.org/linux/man-pages/man8/aureport.8.html), [sudoreplay 🡽](https://www.sudo.ws/docs/man/sudoreplay.man/)
 
 </details>
 
@@ -139,7 +161,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > sudo asks superusers for their password, the speed bump against a stolen session. A password the playbook handed out would be known to whoever set it, so accounts are created without one. The one sudo rule a superuser can use without a password runs `/usr/local/sbin/set-first-password`, which changes only the caller's own account, only while it has no password at all, and only to one that meets the host's [password standard](../base/README.md#password-standards) (`pwscore`). sudo does not I/O-log it, since its input is the password. `set-sudo-password` shows the rules in plain words (written from the same settings as the check), says why a password was refused, and asks for another until one is accepted. The password is required, not offered: until a superuser has one, every SSH login (key + code) can only choose it, through the ssh role's forced first-login command, and sudo, Ansible as them, and every other command wait. A check that cannot run at all (a broken `pwquality.conf`) is reported as the server's fault, not the password's, and alerted to the security list. Later changes are `passwd`, which asks for the current one. Each first password raises a notice to the security list; every run lists superusers who have none yet, and their every login reminds them.
 >
-> **In the code:** [the helper](templates/set-first-password.j2#L6 "§doc users.first-password"), [the tasks](tasks/main.yml#L567 "§doc users.first-password-tasks").
+> **In the code:** [the helper](templates/set-first-password.j2#L6 "§doc users.first-password"), [the tasks](tasks/main.yml#L579 "§doc users.first-password-tasks").
 
 </details>
 
@@ -189,7 +211,7 @@ A superuser controls everything on every runtime. What a project-admin may do wi
 <details>
 <summary><strong>Compose hosts</strong> (Podman or Docker) — full control of their project's own engine, nothing else</summary>
 
-Each project runs as its own unprivileged account, `ct-<project>`, on rootless Podman or its own rootless Docker daemon, so giving a project-admin that account's engine reaches that project and nothing else: no root, no other project. [Their sudo rules](templates/sudoers_admins.j2#L109 "§doc users.sudo-projects") allow `sudo -u ct-<project> podman …` (or `docker …`, as the host's engine is: ps, exec, inspect, volumes, and on Podman secrets), starting, stopping and restarting the project's unit, `sudo project-logs <project>` for its logs, `sudo projectctl update <project>` to apply the project's newest commit and images at once instead of at the next timer run (with the same checks, backup and rollback; only where `update_enabled` is on), and, for a project behind the WAF, `sudo waf-log <project>` for what the WAF blocked on its sites and by which rule. `systemctl status` works without sudo; it is deliberately not granted with it, because as root its pager can open a root shell. Only superusers are in the `docker` group, which matters only where a root Docker daemon runs.
+Each project runs as its own unprivileged account, `ct-<project>`, on rootless Podman or its own rootless Docker daemon, so giving a project-admin that account's engine reaches that project and nothing else: no root, no other project. [Their sudo rules](templates/sudoers_admins.j2#L107 "§doc users.sudo-projects") allow `sudo -u ct-<project> podman …` (or `docker …`, as the host's engine is: ps, exec, inspect, volumes, and on Podman secrets), starting, stopping and restarting the project's unit, `sudo project-logs <project>` for its logs, `sudo projectctl update <project>` to apply the project's newest commit and images at once instead of at the next timer run (with the same checks, backup and rollback; only where `update_enabled` is on), and, for a project behind the WAF, `sudo waf-log <project>` for what the WAF blocked on its sites and by which rule. `systemctl status` works without sudo; it is deliberately not granted with it, because as root its pager can open a root shell. Only superusers are in the `docker` group, which matters only where a root Docker daemon runs.
 
 </details>
 
@@ -236,13 +258,14 @@ These commands only read; they are safe on a production server. Replace `alice` 
 
    Expect `root L …`: `L` means locked.
 
-5. **Sessions are recorded.** After an admin has used `sudo`:
+5. **Root commands are recorded.** After an admin has used `sudo`:
 
    ```bash
-   sudo sudoreplay -l
+   sudo tail -n 3 /var/log/sudo.log
+   sudo ausearch -k privileged-commands -i --start today | tail -n 5
    ```
 
-   One line per recorded session; `sudo sudoreplay <id>` plays one back as it appeared on screen.
+   The first shows sudo's line for each command (`alice : … ; USER=root ; COMMAND=…`), the second the audit record of each program run as root, with `auid=alice`. With `ssh_session_input_logging_enabled`, `sudo aureport --tty -i --start today` lists what was typed in each session; with `users_sudo_session_logging_enabled`, `sudo sudoreplay -l` lists the recorded sudo sessions, and `sudo sudoreplay <id>` plays one back.
 
 6. **A suspended admin is shut out:**
 
@@ -311,9 +334,9 @@ This role is tagged `bootstrap` and runs second, after `base` and before `ssh`: 
 ## Where it lives in the code
 
 - **Settings you change:** [admin_users and its fields](../common/defaults/main/users.yml#L6 "§doc users.admin-users"), [the escape hatches and preserved groups](defaults/main.yml#L10 "§doc users.settings"), `project_admins` on each `projects` entry, and `unsafe_dev_server` in the inventory.
-- **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L164 "§doc users.dev-server") · [one group per project](tasks/main.yml#L184 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L339 "§doc users.keys") · [suspension](tasks/main.yml#L395 "§doc users.suspension") · [root password locked](tasks/main.yml#L441 "§doc users.root-lock") · [classic sudo, not sudo-rs](tasks/main.yml#L473 "§doc users.classic-sudo") · [sudoers, validated](tasks/main.yml#L557 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L631 "§doc users.notifications") · [shell profile](tasks/main.yml#L660 "§doc users.profile") · [new passwords after the rules change](tasks/renew_passwords.yml#L11 "§doc users.renew") and [the image account's sudo removed](tasks/image_account_sudo.yml#L11 "§doc users.image-sudo"), both run last by [playbook.yml](../../playbook.yml)
-- **sudo**, `templates/sudoers_admins.j2`: [superusers and the session record](templates/sudoers_admins.j2#L23 "§doc users.sudo-superusers") · [project-admins](templates/sudoers_admins.j2#L109 "§doc users.sudo-projects")
-- **The dev-server banner**, [templates/admin_profile.j2](templates/admin_profile.j2#L60 "§doc users.dev-banner")
+- **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L164 "§doc users.dev-server") · [one group per project](tasks/main.yml#L184 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L339 "§doc users.keys") · [suspension](tasks/main.yml#L395 "§doc users.suspension") · [root password locked](tasks/main.yml#L441 "§doc users.root-lock") · [classic sudo, not sudo-rs](tasks/main.yml#L473 "§doc users.classic-sudo") · [sudoers, validated](tasks/main.yml#L569 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L631 "§doc users.notifications") · [shell profile](tasks/main.yml#L660 "§doc users.profile") · [new passwords after the rules change](tasks/renew_passwords.yml#L11 "§doc users.renew") and [the image account's sudo removed](tasks/image_account_sudo.yml#L11 "§doc users.image-sudo"), both run last by [playbook.yml](../../playbook.yml)
+- **sudo**, `templates/sudoers_admins.j2`: [superusers and the session record](templates/sudoers_admins.j2#L25 "§doc users.sudo-superusers") · [project-admins](templates/sudoers_admins.j2#L107 "§doc users.sudo-projects")
+- **The dev-server banner**, [templates/admin_profile.j2](templates/admin_profile.j2#L81 "§doc users.dev-banner")
 
 ## Trade-offs
 
@@ -321,11 +344,13 @@ This role is tagged `bootstrap` and runs second, after `base` and before `ssh`: 
 - **Revocation reaches new sessions.** Processes of a session that was open during the run keep the old groups until logout.
 - **Dev servers trade isolation for convenience** for project-admins; never on a host with production data.
 - **Any change to the password rules asks for new passwords,** looser ones included: the role cannot tell a stricter rule set from a looser one. The comparison is by day, so a password set on the day the rules changed is kept.
-- **Classic sudo instead of sudo-rs on Ubuntu.** sudo-rs is written in a memory-safe language, which rules out a class of bugs classic sudo has had; it cannot record sessions, which this role relies on. `sudo update-alternatives --auto sudo` goes back to it, but only after `users_sudo_session_logging_enabled: false`, or sudo-rs refuses the admins' sudoers file.
-- **The escape hatches** (`users_unmanaged_keys_enabled`, `users_root_password_enabled`, `users_sudo_session_logging_enabled`) each print a warning on every run while relaxed (the first two turned on, the last off); what each gives up is in its measure entry above.
+- **Classic sudo instead of sudo-rs on Ubuntu.** sudo-rs is written in a memory-safe language, which rules out a class of bugs classic sudo has had. Ubuntu 26.04's version cannot run the admins' sudo rules (it lacks `runcwd`), and no version records full sudo sessions. The role will offer sudo-rs once the distributions ship a version that can.
+- **Session logging is off by default.** Every command run as root is recorded either way; turn on typed input or full sudo sessions when you need the detail, and tell your admins first ([Session logging](#session-logging)).
+- **The escape hatches** (`users_unmanaged_keys_enabled`, `users_root_password_enabled`) each print a warning on every run while turned on; what each gives up is in its measure entry above.
 
 ## Going further
 
 - [sudo documentation 🡽](https://www.sudo.ws/docs/man/sudoers.man/): the rules and `log_input`/`log_output`; `sudoreplay` plays a recorded session back.
+- [sudo-rs 🡽](https://github.com/trifectatechfoundation/sudo-rs): sudo rewritten in Rust; its README lists what it does not support.
 - [The ssh role](../ssh/README.md): how these accounts log in.
 - [The auditd role](../auditd/README.md): how root actions are attributed to the admin who logged in.

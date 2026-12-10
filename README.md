@@ -431,7 +431,7 @@ If you are new to server administration or security, this section introduces the
 > - **SSH access:** the [AllowGroups restriction](roles/ssh/README.md#allowgroups-restriction) excludes the dozens of system service accounts on a typical Linux host from ever connecting.
 > - **Containers:** on Compose hosts each project is [its own unprivileged account](roles/projects/README.md#separate-accounts), on either engine, so even a container escape gains no root; containers run with no-new-privileges in [projects](roles/projects/README.md#verified-images) and on [a root Docker daemon](roles/docker/README.md#docker-daemon-hardening) alike, and [container egress restriction](roles/firewall/README.md#container-egress-restriction) limits what destinations each container can reach.
 > - **System processes:** [ptrace scope restriction](roles/base/README.md#ptrace-scope-restriction) stops processes inspecting each other's memory; [unprivileged eBPF is disabled](roles/base/README.md#unprivileged-ebpf-disabled).
-> - **Audit controls:** [sudo I/O session logging](roles/users/README.md#sudo-io-session-logging) records everything done with elevated privileges.
+> - **Audit controls:** [session logging](roles/users/README.md#session-logging) records every command run as root under the admin's own name, and optionally what they typed and saw.
 >
 > The operational cost is that access must be granted explicitly rather than existing implicitly — more configuration up front, dramatically less damage when (not if) something is compromised.
 
@@ -545,7 +545,7 @@ The [ssh](roles/ssh/README.md) role locks down the one service that must face th
 
 ### User and account management
 
-The [users](roles/users/README.md) role makes every action attributable to a named person: fixed-UID admin accounts, exclusive SSH key management, a locked root password, recorded sudo sessions, one-run account suspension, and least-privilege project-admin roles. 
+The [users](roles/users/README.md) role makes every action attributable to a named person: fixed-UID admin accounts, exclusive SSH key management, a locked root password, every root command recorded under the admin's name, one-run account suspension, and least-privilege project-admin roles. 
 
 Users can be assigned the project-admin role to delegate the limited restart, configuration, and alert access needed for specific projects they oversee without granting system-wide sudo or control of any other project. To develop projects within security contexts, non-production machines can be designated as [dev servers](roles/users/README.md#dev-server-relaxed-access) (`unsafe_dev_server=true`) allowing these limitations to be deliberately relaxed for build-and-test work.
 
@@ -553,7 +553,7 @@ Users can be assigned the project-admin role to delegate the limited restart, co
 ☑ [Exclusive authorized_keys management](roles/users/README.md#exclusive-authorized_keys-management)<br>
 ✓ [Account suspension procedure](roles/users/README.md#account-suspension-procedure)<br>
 ☑ [Root password locked](roles/users/README.md#root-password-locked)<br>
-☑ [sudo I/O session logging](roles/users/README.md#sudo-io-session-logging)<br>
+☐ [Session logging](roles/users/README.md#session-logging-settings) (root commands are always recorded)<br>
 ☐ [Project-admin least-privilege access](roles/users/README.md#project-admin-least-privilege-access)<br>
 ☐ [Dev server relaxed access (unsafe_dev_server)](roles/users/README.md#dev-server-relaxed-access)
 

@@ -34,6 +34,27 @@ if id -Gn 2>/dev/null | grep -qw "{{ admin_group }}"; then
     case $- in
         *i*) [ -t 1 ] && [ -x /usr/local/bin/project-help ] && /usr/local/bin/project-help --login ;;
     esac
+{% if ssh_session_input_logging_enabled | bool or users_sudo_session_logging_enabled | bool %}
+
+{# §doc users.session-notice — Admins are told their sessions are recorded #}
+    # Session logging is never hidden from the people it records: while it
+    # is on, every interactive login says what is recorded, where it goes
+    # and who can read it (roles/users/README.md, Session logging).
+    case $- in
+        *i*)
+            if [ -t 1 ]; then
+{%   if ssh_session_input_logging_enabled | bool %}
+                printf 'Session logging: what you type here, sudo included, is recorded in the audit log\n'
+                printf '(not passwords at a prompt). Only superusers can read it, with sudo.\n'
+{%   endif %}
+{%   if users_sudo_session_logging_enabled | bool %}
+                printf 'Session logging: each sudo session is recorded in full, what you type and what\n'
+                printf 'it shows, for sudoreplay. Only superusers can read it, with sudo.\n'
+{%   endif %}
+            fi
+            ;;
+    esac
+{% endif %}
 
     # A superuser who skipped (or could not finish) choosing a sudo password
     # at their first login, or whose password is due for renewal (a console

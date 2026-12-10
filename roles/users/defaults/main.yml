@@ -18,7 +18,13 @@
 
 users_unmanaged_keys_enabled: false # true: keys added outside Ansible's control persist
 users_root_password_enabled: false # true: root's own password stays usable (brute force, reuse)
-users_sudo_session_logging_enabled: true # sudo I/O session recording for forensics
+# sudo's session recording: everything typed and shown in each sudo
+# session, played back with sudoreplay. Off by default: the auditd role
+# records every command run as root either way, and
+# ssh_session_input_logging_enabled records what admins type. Turn this on
+# when you also need what root's commands showed on screen. Classic sudo
+# only: sudo-rs cannot record sessions.
+users_sudo_session_logging_enabled: false
 # The most sudo's session recordings may take (MiB, /var/log/sudo-io): the
 # oldest are removed first once they pass it, every hour (sudo-io-trim). An
 # Ansible run records a session per task, so without a limit they fill the

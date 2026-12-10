@@ -15,21 +15,21 @@
 # PASSWD is required for superusers — the password prompt is a speed bump
 # that slows an attacker who has a stolen SSH key but not the password.
 #
-# All sudo sessions are logged with full I/O capture (commands in, output out)
-# unless users_sudo_session_logging_enabled has been set to false.
-# Logs are in /var/log/sudo-io/<username>/ and /var/log/sudo.log.
+# Every sudo command is logged to syslog (sudo's default), which the logging
+# role also writes to /var/log/sudo.log, and the auditd role records every
+# program run as root. With users_sudo_session_logging_enabled, each sudo
+# session is also recorded in full (typed in, shown out) under
+# /var/log/sudo-io/<username>/, for sudoreplay.
 
 # =========================================================================
 {# §doc users.sudo-superusers — Superusers, and the I/O log #}
 # Superusers — full sudo via OS sudo group
 # =========================================================================
-{% if users_sudo_session_logging_enabled | default(true) | bool %}
+{% if users_sudo_session_logging_enabled | bool %}
 
 Defaults:%{{ users_sudo_group }}    log_input
 Defaults:%{{ users_sudo_group }}    log_output
-Defaults:%{{ users_sudo_group }}    logfile=/var/log/sudo.log
 Defaults:%{{ users_sudo_group }}    iolog_dir=/var/log/sudo-io/%{user}
-Defaults:%{{ users_sudo_group }}    log_host
 {% endif %}
 {% if ansible_facts.os_family == 'Suse' %}
 
@@ -91,14 +91,12 @@ Defaults>%{{ projects_images_group }}    runcwd=~, always_set_home
 # NOPASSWD is used because project-admins are not in the OS sudo group and
 # may not have a local password set (SSH key is their authentication).
 # =========================================================================
-{% if users_sudo_session_logging_enabled | default(true) | bool %}
+{% if users_sudo_session_logging_enabled | bool %}
 {% for username in _pa_seen %}
 
 Defaults:{{ username }}    log_input
 Defaults:{{ username }}    log_output
-Defaults:{{ username }}    logfile=/var/log/sudo.log
 Defaults:{{ username }}    iolog_dir=/var/log/sudo-io/%{user}
-Defaults:{{ username }}    log_host
 {% endfor %}
 {% endif %}
 {# `systemctl status` is deliberately NOT granted here: when run as root over a

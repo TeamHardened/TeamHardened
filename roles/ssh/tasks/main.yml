@@ -528,7 +528,7 @@
     group: root
     mode: "0644"
   when:
-    - console_totp_enabled | bool
+    - console_totp_enabled | bool or ssh_session_input_logging_enabled | bool
     - not _ssh_pam_login.stat.exists
 
 - name: "{{ 'Ask for the TOTP code at the console' if console_totp_enabled | bool else 'Remove the TOTP step from the console login' }}"
@@ -544,6 +544,21 @@
       auth    required                      pam_permit.so
     state: "{{ 'present' if console_totp_enabled | bool else 'absent' }}"
   when: console_totp_enabled | bool or _ssh_pam_login.stat.exists
+
+# §doc ssh.console-tty-audit — Session input logging at the console
+# The console login records typed input too (ssh_session_input_logging_enabled),
+# with the same line as sshd's stack (pam_sshd.j2 says what it does), right
+# after pam_loginuid, which gives the records the admin's name; where the
+# stack has no such line, at its end.
+- name: "{{ 'Record typed input at the console' if ssh_session_input_logging_enabled | bool else 'Stop recording typed input at the console' }}"
+  ansible.builtin.blockinfile:
+    path: /etc/pam.d/login
+    marker: "# {mark} ANSIBLE MANAGED: session input logging (ssh role, ssh_session_input_logging_enabled)"
+    insertafter: '^session\s+required\s+pam_loginuid\.so'
+    block: |
+      session required    pam_tty_audit.so enable=*
+    state: "{{ 'present' if ssh_session_input_logging_enabled | bool else 'absent' }}"
+  when: ssh_session_input_logging_enabled | bool or _ssh_pam_login.stat.exists
 
 # =============================================================================
 # Service management
