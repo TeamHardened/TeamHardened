@@ -44,13 +44,15 @@ useradd -m -s /bin/bash "${BUILD_USER}" || true
 
 echo "==> Adding '${BUILD_USER}' to required groups"
 # Add the user to the admin group (satisfies AllowGroups in sshd_config),
-# sudo (Debian/Ubuntu privilege escalation), and wheel (RHEL/SUSE privilege
-# escalation). Groups that do not exist on the target OS are silently ignored
-# by usermod — the || true below handles the case where both sudo AND wheel
-# are absent (unlikely, but defensive).
+# and to whichever of sudo (Debian/Ubuntu) and wheel (RHEL/SUSE) the
+# distribution has: usermod refuses a group that does not exist, so each is
+# checked first.
 usermod -aG "${ADMIN_GROUP}" "${BUILD_USER}" || true
-usermod -aG sudo "${BUILD_USER}" || true     # Debian/Ubuntu
-usermod -aG wheel "${BUILD_USER}" || true    # RHEL/SUSE
+for group in sudo wheel; do
+  if getent group "${group}" >/dev/null; then
+    usermod -aG "${group}" "${BUILD_USER}"
+  fi
+done
 
 echo "==> Setting up SSH authorized_keys for '${BUILD_USER}'"
 # Create the .ssh directory with strict permissions.
