@@ -112,7 +112,7 @@ jobs:
         env:
           # Format: "registry/image:tag" — use pinned tags for reproducibility.
           IMAGES: >-
-            bunkerity/bunkerweb:1.6.19
+            bunkerity/bunkerweb:1.6.20
             prom/prometheus:v3.16.0-distroless
             prom/alertmanager:v0.35.1
             grafana/grafana:13.3.2

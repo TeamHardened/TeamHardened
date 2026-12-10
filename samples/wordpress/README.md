@@ -7,7 +7,7 @@
 <p align="center">A hardened WordPress site, with its BunkerWeb template</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/BunkerWeb-1.6.19-0b5577?labelColor=1d6f93&style=flat" alt="BunkerWeb 1.6.19" />
+  <img src="https://img.shields.io/badge/BunkerWeb-1.6.20-0b5577?labelColor=1d6f93&style=flat" alt="BunkerWeb 1.6.20" />
   <img src="https://img.shields.io/badge/OWASP_CRS-4-0b5577?labelColor=1d6f93&style=flat" alt="OWASP CRS 4" />
 </p>
 
@@ -29,7 +29,7 @@ A host can make a container safe to run (its own unprivileged account, the WAF i
 | Fact        | Value                         |
 | ----------- | ----------------------------- |
 | Template id | `wordpress`                   |
-| Tested with | BunkerWeb 1.6.19, OWASP CRS 4 |
+| Tested with | BunkerWeb 1.6.20, OWASP CRS 4 |
 | Configs     | 0                             |
 | Upstream    | `http://wordpress`            |
 

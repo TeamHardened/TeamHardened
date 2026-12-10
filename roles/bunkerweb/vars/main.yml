@@ -24,11 +24,11 @@
 # §doc bw.images — Pinned images
 bunkerweb_images:
   bunkerweb:
-    image: "bunkerity/bunkerweb:1.6.19"
+    image: "bunkerity/bunkerweb:1.6.20"
   scheduler:
-    image: "bunkerity/bunkerweb-scheduler:1.6.19"
+    image: "bunkerity/bunkerweb-scheduler:1.6.20"
   ui:
-    image: "bunkerity/bunkerweb-ui:1.6.19"
+    image: "bunkerity/bunkerweb-ui:1.6.20"
   mariadb:
     image: "mariadb:11.8.9"
   # Redis: Kubernetes only (container_platform: kubernetes), where several

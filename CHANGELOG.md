@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-10
+
+- **The WAF runs BunkerWeb 1.6.20 (nginx 1.30.9).** It fixes six nginx CVEs in 1.6.19's nginx 1.30.8 (CVE-2026-137663, CVE-2026-141128, CVE-2026-141132, CVE-2026-141133, CVE-2026-141135 and CVE-2026-141138) and ten in the images' SQLite library (sqlite-libs 3.54.1). No setting or default changed, and the code that decides what BunkerWeb sends out is the same as in 1.6.19. Kubernetes nodes keep Helm chart 1.4.0, which runs the images pinned here. Run the playbook: it deploys the new images (on Compose hosts the WAF's update timer restarts it, with rollback).
+
 ## 2026-12-09
 
 - **Fixed: a reboot could leave a host unreachable, SSH included, because UFW failed to start.** At boot UFW is the first to use the kernel's netfilter modules, so the kernel loads each one while UFW is loading its rules, and that can fail: `iptables-restore: line 2 failed: No chain/target/match by that name`, or, on hosts with the projects' low-port redirect, `Chain 'ufw-projects-redirect' does not exist`. UFW then stops halfway, with its default DROP policy in place but not its rules, so every IPv4 packet is dropped until someone reaches the console. Seen on openSUSE Leap 16.1 on 4 boots out of 6; any distribution can meet it. The firewall role now has systemd load UFW's modules before UFW starts (`/etc/modules-load.d/ufw.conf`, [firewall role](roles/firewall/README.md#bootstrap-safety)), and UFW then started on 6 boots out of 6. Run the playbook.
