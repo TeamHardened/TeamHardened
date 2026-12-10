@@ -37,3 +37,41 @@
           into a kernel that has them, base_kernel_reboot_enabled), or
           reboot the host into its newest kernel and run it again.
       when: _firewall_kernel_missing.stdout_lines | length > 0
+
+# §doc firewall.boot-modules — UFW's modules loaded before UFW at boot
+# At boot, UFW loads its rules before anything has used the kernel modules
+# they need, so the kernel loads each one while iptables is in the middle of
+# a restore. That sometimes fails ("iptables-restore: line 2 failed: No
+# chain/target/match by that name"; in before.init, the projects' redirect
+# chain of the nat table "does not exist"), and UFW stops halfway: its
+# default DROP policy set, but not the jumps into its chains, so nothing at
+# all reaches the host, SSH included. Seen on openSUSE Leap 16.1 on 4 boots
+# out of 6, and on none of 6 once the modules were loaded first. With
+# the modules loaded first, by systemd-modules-load (which runs before UFW),
+# no restore has to wait for one. Only the modules this kernel has are
+# listed: one it lacks would fail systemd-modules-load.service at every boot.
+- name: Load UFW's kernel modules before UFW at boot
+  when: not (ansible_facts.virtualization_role | default('') == 'guest'
+         and ansible_facts.virtualization_type | default('') in ['docker', 'podman', 'container', 'containerd', 'lxc'])
+  block:
+    - name: Find which of UFW's modules this kernel has
+      ansible.builtin.shell:
+        cmd: |
+          for m in {{ firewall_boot_modules | join(' ') }}; do
+            modprobe -n -q "$m" && echo "$m"
+          done
+          true
+        executable: /bin/bash
+      register: _firewall_boot_modules
+      changed_when: false
+
+    - name: Have systemd load UFW's modules at boot
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/ufw.conf
+        content: |
+          # Managed by Ansible (firewall role): loaded before UFW starts, so
+          # its rules never wait for a module mid-restore (tasks/kernel_modules.yml).
+          {{ _firewall_boot_modules.stdout }}
+        owner: root
+        group: root
+        mode: "0644"

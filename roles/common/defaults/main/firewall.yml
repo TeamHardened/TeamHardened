@@ -115,3 +115,12 @@ firewall_prune_enabled: true
 # limits), comment, multiport, and owner (the per-account egress rules).
 # Learn: roles/base/README.md#the-firewalls-kernel-modules
 firewall_kernel_modules: [nft_compat, xt_conntrack, xt_addrtype, xt_limit, xt_recent, xt_comment, xt_multiport, xt_owner]
+
+# §doc firewall.boot-modules-list — The modules loaded before UFW at boot
+# Every module UFW's rules use: the ones above, and those every kernel has
+# (port matches, LOG with its syslog backend, REJECT, the IPv6 hop limit and
+# routing header matches, nftables' own limit), and the nat table's, for the
+# projects' low-port redirect (its chains, and REDIRECT). The firewall role
+# has systemd load the ones the running kernel has before UFW starts.
+# Learn: roles/firewall/README.md#bootstrap-safety
+firewall_boot_modules: "{{ firewall_kernel_modules + ['nft_limit', 'xt_tcpudp', 'xt_LOG', 'nf_log_syslog', 'xt_hl', 'ipt_REJECT', 'ip6t_REJECT', 'ip6t_rt', 'nft_chain_nat', 'xt_REDIRECT'] }}"
