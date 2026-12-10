@@ -17,7 +17,11 @@ security_scanning_chkrootkit_package: chkrootkit
 
 security_scanning_clamav_packages:
   - clamav
-security_scanning_freshclam_service: freshclam
+# The timer, not freshclam.service: on openSUSE that is a one-shot run
+# with no [Install] section (enabling it does nothing), which the timer
+# starts 5 minutes after boot and every 2 hours. Started alone, it updated
+# once per playbook run and never between.
+security_scanning_freshclam_service: freshclam.timer
 
 security_scanning_logwatch_package: logwatch
 

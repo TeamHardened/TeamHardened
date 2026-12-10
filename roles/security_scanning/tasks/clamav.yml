@@ -74,7 +74,7 @@
         - "'already up-to-date' not in security_scanning_freshclam_result.stdout"
         - "'is up to date' not in security_scanning_freshclam_result.stdout"
 
-- name: Enable and start freshclam service (keeps signatures current)
+- name: Enable and start the freshclam updater (keeps signatures current)
   ansible.builtin.service:
     name: "{{ security_scanning_freshclam_service }}"
     state: started
