@@ -16,8 +16,9 @@
 #   <failures> — number of failures that triggered the ban
 #   <time>     — epoch time of the ban
 #   <matches>  — recent log lines that matched the filter
-#   dest       — destination email (passed from jail.local)
-#   sender     — From address (passed from jail.local)
+#
+# No address is set here: the digest is raised with host-alert, which decides
+# who receives it.
 
 [Definition]
 
@@ -48,5 +49,3 @@ actionunban =
 
 [Init]
 name   = default
-dest   = {{ alert_email }}
-sender = {{ alert_email_from }}

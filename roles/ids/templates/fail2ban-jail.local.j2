@@ -111,11 +111,12 @@ logtarget   = /var/log/fail2ban.log
 # fail2ban-digest timer raises the batch as one alert with host-alert (base
 # role), which records it in syslog and has it emailed.
 #
-# %(action_mwl)s is the built-in compound action that bans + sends whois info
-# + includes recent log lines in the email body. We layer our custom mail action
-# on top of the default ban action so both iptables and email happen.
+# %(action_)s is the ban itself (banaction above); mail-digest is layered on
+# it so every ban is both enforced and reported. Only the jail's name is
+# passed: host-alert decides who receives the alert, so no address belongs
+# here (a list of them, "a@x, b@y", would also break fail2ban's option syntax).
 action      = %(action_)s
-              mail-digest[name=%(__name__)s, dest={{ alert_email }}, sender={{ alert_email_from }}]
+              mail-digest[name=%(__name__)s]
 {% else %}
 # Email alerting is disabled (fail2ban_digest_enabled is false).
 # Only the ban action (iptables REJECT) is applied.

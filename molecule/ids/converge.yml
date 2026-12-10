@@ -36,7 +36,9 @@
       vars:
         server_hostname: "{{ inventory_hostname }}.molecule.test"
         alert_email_from: alerts@molecule.test
-        alert_email: ops@molecule.test
+        # Two recipients, as playbook.yml joins them: an address list in
+        # jail.local once broke fail2ban's option syntax.
+        alert_email: ops@molecule.test, sec@molecule.test
         alert_email_subject_prefix: "[MOLECULE]"
         ids_enabled: true
         fail2ban_enabled: true
