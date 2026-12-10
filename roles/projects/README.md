@@ -315,7 +315,16 @@ secrets:
     file: ./db_password.txt     # elsewhere; on this host, the generated one
 ```
 
-Whatever source the Compose file gives a listed secret, this host's file replaces it (the projects override), so the same file still runs on another machine with a `db_password.txt` of its own. Each secret is 40 letters and digits, kept in the account's private home (`project-secrets/`, which no other account can open), backed up with the project's volumes, and never changed once made: a database initialised with it would be locked out otherwise. It goes with the account when the project is removed. The [WordPress sample](../../samples/wordpress/README.md) uses two.
+Whatever source the Compose file gives a listed secret, this host's file replaces it (the projects override), so the same file still runs on another machine with a `db_password.txt` of its own. Each secret is 40 letters and digits, kept in the account's private home (`project-secrets/`, which no other account can open), backed up with the project's volumes, and never changed by the role once made: a database initialised with it would be locked out otherwise. It goes with the account when the project is removed. The [WordPress sample](../../samples/wordpress/README.md) uses two.
+
+To use a value of your own instead (a mail provider's password, an API key), or to replace one that was exposed ([A secret that was seen is replaced](../users/README.md#a-secret-that-was-seen-is-replaced)), put it in place as the project's account with `put-secret`. A superuser or one of the project's project-admins can do this; nothing is shown or recorded:
+
+```bash
+sudo -u ct-blog put-secret /var/lib/project-accounts/ct-blog/project-secrets/db_password             # typed at a hidden prompt
+sudo -u ct-blog put-secret --generate /var/lib/project-accounts/ct-blog/project-secrets/db_password  # or a new random one
+```
+
+If the application keeps its own copy, give it the same new value before restarting. A database, for example, stores its user's password when it is first initialised, and reads the secret file only then. Change that password inside the database to the value now in the file, then restart the project (`sudo systemctl restart project-blog.service`). Otherwise the restarted application presents a password the database no longer accepts, or the other way round.
 
 ### Project-admins
 
@@ -359,7 +368,7 @@ A fresh host with the other engine, with the data restored there, works the same
 - **Settings you change:** [`projects`, the same on every runtime](../common/defaults/main/projects.yml#L8 "§doc projects.projects-setting") and [`container_platform`](../common/defaults/main/host.yml#L16 "§doc projects.platform-setting"); [the project settings](defaults/main.yml#L10 "§doc projects.settings").
 - **The tasks:** [settings checked](tasks/validate.yml#L2 "§doc projects.validate") · [Compose files checked](tasks/inspect.yml#L2 "§doc projects.inspect") · [the accounts](tasks/accounts.yml#L2 "§doc projects.accounts") · [SELinux labels](tasks/selinux.yml#L2 "§doc projects.selinux") · [locked Compose files](tasks/lock.yml#L2 "§doc projects.lock") · [ID ranges](tasks/accounts.yml#L187 "§doc projects.subids") · [private homes](tasks/accounts.yml#L81 "§doc projects.homes") · [short names](tasks/install.yml#L164 "§doc projects.short-names") · [Docker CE, and no root daemon](tasks/install.yml#L11 "§doc projects.docker-engine") · [each account's dockerd](tasks/dockerd.yml#L2 "§doc projects.dockerd") · [firewall data](tasks/firewall.yml#L2 "§doc projects.firewall") · [the update timer](tasks/services.yml#L36 "§doc projects.update-timer") · [removing a project](tasks/remove.yml#L2 "§doc projects.remove")
 - **projectctl** (`files/projectctl.py`): [overview](files/projectctl.py#L5 "§doc projects.helper") · [the override](files/projectctl.py#L378 "§doc projects.override") · [image supply](files/projectctl.py#L434 "§doc projects.image-supply") · [the ID check](files/projectctl.py#L447 "§doc projects.hand-over") · [what cleanup keeps](files/projectctl.py#L1728 "§doc projects.cleanup") · [updates and rollback](files/projectctl.py#L1769 "§doc projects.update"); [the log helper](files/project-logs.py#L5 "§doc projects.logs"); [host-wide Podman settings](templates/containers-hardening.conf.j2#L3 "§doc projects.containers-conf"); [a rootless dockerd's unit](templates/dockerd-user.service.j2#L8 "§doc projects.dockerd-unit")
-- **Elsewhere:** [the firewall rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules") (firewall role), [project-admins' sudo](../users/templates/sudoers_admins.j2#L119 "§doc users.sudo-projects") (users role), [the projects' audit rules](../auditd/templates/audit.rules.j2#L548 "§doc auditd.rules-projects") (auditd role).
+- **Elsewhere:** [the firewall rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules") (firewall role), [project-admins' sudo](../users/templates/sudoers_admins.j2#L138 "§doc users.sudo-projects") (users role), [the projects' audit rules](../auditd/templates/audit.rules.j2#L548 "§doc auditd.rules-projects") (auditd role).
 
 | Distribution | Podman | docker-compose (Podman) | Docker (with Compose) |
 |---|---|---|---|

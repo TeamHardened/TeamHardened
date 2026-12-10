@@ -32,10 +32,31 @@ Recording typed input is also what a keylogger does, but it has nothing else in 
 
 - **It covers only sessions on this server,** which admins use to act with root's power.
 - **It is announced:** every admin is told at each login while it is on.
-- **It skips passwords:** input typed with echo off, such as a password at a prompt, is never recorded.
+- **It skips hidden input:** what is typed with echo off on the admin's own terminal, such as sudo's password, is never recorded. A program run through sudo is the exception: sudo relays keys to it through a terminal of its own, in raw mode, so its hidden prompts are recorded (`sudo passwd`, a database client asking for a password). Put secrets in place with `put-secret`, which sudo runs on the admin's own terminal.
 - **Only superusers can read it,** through `sudo`, plus the remote log collector when there is one.
 
 Its purpose is accountability: a change to the server can be traced to the person who made it, and the use of a stolen account can be reconstructed afterwards. Before turning it on, tell your admins, and check whether your employment contracts or local law require their consent.
+
+A secret that ends up in these records is not redacted from them: it is replaced ([below](#a-secret-that-was-seen-is-replaced)).
+
+### A secret that was seen is replaced
+
+A password, an API key or a token is only safe while nobody but its users has seen it. Once it has been seen where it should not be, it is **exposed**, and the only fix is to replace it with a new one. Some ways that happens:
+
+- **Typed where it is recorded:** on a command line (`mysql -pSECRET`, `curl -H "Authorization: …"`), which the audit log keeps with every command run as root, or into an editor while [session logging](#session-logging) records typed input.
+- **Written down in the clear:** in a chat, a ticket, an email, a wiki page, a spreadsheet or a plain-text list of passwords, or in a commit, even one reverted later.
+- **Seen or copied:** on a shared screen or a screenshot, in a backup kept somewhere else, by someone who has since left.
+
+Deleting it afterwards does not undo any of these. Logs are copied off the server as they are written, to the remote collector, and kept in backups and in the system journal, which cannot be edited. Chats and email have their own archives. Nobody can tell who read it in the meantime. Hiding a secret only hides that it is exposed. Replacing it makes the old one worthless wherever it went. So:
+
+1. **Make a new one.** Generate it, so that nobody has to type or read it (`put-secret --generate`, or a password manager's generator).
+2. **Put it everywhere the old one was used:** the file the application reads, and the other end, such as the database user, or the service that issued the key.
+3. **Restart what reads it,** then **revoke the old one** where the issuer allows it (an API key, a token), and check that nothing still uses it.
+4. **Look at what it protected** for use you cannot explain, from the time it was exposed.
+
+Exposing a secret by mistake happens to everyone; say so straight away rather than tidying it away, so that it is replaced while that is still cheap. The same applies to this playbook's own secrets in the vault (`secrets.yml`): replace an exposed one at its issuer, then with `ansible-vault edit`, and run the playbook.
+
+To keep a secret from being exposed in the first place, never put it on a command line, and type it only at a prompt that does not show it. [`put-secret`](files/put-secret.py#L4 "§doc users.put-secret") does both: it puts a secret into a file, or into one `NAME=` line of a `.env` file, from a hidden prompt, a pipe from a password manager, or a new random one that nobody sees. Its prompt does not echo what is typed, and sudo runs it on the admin's own terminal, not one of sudo's, with its session recording off, so neither kind of session logging records the secret. It refuses the value it is replacing, because an exposed secret is only safe again once a new one replaces it.
 
 ### Two kinds of administrator
 
@@ -82,9 +103,10 @@ A host marked `unsafe_dev_server=true` in the inventory relaxes this for project
 | A demoted admin keeping old access | [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups"): groups the role no longer grants are removed |
 | A departed admin still able to log in | [suspension](tasks/main.yml#L395 "§doc users.suspension"): shell, password, keys and groups revoked in one run |
 | A UID reused, handing over someone's files | [UIDs checked present and unique](tasks/main.yml#L51 "§doc users.validate"); suspended accounts are kept, never deleted |
-| A project-admin escalating to root | [narrowly scoped sudo](templates/sudoers_admins.j2#L119 "§doc users.sudo-projects"), [one group per project](tasks/main.yml#L184 "§doc users.project-groups"), compose files owned by root and [immutable](../projects/tasks/lock.yml#L2 "§doc projects.lock") |
+| A project-admin escalating to root | [narrowly scoped sudo](templates/sudoers_admins.j2#L138 "§doc users.sudo-projects"), [one group per project](tasks/main.yml#L184 "§doc users.project-groups"), compose files owned by root and [immutable](../projects/tasks/lock.yml#L2 "§doc projects.lock") |
 | A sudo password known to someone other than its admin | accounts are created without one; [each superuser sets their own first one](templates/set-first-password.j2#L6 "§doc users.first-password"), checked against the password policy and never I/O-logged |
 | The cloud image's own account staying root without a password | [cloud-init's grant removed](tasks/image_account_sudo.yml#L11 "§doc users.image-sudo") at the end of every run, once the run no longer needs it |
+| A secret recorded or written down where it should not be | [replaced, not hidden](#a-secret-that-was-seen-is-replaced): [put-secret](files/put-secret.py#L4 "§doc users.put-secret") puts a new one in place without showing or recording it |
 | A sudoers typo locking every admin out | the fragment is [validated with visudo](tasks/main.yml#L569 "§doc users.sudoers-deploy") before it replaces the old one |
 
 ### Security measures in detail
@@ -211,7 +233,7 @@ A superuser controls everything on every runtime. What a project-admin may do wi
 <details>
 <summary><strong>Compose hosts</strong> (Podman or Docker) — full control of their project's own engine, nothing else</summary>
 
-Each project runs as its own unprivileged account, `ct-<project>`, on rootless Podman or its own rootless Docker daemon, so giving a project-admin that account's engine reaches that project and nothing else: no root, no other project. [Their sudo rules](templates/sudoers_admins.j2#L119 "§doc users.sudo-projects") allow `sudo -u ct-<project> podman …` (or `docker …`, as the host's engine is: ps, exec, inspect, volumes, and on Podman secrets), starting, stopping and restarting the project's unit, `sudo project-logs <project>` for its logs, `sudo projectctl update <project>` to apply the project's newest commit and images at once instead of at the next timer run (with the same checks, backup and rollback; only where `update_enabled` is on), and, for a project behind the WAF, `sudo waf-log <project>` for what the WAF blocked on its sites and by which rule. `systemctl status` works without sudo; it is deliberately not granted with it, because as root its pager can open a root shell. Only superusers are in the `docker` group, which matters only where a root Docker daemon runs.
+Each project runs as its own unprivileged account, `ct-<project>`, on rootless Podman or its own rootless Docker daemon, so giving a project-admin that account's engine reaches that project and nothing else: no root, no other project. [Their sudo rules](templates/sudoers_admins.j2#L138 "§doc users.sudo-projects") allow `sudo -u ct-<project> podman …` (or `docker …`, as the host's engine is: ps, exec, inspect, volumes, and on Podman secrets), starting, stopping and restarting the project's unit, `sudo project-logs <project>` for its logs, `sudo projectctl update <project>` to apply the project's newest commit and images at once instead of at the next timer run (with the same checks, backup and rollback; only where `update_enabled` is on), and, for a project behind the WAF, `sudo waf-log <project>` for what the WAF blocked on its sites and by which rule. `systemctl status` works without sudo; it is deliberately not granted with it, because as root its pager can open a root shell. Only superusers are in the `docker` group, which matters only where a root Docker daemon runs.
 
 </details>
 
@@ -295,7 +317,22 @@ The new admin is emailed how to finish: within the ssh role's [enrollment window
 
 ### A command guide at login
 
-Every interactive login of an admin prints a reminder of the guide, after the admin's projects if they manage any: `Projects you manage here: webtest (active).` and `Commands and tips for this server (logs, the WAF, bans, alerts): project-help`. [`project-help`](templates/project-help.j2#L4 "§doc users.project-help") prints a short guide: for that person's own projects (a superuser's: every project), with the host's engine, each project's state and whether they may apply its updates on demand, then the commands for logs, restarts, updates, the project's engine and its files; for projects behind the WAF what it does, how it is hardened here, each site's own WAF settings, and what to do when someone sees "403 Forbidden" (`waf-log --request` with the page's Request ID, `waf-unban`, and how a false positive is fixed); a few for the host itself (`sudo -l`, `systemctl --failed`, disk and memory); for a superuser the server's everyday commands (the latest alerts and their reports, SSH and WAF bans, the firewall, an AIDE check and accepting a change, the mail queue, where DNS goes, admins' TOTP, renewing a sudo password, today's root commands), each listed only where its tool is installed; and where this playbook's documentation is. It runs unprivileged and asks sudo only with `-l`, which runs nothing. Logins without a terminal (scp, sftp, a command over ssh) print nothing, so their output stays clean.
+Every interactive login of an admin prints a reminder of the guide, after the admin's projects if they manage any: `Projects you manage here: webtest (active).` and `Commands and tips for this server (logs, the WAF, bans, alerts): project-help`. [`project-help`](templates/project-help.j2#L4 "§doc users.project-help") prints a short guide: for that person's own projects (a superuser's: every project), with the host's engine, each project's state and whether they may apply its updates on demand, then the commands for logs, restarts, updates, the project's engine and its files; how to replace a secret without showing it (`put-secret`); for projects behind the WAF what it does, how it is hardened here, each site's own WAF settings, and what to do when someone sees "403 Forbidden" (`waf-log --request` with the page's Request ID, `waf-unban`, and how a false positive is fixed); a few for the host itself (`sudo -l`, `systemctl --failed`, disk and memory); for a superuser the server's everyday commands (the latest alerts and their reports, SSH and WAF bans, the firewall, an AIDE check and accepting a change, the mail queue, where DNS goes, admins' TOTP, renewing a sudo password, today's root commands), each listed only where its tool is installed; and where this playbook's documentation is. It runs unprivileged and asks sudo only with `-l`, which runs nothing. Logins without a terminal (scp, sftp, a command over ssh) print nothing, so their output stays clean.
+
+### Putting a secret in place
+
+A project's secrets belong in its entry's `secrets` list, not in its checkout, which other accounts on the host can read. The projects role makes each one at random; to use a value of your own instead (a mail provider's password, an API key), or to replace one that was exposed, put it in place as the project's account ([projects](../projects/README.md#generated-secrets)):
+
+```bash
+sudo -u ct-blog put-secret /var/lib/project-accounts/ct-blog/project-secrets/smtp_password             # typed at a hidden prompt, twice
+pass show mail/blog | sudo -u ct-blog put-secret /var/lib/project-accounts/ct-blog/project-secrets/smtp_password   # from a password manager
+sudo -u ct-blog put-secret --generate /var/lib/project-accounts/ct-blog/project-secrets/session_key     # a new random one, never shown
+sudo systemctl restart project-blog.service
+```
+
+Elsewhere on the host, a superuser does the same with `sudo put-secret FILE`, or `sudo put-secret FILE NAME` for one line of an environment file, such as a systemd unit's `EnvironmentFile`.
+
+Without `NAME`, the whole file becomes the secret, written with no newline at the end, as the generated ones are. With it, the line becomes `NAME='value'`: Compose and systemd read single-quoted values literally, so a `$` in the secret is not taken for a variable. The file is rewritten in place, so it keeps its owner, mode and SELinux label; a new file is created with mode 0600. Never give the secret itself as an argument: put-secret refuses extra arguments and says why.
 
 ### A forgotten sudo password
 
@@ -334,9 +371,10 @@ This role is tagged `bootstrap` and runs second, after `base` and before `ssh`: 
 ## Where it lives in the code
 
 - **Settings you change:** [admin_users and its fields](../common/defaults/main/users.yml#L6 "§doc users.admin-users"), [the escape hatches and preserved groups](defaults/main.yml#L10 "§doc users.settings"), `project_admins` on each `projects` entry, and `unsafe_dev_server` in the inventory.
-- **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L164 "§doc users.dev-server") · [one group per project](tasks/main.yml#L184 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L339 "§doc users.keys") · [suspension](tasks/main.yml#L395 "§doc users.suspension") · [root password locked](tasks/main.yml#L441 "§doc users.root-lock") · [classic sudo, not sudo-rs](tasks/main.yml#L473 "§doc users.classic-sudo") · [sudoers, validated](tasks/main.yml#L569 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L631 "§doc users.notifications") · [shell profile](tasks/main.yml#L660 "§doc users.profile") · [new passwords after the rules change](tasks/renew_passwords.yml#L11 "§doc users.renew") and [the image account's sudo removed](tasks/image_account_sudo.yml#L11 "§doc users.image-sudo"), both run last by [playbook.yml](../../playbook.yml)
-- **sudo**, `templates/sudoers_admins.j2`: [where sudo finds the helpers](templates/sudoers_admins.j2#L24 "§doc users.secure-path") · [superusers and the session record](templates/sudoers_admins.j2#L37 "§doc users.sudo-superusers") · [project-admins](templates/sudoers_admins.j2#L119 "§doc users.sudo-projects")
-- **The dev-server banner**, [templates/admin_profile.j2](templates/admin_profile.j2#L81 "§doc users.dev-banner")
+- **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L164 "§doc users.dev-server") · [one group per project](tasks/main.yml#L184 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L339 "§doc users.keys") · [suspension](tasks/main.yml#L395 "§doc users.suspension") · [root password locked](tasks/main.yml#L441 "§doc users.root-lock") · [classic sudo, not sudo-rs](tasks/main.yml#L473 "§doc users.classic-sudo") · [sudoers, validated](tasks/main.yml#L569 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L643 "§doc users.notifications") · [shell profile](tasks/main.yml#L672 "§doc users.profile") · [new passwords after the rules change](tasks/renew_passwords.yml#L11 "§doc users.renew") and [the image account's sudo removed](tasks/image_account_sudo.yml#L11 "§doc users.image-sudo"), both run last by [playbook.yml](../../playbook.yml)
+- **put-secret**: [the helper](files/put-secret.py#L4 "§doc users.put-secret") · [installed](tasks/main.yml#L601 "§doc users.put-secret-task") · [in the guide](templates/project-help.j2#L240 "§doc users.help-secrets")
+- **sudo**, `templates/sudoers_admins.j2`: [where sudo finds the helpers](templates/sudoers_admins.j2#L24 "§doc users.secure-path") · [superusers and the session record](templates/sudoers_admins.j2#L37 "§doc users.sudo-superusers") · [project-admins](templates/sudoers_admins.j2#L138 "§doc users.sudo-projects")
+- **The dev-server banner**, [templates/admin_profile.j2](templates/admin_profile.j2#L82 "§doc users.dev-banner")
 
 ## Trade-offs
 

@@ -52,7 +52,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 | Alerts read or deleted on the compromised host | [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local"): every message goes to [the provider](templates/main.cf.j2#L94 "§doc mail.relay") |
 | A mail port for attackers to connect to | [every listener disabled](tasks/main.yml#L223 "§doc mail.master-cf"), [loopback only](templates/main.cf.j2#L31 "§doc mail.no-listener") as a second line |
 | The SMTP password intercepted on the way to the provider | [TLS with a verified certificate](templates/main.cf.j2#L109 "§doc mail.tls") |
-| The SMTP password read from disk or from Ansible output | [root-only credential files](tasks/main.yml#L267 "§doc mail.credentials"), [kept in the vault](../../vault/secrets.yml.example#L20 "§doc mail.vault") |
+| The SMTP password read from disk or from Ansible output | [root-only credential files](tasks/main.yml#L267 "§doc mail.credentials"), [kept in the vault](../../vault/secrets.yml.example#L28 "§doc mail.vault") |
 | Alerts lost during a provider outage | [a week-long disk queue](templates/main.cf.j2#L179 "§doc mail.queue") |
 | Alerts rejected or filed as spam | [senders rewritten](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map") to your address |
 | Mail to root never read | [redirected to the alert addresses](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map") |
@@ -101,7 +101,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > The App Password (or Proton Bridge password) comes from the vault and is written to `/etc/postfix/sasl_passwd` and its compiled map, both owned by root with mode `0600`, without being logged. Postfix reads the map as root before it drops privileges. Anonymous login is never offered. An App Password can only send mail: if one leaks, revoke it at the provider and put a new one in the vault; your account password is not exposed.
 >
-> **In the code:** [the credential files](tasks/main.yml#L267 "§doc mail.credentials"), [authentication](templates/main.cf.j2#L161 "§doc mail.sasl"), [the vault entries](../../vault/secrets.yml.example#L20 "§doc mail.vault").
+> **In the code:** [the credential files](tasks/main.yml#L267 "§doc mail.credentials"), [authentication](templates/main.cf.j2#L161 "§doc mail.sasl"), [the vault entries](../../vault/secrets.yml.example#L28 "§doc mail.vault").
 
 </details>
 
@@ -210,7 +210,7 @@ These commands only read, apart from the last two, which send one test message e
 
 ### Choosing a provider
 
-Set [`mail_relay_provider`](../common/defaults/main/mail.yml#L5 "§doc mail.provider-setting") and `alert_email_from`, and put the account's credentials in [`vault_mail_relay_smtp_user`](../../vault/secrets.yml.example#L20 "§doc mail.vault") and `vault_mail_relay_smtp_password`. `alert_email_from` must be the account's address or an alias the provider lets you send as.
+Set [`mail_relay_provider`](../common/defaults/main/mail.yml#L5 "§doc mail.provider-setting") and `alert_email_from`, and put the account's credentials in [`vault_mail_relay_smtp_user`](../../vault/secrets.yml.example#L28 "§doc mail.vault") and `vault_mail_relay_smtp_password`. `alert_email_from` must be the account's address or an alias the provider lets you send as.
 
 | Provider | Value | Password to use |
 |---|---|---|
@@ -279,7 +279,7 @@ Put the version and the two hashes in [the pins](../common/defaults/main/updates
 
 ## Where it lives in the code
 
-- **Settings you change:** [provider and sender](../common/defaults/main/mail.yml#L5 "§doc mail.provider-setting") (shared, `roles/common`), [the relay's settings](defaults/main.yml#L11 "§doc mail.settings"), [`postfix_main_cf`](defaults/main.yml#L35 "§doc mail.main-cf") ([checked](tasks/main.yml#L71 "§doc mail.main-cf-checks")) and [the Bridge pins](../common/defaults/main/updates.yml#L169 "§doc mail.bridge-pins"), [the credentials](../../vault/secrets.yml.example#L20 "§doc mail.vault") (`secrets.yml`).
+- **Settings you change:** [provider and sender](../common/defaults/main/mail.yml#L5 "§doc mail.provider-setting") (shared, `roles/common`), [the relay's settings](defaults/main.yml#L11 "§doc mail.settings"), [`postfix_main_cf`](defaults/main.yml#L35 "§doc mail.main-cf") ([checked](tasks/main.yml#L71 "§doc mail.main-cf-checks")) and [the Bridge pins](../common/defaults/main/updates.yml#L169 "§doc mail.bridge-pins"), [the credentials](../../vault/secrets.yml.example#L28 "§doc mail.vault") (`secrets.yml`).
 - **Postfix**, `templates/main.cf.j2`: [identity](templates/main.cf.j2#L19 "§doc mail.identity") · [no listener](templates/main.cf.j2#L31 "§doc mail.no-listener") · [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local") · [address rewriting](templates/main.cf.j2#L74 "§doc mail.rewrite") · [the relay](templates/main.cf.j2#L94 "§doc mail.relay") · [TLS](templates/main.cf.j2#L109 "§doc mail.tls") · [authentication](templates/main.cf.j2#L161 "§doc mail.sasl") · [the queue](templates/main.cf.j2#L179 "§doc mail.queue"); the maps: [recipients](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map") · [senders](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map")
 - **The tasks**, `tasks/main.yml`: [settings checked](tasks/main.yml#L50 "§doc mail.validate") · [every listener disabled](tasks/main.yml#L223 "§doc mail.master-cf") · [credentials](tasks/main.yml#L267 "§doc mail.credentials") · [configuration checked](tasks/main.yml#L305 "§doc mail.check") · [test email](tasks/main.yml#L359 "§doc mail.test-email")
 - **The Bridge**, `tasks/protonmail_bridge.yml`: [overview](tasks/protonmail_bridge.yml#L2 "§doc mail.bridge") · [which version](tasks/protonmail_bridge.yml#L97 "§doc mail.bridge-version") · [the key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key") · [the signature](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature"); [the pinned fingerprint](vars/main.yml#L121 "§doc mail.bridge-fingerprint") in `vars/main.yml`.

@@ -34,9 +34,14 @@ ssh_port: "{{ ansible_port | default(22) }}"
 # The commands themselves are recorded whatever this says: the auditd role
 # logs every program an admin runs as root, under their name. Turn this on
 # when you also need what was typed inside a root shell or an editor (the
-# shell's own commands such as cd or export, the lines changed in vi). It
-# never records input typed with echo off, so passwords at a prompt stay
-# out; a secret typed or pasted where it shows on screen is recorded.
+# shell's own commands such as cd or export, the lines changed in vi).
+# Input typed with echo off on the admin's own terminal (sudo's password, a
+# prompt that hides what is typed) is left out. A program run through sudo
+# reads keys through a terminal of sudo's, in raw mode, so what is typed
+# into it is recorded even at a hidden prompt (sudo passwd, a database
+# client asking for a password): put secrets in place with put-secret,
+# which sudo runs on the admin's own terminal. A secret typed or pasted
+# where it shows on screen is recorded too.
 #
 # Read by the ssh role (the PAM stacks of sshd and the console login) and
 # the users role (the notice at login).

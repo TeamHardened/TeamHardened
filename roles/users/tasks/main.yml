@@ -598,6 +598,18 @@
   loop_control:
     label: "{{ item.dest }}"
 
+# §doc users.put-secret-task — put-secret, for every admin
+# Every admin may run it as themselves (a project's .env they may write);
+# superusers through sudo, project-admins as their project's account
+# (sudoers_admins.j2). It is static, so it is copied, not templated.
+- name: Install put-secret (puts a secret in a file without showing or recording it)
+  ansible.builtin.copy:
+    src: put-secret.py
+    dest: /usr/local/bin/put-secret
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Read which superusers have a password
   ansible.builtin.getent:
     database: shadow

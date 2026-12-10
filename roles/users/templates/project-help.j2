@@ -237,6 +237,26 @@ printf '  %sThe Compose file is read-only here: change it in the repository.%s\n
 
 fi  # projects
 
+{# §doc users.help-secrets — Secrets in the guide #}
+h "Secrets: never type one where it shows"
+t "A secret typed on a command line or into an editor, pasted in a chat, a"
+t "ticket or a list, or seen on a screen is exposed: hiding it afterwards"
+t "does not help, as copies remain. Replace it with a new one, then restart"
+t "what uses it. put-secret takes it at a hidden prompt, from a pipe, or makes"
+t "one (--generate), and keeps it out of every log."
+if [ -n "${P:-}" ]; then
+    SECRETS="{{ projects_accounts_home | default('/var/lib/project-accounts') }}/ct-$P/{{ projects_secrets_subdir | default('project-secrets') }}"
+    t "Your project's secrets (its secrets: list), as its own account:"
+    x "sudo -u ct-$P put-secret $SECRETS/NAME"
+    x "sudo -u ct-$P put-secret --generate $SECRETS/NAME"
+    x "PASSWORD-TOOL | sudo -u ct-$P put-secret $SECRETS/NAME"
+    t "Give the application the same value too if it keeps its own copy (a"
+    t "database user's password), then: sudo systemctl restart project-$P.service"
+fi
+if [ "$SUPERUSER" = yes ]; then
+    c "sudo put-secret FILE [NAME]" "a file of root's: all of it, or its NAME= line"
+fi
+
 h "The host"
 c "sudo -l" "everything sudo lets you run"
 c "systemctl --failed" "units that have failed"

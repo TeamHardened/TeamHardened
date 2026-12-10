@@ -74,6 +74,25 @@ Defaults:%{{ users_sudo_group }}    !targetpw
 Cmnd_Alias USERS_FIRST_PASSWORD = /usr/local/sbin/set-first-password "", /usr/local/sbin/set-first-password --check, /usr/local/sbin/set-first-password --renewed
 Defaults!USERS_FIRST_PASSWORD    !log_input, !log_output
 %{{ users_sudo_group }}    ALL=(root) NOPASSWD: USERS_FIRST_PASSWORD
+
+# put-secret reads a secret at a prompt that does not echo it (or from a
+# pipe) and writes it to a file. Run through sudo, it must read the admin's
+# own terminal, not one of sudo's:
+#   - use_pty (sudo's default, and forced by log_input/log_output) runs a
+#     command in a terminal of sudo's and relays the admin's keystrokes to
+#     it. sudo reads them in raw mode, where the kernel cannot see that the
+#     prompt hides them, so session input logging would record the secret
+#     (tested: it did). On the admin's own terminal, the prompt switches
+#     echo off and the kernel leaves what is typed out of the record.
+#   - sudo's session recording would keep what is typed, and is pointless
+#     here: the output says nothing secret.
+# The terminal of sudo's protects the admin's terminal from the command run
+# (it cannot push keystrokes into it); put-secret is this playbook's own,
+# runs nothing else, and reads only the prompt. For every admin and
+# whichever account it runs as (root for superusers, a project's own
+# account for its project-admins, below). It grants nothing by itself.
+Cmnd_Alias USERS_PUT_SECRET = /usr/local/bin/put-secret
+Defaults!USERS_PUT_SECRET    !log_input, !log_output, !use_pty
 {% set _pa_names = users_project_admins | default([]) | map(attribute='name') | list -%}
 {% set _pa_seen = [] -%}
 {% for project in users_projects_with_admins | default([]) -%}
@@ -124,7 +143,9 @@ Defaults:{{ username }}    iolog_dir=/var/log/sudo-io/%{user}
     other project). #}
 
 # `sudo -u ct-<project> {{ projects_engine | default('podman') }} ...` (ps, exec, inspect, ...)
-# for assigned projects, starting/stopping the project unit,
+# for assigned projects, `sudo -u ct-<project> put-secret ...` to replace
+# one of the project's generated secrets (a file the account already owns,
+# and could change through its engine anyway), starting/stopping the project unit,
 # `sudo project-logs <project>` for its container logs (they are in
 # the system journal; the helper shows that project's entries only and
 # never starts a pager), and `sudo projectctl update <project>` to apply
@@ -138,7 +159,7 @@ Defaults:{{ username }}    iolog_dir=/var/log/sudo-io/%{user}
 {% for project in users_projects_with_admins | default([]) -%}
 {%   for username in project.project_admins | default([]) -%}
 {%     if username in _pa_names %}
-{{ username }}    ALL=(ct-{{ project.name }}) NOPASSWD: /usr/bin/{{ projects_engine | default('podman') }}
+{{ username }}    ALL=(ct-{{ project.name }}) NOPASSWD: /usr/bin/{{ projects_engine | default('podman') }}, USERS_PUT_SECRET
 {{ username }}    ALL=(root) NOPASSWD: /usr/bin/systemctl start project-{{ project.name }}.service, /usr/bin/systemctl stop project-{{ project.name }}.service, /usr/bin/systemctl restart project-{{ project.name }}.service, /usr/local/sbin/project-logs {{ project.name }}, /usr/local/sbin/project-logs {{ project.name }} *
 {%       if project.update_enabled | default(true) | bool %}
 {{ username }}    ALL=(root) NOPASSWD: /usr/local/sbin/projectctl update {{ project.name }}

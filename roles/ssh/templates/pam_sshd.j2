@@ -143,7 +143,10 @@ auth    required    pam_deny.so
 # syslog). enable=*: every account that logs in here; only the admin group
 # can (AllowGroups), and a session with no terminal (Ansible's) records
 # nothing. Not log_passwd: input typed with echo off (a password prompt) is
-# left out. "required", as pam_loginuid: a session that cannot be recorded
+# left out, but only where the kernel sees it: a program run through sudo
+# reads through a terminal of sudo's, in raw mode, so its hidden prompts
+# are recorded (put-secret is exempt, sudoers_admins.j2). "required", as
+# pam_loginuid: a session that cannot be recorded
 # is refused rather than let in unrecorded.
 {% endif %}
 {% if ansible_facts.os_family == 'Debian' %}

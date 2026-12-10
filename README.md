@@ -432,6 +432,7 @@ If you are new to server administration or security, this section introduces the
 > - **Containers:** on Compose hosts each project is [its own unprivileged account](roles/projects/README.md#separate-accounts), on either engine, so even a container escape gains no root; containers run with no-new-privileges in [projects](roles/projects/README.md#verified-images) and on [a root Docker daemon](roles/docker/README.md#docker-daemon-hardening) alike, and [container egress restriction](roles/firewall/README.md#container-egress-restriction) limits what destinations each container can reach.
 > - **System processes:** [ptrace scope restriction](roles/base/README.md#ptrace-scope-restriction) stops processes inspecting each other's memory; [unprivileged eBPF is disabled](roles/base/README.md#unprivileged-ebpf-disabled).
 > - **Audit controls:** [session logging](roles/users/README.md#session-logging) records every command run as root under the admin's own name, and optionally what they typed and saw.
+> - **Secrets:** one that was exposed (typed where it is recorded, written in a list, pasted in a chat) is [replaced, not hidden](roles/users/README.md#a-secret-that-was-seen-is-replaced); `put-secret` puts the new one in place without showing or recording it.
 >
 > The operational cost is that access must be granted explicitly rather than existing implicitly — more configuration up front, dramatically less damage when (not if) something is compromised.
 

@@ -882,6 +882,43 @@
           {{ first_password_log.stdout_lines }}, alerts {{ first_password_alert.stdout }}.
 
     # -------------------------------------------------------------------------
+    # put-secret (users role): a secret put in a file without being shown or
+    # given as an argument; the value it replaces refused; and sudo finds the
+    # helpers in /usr/local by name (secure_path), on every distribution.
+    # -------------------------------------------------------------------------
+
+    - name: Put secrets in place with put-secret, as an admin
+      ansible.builtin.shell: |
+        d=$(su - testadmin -c 'mktemp -d')
+        su - testadmin -c "put-secret --generate $d/pw" > /dev/null; echo "generate=$?"
+        echo "file=$(stat -c '%a %s' "$d/pw")"
+        su - testadmin -c "printf '%s\n' 'n3w\$ecret' | put-secret $d/app.env DB_PASS" > /dev/null; echo "env=$?"
+        echo "line=$(cat "$d/app.env")"
+        su - testadmin -c "printf '%s\n' 'n3w\$ecret' | put-secret $d/app.env DB_PASS" > /dev/null 2>&1; echo "same=$?"
+        su - testadmin -c "put-secret $d/pw hunter2" > /dev/null 2>&1; echo "argument=$?"
+        echo "byname=$(su - testadmin -c 'sudo -n set-first-password --check' 2>&1)"
+        rm -rf "$d"
+      register: put_secret
+      changed_when: false
+
+    - name: Assert put-secret writes, refuses the old value and arguments, and sudo finds helpers by name
+      ansible.builtin.assert:
+        that:
+          - put_secret.stdout_lines[0] == 'generate=0'
+          - put_secret.stdout_lines[1] == 'file=600 40'
+          - put_secret.stdout_lines[2] == 'env=0'
+          - put_secret.stdout_lines[3] == "line=DB_PASS='n3w$ecret'"
+          - put_secret.stdout_lines[4] == 'same=1'
+          - put_secret.stdout_lines[5] == 'argument=1'
+          - put_secret.stdout_lines[6] == 'byname=set'
+        fail_msg: >-
+          Expected a generated secret of 40 characters in a new 0600 file; a
+          piped value written as NAME='value' with its $ kept; the same value
+          again refused; a value given as an argument refused; and
+          `sudo set-first-password --check` found in /usr/local/sbin by name
+          (secure_path). Got {{ put_secret.stdout_lines }}.
+
+    # -------------------------------------------------------------------------
     # TOTP at the console (console_totp_enabled, ssh role): login(1), as on a
     # provider's web console, asks for the password, then the TOTP code; a
     # wrong code is refused.

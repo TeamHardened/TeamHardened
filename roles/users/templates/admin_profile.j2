@@ -44,8 +44,9 @@ if id -Gn 2>/dev/null | grep -qw "{{ admin_group }}"; then
         *i*)
             if [ -t 1 ]; then
 {%   if ssh_session_input_logging_enabled | bool %}
-                printf 'Session logging: what you type here, sudo included, is recorded in the audit log\n'
-                printf '(not passwords at a prompt). Only superusers can read it, with sudo.\n'
+                printf 'Session logging: what you type here, sudo included, is recorded in the audit log;\n'
+                printf 'hidden input is not, except in programs run through sudo: put secrets in place\n'
+                printf 'with put-secret. Only superusers can read it, with sudo.\n'
 {%   endif %}
 {%   if users_sudo_session_logging_enabled | bool %}
                 printf 'Session logging: each sudo session is recorded in full, what you type and what\n'
