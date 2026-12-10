@@ -21,6 +21,18 @@
 # session is also recorded in full (typed in, shown out) under
 # /var/log/sudo-io/<username>/, for sudoreplay.
 
+{# §doc users.secure-path — Where sudo finds this host's helpers #}
+# The directories sudo searches for a command given without its path
+# (secure_path: never the caller's own PATH, which they control). Rocky,
+# AlmaLinux and openSUSE leave out /usr/local/sbin and /usr/local/bin,
+# where this playbook installs its helpers (project-logs, projectctl,
+# waf-log, put-secret, totp-enroll, ...), so `sudo project-logs blog` found
+# nothing there, matched no rule, and asked a project-admin for a password
+# they do not have. One list on every distribution, Debian's: both
+# directories are root's to write, like the system's own. This file is read
+# after the distribution's sudoers, so its value wins.
+Defaults    secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin{{ ':/snap/bin' if ansible_facts.distribution == 'Ubuntu' else '' }}"
+
 # =========================================================================
 {# §doc users.sudo-superusers — Superusers, and the I/O log #}
 # Superusers — full sudo via OS sudo group
