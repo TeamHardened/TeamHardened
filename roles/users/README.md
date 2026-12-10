@@ -201,9 +201,9 @@ The measures are applied in the order listed. Expand each to read what it does a
 > - Scoped sudo limited to starting, stopping and restarting their assigned project services (`project-<name>`), reading their logs (`project-logs <name>`) and applying their project's newest commit now (`projectctl update <name>`), the same commands on Podman and Docker hosts
 > - Write access to `.env` and config files in their project directories
 > - Read-only access to `docker-compose.yml` (root-owned `0644` and immutable, so it cannot be deleted and replaced either; changed only through git)
-> - Per-project email alerts for service failures, CVE findings, and auto-update rollbacks (on Kubernetes, CVE findings in the namespace their project names)
+> - Email alerts for their own projects only: service failures, CVE findings in their containers, and auto-update rollbacks (on Kubernetes, CVE findings in the namespace their project names). The host's alerts (bans, intrusion detection, file integrity, the host's CVEs) go to superusers alone, so a project-admin has no `alert_level`: they would name other projects and accounts.
 >
-> Project-admins are **not** in the OS sudo group, **not** in the `projects` group, and **not** in the `docker` group. They cannot access other projects' directories or escalate to root. All scoped sudo commands are I/O-logged with the same auditability as superuser sessions.
+> Project-admins are **not** in the OS sudo group, **not** in the `projects` group, and **not** in the `docker` group. They cannot access other projects' directories or escalate to root. Every command they run as root is recorded under their name by the audit rules, as a superuser's is.
 >
 > What a project-admin may do with containers depends on the runtime: see [On your runtime](#on-your-runtime).
 

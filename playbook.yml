@@ -1032,14 +1032,28 @@
             admin_users: "{{ _updated_admin_users }}"
           when: _updated_admin_users is defined and _updated_admin_users | length > 0
 
-        # Validate that every active admin with an email address also has a
-        # recognised alert_level. Catches typos before the mail relay is configured.
+        # Validate that every active superuser with an email address also has
+        # a recognised alert_level. Catches typos before the mail relay is
+        # configured. A project-admin has none: they receive their own
+        # projects' alerts (service failures, update rollbacks, CVEs found in
+        # their containers), never the host's, which would tell them about
+        # projects and accounts they have no access to.
         - name: Validate alert_level for admin users with email configured
           ansible.builtin.assert:
-            that:
-              - item.alert_level is defined
-              - item.alert_level in ['security', 'all']
-            fail_msg: >-
+            that: >-
+              (item.role | default('superuser') == 'project-admin'
+               and item.alert_level is not defined)
+              or (item.role | default('superuser') != 'project-admin'
+                  and item.alert_level | default('') in ['security', 'all'])
+            fail_msg: "{{ _msg_project_admin if item.role | default('superuser') == 'project-admin' else _msg_superuser }}"
+          vars:
+            _msg_project_admin: >-
+              admin_users entry "{{ item.name }}" is a project-admin with
+              alert_level {{ item.alert_level | default(none) | to_json }}: remove it. A
+              project-admin receives the alerts of the projects that list them in
+              project_admins (service failures, update rollbacks, CVEs found in
+              their containers), and none of the host's.
+            _msg_superuser: >-
               admin_users entry "{{ item.name }}" has email configured but
               alert_level is {{ item.alert_level | default('(missing)') | to_json }}.
               Must be one of: security, all.
@@ -1069,6 +1083,10 @@
         # active admin_user. Role templates reference these instead of a hardcoded
         # alert_email variable in group_vars.
         #
+        # Superusers only: a project-admin has no alert_level (checked above),
+        # and receives its projects' alerts by name (notify-project-admins.sh,
+        # users role), none of the host's.
+        #
         #   alert_email     — security + all level recipients. Used by fail2ban,
         #                     AIDE, ClamAV, CVE scanner, and other security tools.
         #   alert_email_ops — all-level recipients only. Used by Logwatch digests,
@@ -1081,6 +1099,7 @@
                  | rejectattr('suspended', 'string')
                  | selectattr('email', 'defined')
                  | selectattr('email', 'string')
+                 | selectattr('alert_level', 'defined')
                  | selectattr('alert_level', 'in', ['security', 'all'])
                  | map(attribute='email')
                  | join(', ') }}
@@ -1089,6 +1108,7 @@
                  | rejectattr('suspended', 'string')
                  | selectattr('email', 'defined')
                  | selectattr('email', 'string')
+                 | selectattr('alert_level', 'defined')
                  | selectattr('alert_level', 'equalto', 'all')
                  | map(attribute='email')
                  | join(', ') }}

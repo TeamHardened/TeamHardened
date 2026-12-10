@@ -44,12 +44,17 @@
 #                   else; on Docker hosts no docker CLI (root-equivalent).
 #                   Must be listed in a project's project_admins to access it.
 #
-# alert_level — controls which alerts are sent to this admin's email address.
-#   Ignored when email is omitted.
+# alert_level — controls which of the host's alerts a superuser's email
+#   address receives. Required for a superuser with an email, ignored without.
 #     security  — security events: intrusion detection, malware, file-integrity
 #                 changes, fail2ban bans, CVE advisories
 #     all       — security events plus operational notices: package upgrade
 #                 reports, Docker update summaries, Logwatch digests
+#   A project-admin has none (the run stops if one is set): they receive the
+#   alerts of the projects that list them in project_admins (service
+#   failures, update rollbacks, CVEs found in their containers), and none of
+#   the host's, which would tell them about projects and accounts they have
+#   no access to.
 #
 # preserved_groups — optional list of extra groups this admin was added to
 #   outside the playbook (e.g. [systemd-journal]) that must survive playbook
@@ -93,8 +98,7 @@ admin_users: # ← CHANGE THIS
 #   comment: "Web Developer"
 #   added: "YYYY-MM-DD"
 #   suspended:
-#   email: "webdev@example.com"
-#   alert_level: security
+#   email: "webdev@example.com"          # this project-admin's projects' alerts
 #   ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... webdev@workstation"
 # - name: former-admin
 #   uid: 1003
