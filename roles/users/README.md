@@ -97,17 +97,20 @@ A host marked `unsafe_dev_server=true` in the inventory relaxes this for project
 
 | Threat | Mitigation in the code |
 |---|---|
-| A shared account hiding who did what | [named accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts"), and [every sudo session recorded](templates/sudoers_admins.j2#L37 "§doc users.sudo-superusers") |
-| Root reached without a record | [root password locked](tasks/main.yml#L441 "§doc users.root-lock"); root login over SSH refused by the [ssh](../ssh/README.md) role |
-| Stale keys (departed admins, leaked keys) | [exclusive authorized_keys](tasks/main.yml#L339 "§doc users.keys"): keys not in `admin_users` are removed on every run |
-| A demoted admin keeping old access | [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups"): groups the role no longer grants are removed |
-| A departed admin still able to log in | [suspension](tasks/main.yml#L395 "§doc users.suspension"): shell, password, keys and groups revoked in one run |
+| A shared account hiding who did what | [named accounts with fixed UIDs](tasks/main.yml#L350 "§doc users.accounts"), and [every sudo session recorded](templates/sudoers_admins.j2#L37 "§doc users.sudo-superusers") |
+| Root reached without a record | [root password locked](tasks/main.yml#L493 "§doc users.root-lock"); root login over SSH refused by the [ssh](../ssh/README.md) role |
+| Stale keys (departed admins, leaked keys) | [exclusive authorized_keys](tasks/main.yml#L391 "§doc users.keys"): keys not in `admin_users` are removed on every run |
+| A demoted admin keeping old access | [exact group membership](tasks/main.yml#L315 "§doc users.exact-groups"): groups the role no longer grants are removed |
+| A departed admin still able to log in | [suspension](tasks/main.yml#L447 "§doc users.suspension"): shell, password, keys and groups revoked in one run |
 | A UID reused, handing over someone's files | [UIDs checked present and unique](tasks/main.yml#L51 "§doc users.validate"); suspended accounts are kept, never deleted |
-| A project-admin escalating to root | [narrowly scoped sudo](templates/sudoers_admins.j2#L138 "§doc users.sudo-projects"), [one group per project](tasks/main.yml#L184 "§doc users.project-groups"), compose files owned by root and [immutable](../projects/tasks/lock.yml#L2 "§doc projects.lock") |
+| A project-admin escalating to root | [narrowly scoped sudo](templates/sudoers_admins.j2#L138 "§doc users.sudo-projects"), [one group per project](tasks/main.yml#L221 "§doc users.project-groups"), compose files owned by root and [immutable](../projects/tasks/lock.yml#L2 "§doc projects.lock") |
 | A sudo password known to someone other than its admin | accounts are created without one; [each superuser sets their own first one](templates/set-first-password.j2#L6 "§doc users.first-password"), checked against the password policy and never I/O-logged |
 | The cloud image's own account staying root without a password | [cloud-init's grant removed](tasks/image_account_sudo.yml#L11 "§doc users.image-sudo") at the end of every run, once the run no longer needs it |
 | A secret recorded or written down where it should not be | [replaced, not hidden](#a-secret-that-was-seen-is-replaced): [put-secret](files/put-secret.py#L4 "§doc users.put-secret") puts a new one in place without showing or recording it |
-| A sudoers typo locking every admin out | the fragment is [validated with visudo](tasks/main.yml#L569 "§doc users.sudoers-deploy") before it replaces the old one |
+| A shell left open on an unattended workstation | [idle shells close](#idle-shells-close) after 15 minutes |
+| A project-admin who learned a superuser's password becoming them with su | [su only for superusers](tasks/main.yml#L154 "§doc users.su") |
+| An admin's files read by other accounts | [each admin's home for its owner only](tasks/main.yml#L367 "§doc users.home-mode") |
+| A sudoers typo locking every admin out | the fragment is [validated with visudo](tasks/main.yml#L621 "§doc users.sudoers-deploy") before it replaces the old one |
 
 ### Security measures in detail
 
@@ -131,7 +134,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Without exclusive key management, manually-added keys accumulate over time — ex-employees, temporary access grants, forgotten emergency keys. Ansible's `exclusive: true` on `authorized_key` tasks removes any key not present in the playbook before adding the current ones. Running the playbook after an employee leaves revokes their access within seconds, with no risk of missing a server they once touched.
 >
-> **Configurable:** [`users_unmanaged_keys_enabled`](defaults/main.yml#L10 "§doc users.settings") — 🚨 turning it on lets keys added outside the playbook, including a departed admin's, survive every run. **In the code:** [the task](tasks/main.yml#L339 "§doc users.keys").
+> **Configurable:** [`users_unmanaged_keys_enabled`](defaults/main.yml#L10 "§doc users.settings") — 🚨 turning it on lets keys added outside the playbook, including a departed admin's, survive every run. **In the code:** [the task](tasks/main.yml#L391 "§doc users.keys").
 
 </details>
 
@@ -153,7 +156,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A locked root password (`!` in `/etc/shadow`) means no password — not even a blank one — will authenticate as root via console, PAM, or any other mechanism that checks the password hash. All elevated operations must go through `sudo`, which logs the requesting user's name, the command run, and the timestamp. This creates an attributable audit trail even for root-level operations.
 >
-> **Configurable:** [`users_root_password_enabled`](defaults/main.yml#L10 "§doc users.settings") — 🚨 turning it on leaves whatever root password the image had as a way in that bypasses sudo's record. **In the code:** [the task](tasks/main.yml#L441 "§doc users.root-lock").
+> **Configurable:** [`users_root_password_enabled`](defaults/main.yml#L10 "§doc users.settings") — 🚨 turning it on leaves whatever root password the image had as a way in that bypasses sudo's record. **In the code:** [the task](tasks/main.yml#L493 "§doc users.root-lock").
 
 </details>
 
@@ -168,9 +171,9 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > **Full sudo sessions** are recorded by classic sudo (`log_input`, `log_output`) under `/var/log/sudo-io/<username>/`, and `sudoreplay` plays them back. Recordings add up: every Ansible run records a session for each task it runs as root. Every hour `sudo-io-trim` removes the oldest once they all pass `sudo_io_max_mb` (1024 MiB), and says so in the journal (`journalctl -u sudo-io-trim`).
 >
-> Ubuntu 26.04 ships sudo-rs (a rewrite of sudo in Rust) as its `sudo`. Its version lacks a setting the admins' sudo rules need (`runcwd`, from sudo-rs 0.2.14), and no version records full sessions, so the role switches such a host back to the classic sudo that Ubuntu installs beside it ([the task](tasks/main.yml#L473 "§doc users.classic-sudo")).
+> Ubuntu 26.04 ships sudo-rs (a rewrite of sudo in Rust) as its `sudo`. Its version lacks a setting the admins' sudo rules need (`runcwd`, from sudo-rs 0.2.14), and no version records full sessions, so the role switches such a host back to the classic sudo that Ubuntu installs beside it ([the task](tasks/main.yml#L525 "§doc users.classic-sudo")).
 >
-> **Configurable:** [`ssh_session_input_logging_enabled`](../common/defaults/main/ssh.yml#L23 "§doc ssh.session-input-setting") and [`users_sudo_session_logging_enabled`](defaults/main.yml#L10 "§doc users.settings"), both off by default, and `sudo_io_max_mb`. sudo access never depends on them. **In the code:** [the login step](../ssh/templates/pam_sshd.j2#L136 "§doc ssh.pam-tty-audit"), [at the console](../ssh/tasks/main.yml#L548 "§doc ssh.console-tty-audit"), [the notice at login](templates/admin_profile.j2#L39 "§doc users.session-notice"), [sudo's recording](templates/sudoers_admins.j2#L37 "§doc users.sudo-superusers"), [the trim](templates/sudo-io-trim.j2#L4 "§doc users.sudo-io-trim").
+> **Configurable:** [`ssh_session_input_logging_enabled`](../common/defaults/main/ssh.yml#L23 "§doc ssh.session-input-setting") and [`users_sudo_session_logging_enabled`](defaults/main.yml#L10 "§doc users.settings"), both off by default, and `sudo_io_max_mb`. sudo access never depends on them. **In the code:** [the login step](../ssh/templates/pam_sshd.j2#L136 "§doc ssh.pam-tty-audit"), [at the console](../ssh/tasks/main.yml#L548 "§doc ssh.console-tty-audit"), [the notice at login](templates/admin_profile.j2#L56 "§doc users.session-notice"), [sudo's recording](templates/sudoers_admins.j2#L37 "§doc users.sudo-superusers"), [the trim](templates/sudo-io-trim.j2#L4 "§doc users.sudo-io-trim").
 >
 > Read more: [pam_tty_audit 🡽](https://man7.org/linux/man-pages/man8/pam_tty_audit.8.html), [aureport 🡽](https://man7.org/linux/man-pages/man8/aureport.8.html), [sudoreplay 🡽](https://www.sudo.ws/docs/man/sudoreplay.man/)
 
@@ -183,7 +186,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > sudo asks superusers for their password, the speed bump against a stolen session. A password the playbook handed out would be known to whoever set it, so accounts are created without one. The one sudo rule a superuser can use without a password runs `/usr/local/sbin/set-first-password`, which changes only the caller's own account, only while it has no password at all, and only to one that meets the host's [password standard](../base/README.md#password-standards) (`pwscore`). sudo does not I/O-log it, since its input is the password. `set-sudo-password` shows the rules in plain words (written from the same settings as the check), says why a password was refused, and asks for another until one is accepted. The password is required, not offered: until a superuser has one, every SSH login (key + code) can only choose it, through the ssh role's forced first-login command, and sudo, Ansible as them, and every other command wait. A check that cannot run at all (a broken `pwquality.conf`) is reported as the server's fault, not the password's, and alerted to the security list. Later changes are `passwd`, which asks for the current one. Each first password raises a notice to the security list; every run lists superusers who have none yet, and their every login reminds them.
 >
-> **In the code:** [the helper](templates/set-first-password.j2#L6 "§doc users.first-password"), [the tasks](tasks/main.yml#L579 "§doc users.first-password-tasks").
+> **In the code:** [the helper](templates/set-first-password.j2#L6 "§doc users.first-password"), [the tasks](tasks/main.yml#L631 "§doc users.first-password-tasks").
 
 </details>
 
@@ -364,6 +367,10 @@ admin_users:
 
 Exact membership also removes a group you added by hand (`usermod -aG systemd-journal alice`) or that a package added. To keep one, list it in `users_preserved_groups` (for every admin) or in that admin's own `preserved_groups`. A listed group is only kept, never granted: add the admin to it once by hand. Groups the playbook grants by role are refused in these lists, because keeping them would undo a demotion.
 
+### Idle shells close
+
+A shell waiting at a prompt keeps every right its account has, root's after `sudo -i`, for whoever sits down at the workstation it was left open on. Every interactive login shell [closes itself](templates/admin_profile.j2#L8 "§doc users.idle-timeout") after 15 minutes without input (bash's `TMOUT`), root's and those in tmux or screen included; the shell cannot unset it. Change the time, or turn it off with 0, in [`users_shell_idle_timeout`](defaults/main.yml#L34 "§doc users.idle-timeout-setting"). Ansible's own connection runs no shell, so a long run is not cut off.
+
 ### Bootstrap safety
 
 This role is tagged `bootstrap` and runs second, after `base` and before `ssh`: the accounts, including Ansible's own, exist before the ssh role allows only admin-group members to log in. A first run logs in as the cloud image's own account, whose passwordless sudo (cloud-init's `/etc/sudoers.d/90-cloud-init-users`) it needs until its last task; then [it removes that grant](tasks/image_account_sudo.yml#L11 "§doc users.image-sudo"), and every later run removes it again if cloud-init wrote it back. Afterwards that account has no sudo: run the playbook as your own admin account.
@@ -371,10 +378,10 @@ This role is tagged `bootstrap` and runs second, after `base` and before `ssh`: 
 ## Where it lives in the code
 
 - **Settings you change:** [admin_users and its fields](../common/defaults/main/users.yml#L6 "§doc users.admin-users"), [the escape hatches and preserved groups](defaults/main.yml#L10 "§doc users.settings"), `project_admins` on each `projects` entry, and `unsafe_dev_server` in the inventory.
-- **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L164 "§doc users.dev-server") · [one group per project](tasks/main.yml#L184 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L278 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L313 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L339 "§doc users.keys") · [suspension](tasks/main.yml#L395 "§doc users.suspension") · [root password locked](tasks/main.yml#L441 "§doc users.root-lock") · [classic sudo, not sudo-rs](tasks/main.yml#L473 "§doc users.classic-sudo") · [sudoers, validated](tasks/main.yml#L569 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L643 "§doc users.notifications") · [shell profile](tasks/main.yml#L672 "§doc users.profile") · [new passwords after the rules change](tasks/renew_passwords.yml#L11 "§doc users.renew") and [the image account's sudo removed](tasks/image_account_sudo.yml#L11 "§doc users.image-sudo"), both run last by [playbook.yml](../../playbook.yml)
-- **put-secret**: [the helper](files/put-secret.py#L4 "§doc users.put-secret") · [installed](tasks/main.yml#L601 "§doc users.put-secret-task") · [in the guide](templates/project-help.j2#L240 "§doc users.help-secrets")
+- **The tasks**, `tasks/main.yml`: [checks on admin_users](tasks/main.yml#L51 "§doc users.validate") · [superusers and project-admins](tasks/main.yml#L123 "§doc users.roles") · [dev servers](tasks/main.yml#L201 "§doc users.dev-server") · [one group per project](tasks/main.yml#L221 "§doc users.project-groups") · [exact group membership](tasks/main.yml#L315 "§doc users.exact-groups") · [accounts with fixed UIDs](tasks/main.yml#L350 "§doc users.accounts") · [exclusive keys](tasks/main.yml#L391 "§doc users.keys") · [suspension](tasks/main.yml#L447 "§doc users.suspension") · [root password locked](tasks/main.yml#L493 "§doc users.root-lock") · [su for superusers](tasks/main.yml#L154 "§doc users.su") · [homes for their owner](tasks/main.yml#L367 "§doc users.home-mode") · [classic sudo, not sudo-rs](tasks/main.yml#L525 "§doc users.classic-sudo") · [sudoers, validated](tasks/main.yml#L621 "§doc users.sudoers-deploy") · [alerts for project-admins](tasks/main.yml#L695 "§doc users.notifications") · [shell profile](tasks/main.yml#L724 "§doc users.profile") · [new passwords after the rules change](tasks/renew_passwords.yml#L11 "§doc users.renew") and [the image account's sudo removed](tasks/image_account_sudo.yml#L11 "§doc users.image-sudo"), both run last by [playbook.yml](../../playbook.yml)
+- **put-secret**: [the helper](files/put-secret.py#L4 "§doc users.put-secret") · [installed](tasks/main.yml#L653 "§doc users.put-secret-task") · [in the guide](templates/project-help.j2#L240 "§doc users.help-secrets")
 - **sudo**, `templates/sudoers_admins.j2`: [where sudo finds the helpers](templates/sudoers_admins.j2#L24 "§doc users.secure-path") · [superusers and the session record](templates/sudoers_admins.j2#L37 "§doc users.sudo-superusers") · [project-admins](templates/sudoers_admins.j2#L138 "§doc users.sudo-projects")
-- **The dev-server banner**, [templates/admin_profile.j2](templates/admin_profile.j2#L82 "§doc users.dev-banner")
+- **The shell profile**, `templates/admin_profile.j2`: [idle shells close](templates/admin_profile.j2#L8 "§doc users.idle-timeout") · [the dev-server banner](templates/admin_profile.j2#L99 "§doc users.dev-banner")
 
 ## Trade-offs
 

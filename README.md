@@ -295,7 +295,7 @@ If you are new to server administration or security, this section introduces the
 >
 > The CIA Triad is the framework security professionals use to evaluate threats and prioritize defenses — every attack targets at least one of these properties, and every countermeasure protects at least one:
 >
-> - **Confidentiality** — information is accessible only to those authorized to see it. Enforced here through [secrets management](#secrets-management), [password authentication disabled](roles/ssh/README.md#password-authentication-disabled), [remote syslog over TLS](roles/logging/README.md#remote-syslog-over-tls), and [core dumps disabled](roles/base/README.md#core-dumps-disabled-three-layers).
+> - **Confidentiality** — information is accessible only to those authorized to see it. Enforced here through [secrets management](#secrets-management), [password authentication disabled](roles/ssh/README.md#password-authentication-disabled), [remote syslog over TLS](roles/logging/README.md#remote-syslog-over-tls), and [core dumps disabled](roles/base/README.md#core-dumps-disabled-four-layers).
 >
 > - **Integrity** — data has not been tampered with, and every change is attributable. [AIDE file integrity monitoring](roles/security_scanning/README.md#aide-cryptographic-file-integrity-monitoring) detects unauthorized changes to system files, [audit rule immutability](roles/auditd/README.md#audit-rule-immutability--e-2) protects the audit trail itself, and [exclusive authorized_keys management](roles/users/README.md#exclusive-authorized_keys-management) removes any SSH key the playbook did not place.
 >
@@ -365,7 +365,7 @@ If you are new to server administration or security, this section introduces the
 >
 > ![The layers an SSH connection meets](docs/diagrams/ssh-layers.svg)
 >
-> If any one of these layers fails (say, a bug in the TOTP implementation) the remaining seven still stand — redundancy is the point. The same principle runs through the whole system: [audit rule immutability](roles/auditd/README.md#audit-rule-immutability--e-2) preserves logs if an attacker gains root, [remote syslog](roles/logging/README.md#remote-syslog-over-tls) preserves them if the host is wiped, and [core dumps are disabled at three independent layers](roles/base/README.md#core-dumps-disabled-three-layers) because any single layer can be bypassed.
+> If any one of these layers fails (say, a bug in the TOTP implementation) the remaining seven still stand — redundancy is the point. The same principle runs through the whole system: [audit rule immutability](roles/auditd/README.md#audit-rule-immutability--e-2) preserves logs if an attacker gains root, [remote syslog](roles/logging/README.md#remote-syslog-over-tls) preserves them if the host is wiped, and [core dumps are disabled at four independent layers](roles/base/README.md#core-dumps-disabled-four-layers) because any single layer can be bypassed.
 
 </details>
 
@@ -513,7 +513,7 @@ The [base](roles/base/README.md) role reduces the attack surface before any serv
 ☑ [dmesg restriction](roles/base/README.md#dmesg-restriction)<br>
 ☑ [Unprivileged eBPF disabled](roles/base/README.md#unprivileged-ebpf-disabled)<br>
 ☑ [BPF JIT hardening](roles/base/README.md#bpf-jit-hardening)<br>
-☑ [Core dumps disabled (three layers)](roles/base/README.md#core-dumps-disabled-three-layers)<br>
+☑ [Core dumps disabled (four layers)](roles/base/README.md#core-dumps-disabled-four-layers)<br>
 ☑ [Protected hard links and symlinks](roles/base/README.md#protected-hard-links-and-symlinks)<br>
 ☑ [Performance counter restriction](roles/base/README.md#performance-counter-restriction)<br>
 ☑ [ptrace scope restriction](roles/base/README.md#ptrace-scope-restriction)<br>

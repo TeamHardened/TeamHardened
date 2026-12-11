@@ -1,0 +1,25 @@
+# =============================================================================
+# Kernel modules this server never loads — managed by Ansible (base role)
+# Manual edits will be overwritten on next playbook run: allow one with
+# base_kernel_modules_allowed instead.
+#
+# The kernel loads most modules on demand: opening a socket of a protocol
+# loads its module, mounting an image loads its filesystem driver. Any
+# account can trigger that, so rarely used, rarely reviewed code is within
+# reach of every local user and every container; many kernel privilege
+# escalations started in modules like these.
+#
+#   install <module> /bin/false   every attempt to load it fails
+#   blacklist <module>            it is not loaded for hardware it matches
+# =============================================================================
+{% for name, what in base_kernel_module_blocklist.items() %}
+{%   if name in base_kernel_modules_allowed %}
+
+# {{ name }}: {{ what }}. Allowed on this host (base_kernel_modules_allowed).
+{%   else %}
+
+# {{ name }}: {{ what }}.
+install {{ name }} /bin/false
+blacklist {{ name }}
+{%   endif %}
+{% endfor %}

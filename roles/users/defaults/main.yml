@@ -31,6 +31,15 @@ users_sudo_session_logging_enabled: false
 # disk; which commands ran stays in /var/log/sudo.log either way.
 sudo_io_max_mb: 1024
 
+# §doc users.idle-timeout-setting — Idle shells close
+# Seconds an interactive shell may wait for input before it closes itself
+# (bash's TMOUT): a root shell left open on an unattended workstation belongs
+# to whoever sits down at it. Login shells, sudo -i's root shell included,
+# and the shells in tmux or screen, which start as login shells. 0 turns it
+# off. 900 (15 minutes) is the CIS and STIG limit.
+# Learn: roles/users/README.md#idle-shells-close
+users_shell_idle_timeout: 900
+
 # Supplementary groups an admin may keep although this playbook does not grant
 # them. The users role sets each active admin's group list EXACTLY (admins,
 # sudo/wheel, docker, projects_group, project-<name> — by role), so a

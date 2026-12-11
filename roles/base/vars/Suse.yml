@@ -31,5 +31,13 @@ base_disable_services:
   - cups # print spooler: servers don't print
   - rpcbind # RPC portmapper
   - nfs-server # NFS server (package "nfs-kernel-server", unit nfs-server.service)
+  - kdump # crash-dump capture: needs kexec, which the kernel settings
+  # forbid, and a dump holds the whole memory (keys, passwords)
 
 base_pwquality_conf: /etc/security/pwquality.conf
+
+# login.defs: openSUSE ships it as /usr/etc/login.defs and reads drop-ins
+# from /etc/login.defs.d, which win over it. GRUB's generated menu
+# (tasks/accounts.yml).
+base_login_defs_file: /etc/login.defs.d/50-teamhardened.defs
+base_grub_cfg: /boot/grub2/grub.cfg

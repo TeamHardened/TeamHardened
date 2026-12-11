@@ -170,3 +170,31 @@
     group: root
     mode: "0644"
   notify: Reload systemd daemon
+
+# systemd-coredump, where a distribution installs it, catches the dumps the
+# kernel hands it and keeps them in /var/lib/systemd/coredump for days. The
+# kernel's core pattern (/bin/false, in the kernel settings above) already
+# keeps dumps away from it; this is for a package that points the pattern
+# back at it: it then stores nothing, and reads nothing from the crashing
+# process either (ProcessSizeMax=0).
+- name: Create the systemd-coredump drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/coredump.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Keep no core dumps in systemd-coredump
+  ansible.builtin.copy:
+    dest: /etc/systemd/coredump.conf.d/no-core-dumps.conf
+    content: |
+      # Managed by Ansible (base role)
+      # A core dump holds the crashing process's memory: keys, passwords,
+      # session tokens. Store none, and read none.
+      [Coredump]
+      Storage=none
+      ProcessSizeMax=0
+    owner: root
+    group: root
+    mode: "0644"

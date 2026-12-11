@@ -62,14 +62,20 @@ sysctl_defaults:
   net.ipv4.tcp_syncookies: 1
   net.ipv4.tcp_rfc1337: 1
   kernel.randomize_va_space: 2
-  kernel.kptr_restrict: 1
+  kernel.kptr_restrict: 2
   kernel.dmesg_restrict: 1
   kernel.perf_event_paranoid: 2
-  kernel.yama.ptrace_scope: 1
+  kernel.yama.ptrace_scope: 2
   kernel.sysrq: 0
+  kernel.kexec_load_disabled: 1
+  dev.tty.ldisc_autoload: 0
+  vm.unprivileged_userfaultfd: 0
   fs.suid_dumpable: 0
+  kernel.core_pattern: "|/bin/false"
   fs.protected_hardlinks: 1
   fs.protected_symlinks: 1
+  fs.protected_fifos: 2
+  fs.protected_regular: 2
   kernel.unprivileged_bpf_disabled: 1
   net.core.bpf_jit_harden: 2
 
@@ -95,6 +101,18 @@ base_insecure_packages_enabled: false
 # nfs-server, etc) running. 🚨 true leaves those listening network daemons
 # running, expanding remote attack surface; every run warns.
 base_unused_services_enabled: false
+
+# §doc base.module-blocklist-setting — Kernel modules that may never load
+# Modules from the playbook's blocklist that this host may load after all.
+# The blocklist (vars/main.yml, base_kernel_module_blocklist) refuses kernel
+# modules for old filesystems, rare network protocols and hardware a server
+# does not have: the kernel loads most of them on demand, when any account
+# opens a socket of that protocol or mounts an image of that filesystem, and
+# their rarely reviewed code has held many local privilege escalations. Name
+# one here to allow it, e.g. [usb-storage] for a physical server that backs
+# up to a USB disk; every run warns about each.
+# Learn: roles/base/README.md#kernel-modules-that-never-load
+base_kernel_modules_allowed: []
 
 # §doc base.kernel-reboot-setting — Reboot for the firewall's kernel modules
 # Whether the base role may reboot the host when the running kernel cannot

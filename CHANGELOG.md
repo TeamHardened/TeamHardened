@@ -6,6 +6,17 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-12-10
 
+- **Kernel and account hardening from a comparison with the dev-sec and konstruktoid hardening roles.** The next run applies all of it:
+  - **Kernel modules:** modules for old filesystems, rarely used network protocols and hardware a server lacks are refused: any attempt to load one fails (`/etc/modprobe.d/teamhardened-blocklist.conf`; [the base role](roles/base/README.md#kernel-modules-that-never-load)). A host that needs one, such as a physical server that backs up to a USB disk, lists it in `base_kernel_modules_allowed`.
+  - **Kernel settings:**
+    - New: kexec is forbidden, line disciplines no longer load on request, userfaultfd is root's only, and pipes and files in shared directories are protected like links.
+    - Tightened: kernel addresses are hidden from root too (`kernel.kptr_restrict` 2), and only root may trace a process (`kernel.yama.ptrace_scope` 2, so `strace` and `gdb` need `sudo`).
+  - **Core dumps:** a fourth layer, so the kernel hands dumps to `/bin/false` and systemd-coredump stores none. kdump and Ubuntu's apport and whoopsie are stopped.
+  - **Console:** Ctrl-Alt-Del no longer reboots the server, and the debug shell cannot start.
+  - **Cron and at:** only root can use them.
+  - **Files:** admins' home directories are 0700, GRUB's menu is root's, and the password hash files are kept from other accounts.
+  - **Shells:** idle interactive shells close after 15 minutes (`users_shell_idle_timeout`).
+  - **su:** only superusers can use it.
 - **An admin enrolling TOTP on a server made from a golden image chooses what their authenticator app calls it.** Until its first full run such a server still has the image's placeholder name, so the app listed every one of them as `<admin>@golden-image`. Its first-login enrollment now asks for a name first, with the address the admin connected to as the default. A server with its own name enrolls as before, as `<admin>@<host name>`. Rebuild golden images to include it.
 - **Fixed: a deployment whose `secrets.yml` was made by hand without the SMTP login (as for `launch.yml`, which needs only the platform's token) stopped after about 8 minutes of changes, at the mail_relay role, with "'vault_mail_relay_smtp_user' is undefined".** A vault that exists skips the first run's prompt for that login. The run now checks for it before it changes anything and names what to add (`vault_mail_relay_smtp_user` and `vault_mail_relay_smtp_password`, or Proton's two), and the mail_relay role's own check names them too. The launch role's README says to add them with the platform's token.
 - **Fixed: a Linode created by `launch.yml` booted Linode's kernel, so its first run could not start the firewall.** Linode boots a Linode made from a private image with its own kernel (`linode/latest-64bit`), for which the distribution's packages have no modules; the run found the firewall's netfilter modules missing, and the distribution's kernel security updates would never have become the running kernel. The launch role now creates each Linode with `kernel: linode/grub2`, which boots the distribution's kernel. A Linode created by `launch.yml` before this: in Cloud Manager, set its configuration profile's kernel to GRUB 2 and reboot it.

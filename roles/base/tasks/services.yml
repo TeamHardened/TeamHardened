@@ -26,19 +26,71 @@
     name: "{{ item }}"
     state: stopped
     enabled: false
+  register: _base_services_stopped
   loop: "{{ base_disable_services }}"
   when:
     - not base_unused_services_enabled | bool
     - (item ~ '.service') in ansible_facts.services
 
+# Stopping a crash handler can hand the kernel's core pattern back to what
+# it was before the handler started (apport's stop does), undoing the
+# kernel settings applied earlier in this role: apply them again.
+- name: Apply the kernel settings again after a crash handler stopped
+  ansible.builtin.command: sysctl --system
+  changed_when: false
+  when:
+    - _base_services_stopped is changed
+    - sysctl_hardening_enabled | bool
+
 - name: Warn that unused service disabling is disabled
   ansible.builtin.debug:
     msg: >-
       🚨 DANGER: base_unused_services_enabled is true — services in
-      base_disable_services (e.g. avahi, cups, rpcbind, nfs-server) are
+      base_disable_services (e.g. avahi, cups, rpcbind, nfs-server, kdump,
+      apport) are
       being left running and enabled if present on this host. Each running
       network daemon is additional attack surface: an unpatched
       vulnerability in one of them is exploitable exactly as if you had
       deliberately installed it. Only disable this if this host has a
       genuine operational need for one of these services.
   when: base_unused_services_enabled | bool
+
+# §doc base.masked-units — Ctrl-Alt-Del and the debug shell
+# Ctrl-Alt-Del reboots a systemd host at once, and anyone at the console can
+# press it: on a cloud server or a VM that is anyone with the provider's or
+# the hypervisor's console, where the key combination is a menu item. Masking
+# its target makes systemd ignore the key; CtrlAltDelBurstAction=none stops
+# the forced reboot systemd otherwise does when it is pressed 7 times within
+# 2 seconds.
+# debug-shell.service opens a root shell on tty9 with no password, for
+# debugging the boot. It is off, but `systemd.debug_shell` on the kernel's
+# command line starts it: masked, it cannot start.
+- name: Mask Ctrl-Alt-Del and the debug shell
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    masked: true
+  loop:
+    - ctrl-alt-del.target
+    - debug-shell.service
+
+- name: Create systemd configuration drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ignore Ctrl-Alt-Del pressed repeatedly
+  ansible.builtin.copy:
+    dest: /etc/systemd/system.conf.d/ctrl-alt-del.conf
+    content: |
+      # Managed by Ansible (base role)
+      # Pressed 7 times within 2 seconds, Ctrl-Alt-Del forces a reboot even
+      # with ctrl-alt-del.target masked; none ignores that too.
+      [Manager]
+      CtrlAltDelBurstAction=none
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon

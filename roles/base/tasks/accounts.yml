@@ -1,0 +1,99 @@
+---
+# §doc base.accounts — Home directories, cron and at, and file modes
+# =============================================================================
+# base role — account defaults, scheduled jobs, and the modes of a few files
+# that hold secrets
+# =============================================================================
+
+# Home directories that only their owner can enter. Some distributions make
+# them 0755, so every account, project-admins and the projects' own
+# accounts included, could read an admin's files: shell history, the TOTP
+# secret's folder, keys an admin copied there. useradd reads HOME_MODE when
+# it creates a home; the users role sets the mode of the homes that exist.
+- name: Create new home directories for their owner only
+  ansible.builtin.lineinfile:
+    path: "{{ base_login_defs_file }}"
+    regexp: '^\s*#?\s*HOME_MODE\s'
+    line: "HOME_MODE 0700"
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_facts.os_family != 'Suse'
+
+- name: Create new home directories for their owner only (openSUSE)
+  when: ansible_facts.os_family == 'Suse'
+  block:
+    - name: Create the login.defs drop-in directory
+      ansible.builtin.file:
+        path: "{{ base_login_defs_file | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Write the login.defs drop-in
+      ansible.builtin.copy:
+        dest: "{{ base_login_defs_file }}"
+        content: |
+          # Managed by Ansible (base role): new home directories for their
+          # owner only (roles/base/tasks/accounts.yml says why).
+          HOME_MODE 0700
+        owner: root
+        group: root
+        mode: "0644"
+
+# §doc base.cron-access — Only root schedules jobs
+# cron and at run what is scheduled with them long after the person who
+# scheduled it logged out, a classic way to come back to a server. Every
+# scheduled job here is a systemd timer that a role installs, so nobody else
+# needs crontab or at: with an allow file listing only root, they refuse
+# every other account, and the deny files, which an allow file overrides,
+# go. A suspended admin's or a compromised account's own jobs therefore
+# cannot exist. (Systemd timers of the projects' own accounts are not cron:
+# the playbook writes those.)
+- name: Let only root use cron and at
+  ansible.builtin.copy:
+    dest: "{{ item }}"
+    content: "root\n"
+    owner: root
+    group: root
+    mode: "0640"
+  loop:
+    - /etc/cron.allow
+    - /etc/at.allow
+
+- name: Remove the cron and at deny files, which the allow files replace
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/cron.deny
+    - /etc/at.deny
+
+# The password hashes: readable by root (and, on Debian and openSUSE, the
+# shadow group, which the tools that check passwords run as), never by
+# others. The distributions ship them so; this keeps them so if a restore
+# or a hand edit changed it.
+- name: Keep the password hash files from other accounts
+  ansible.builtin.file:
+    path: "{{ item }}"
+    owner: root
+    mode: o-rwx
+  loop:
+    - /etc/shadow
+    - /etc/gshadow
+
+# GRUB's menu lists the kernel's command line and, once a boot password is
+# set, that password's hash: root only. grub-mkconfig writes a new one after
+# every kernel update, so every run sets it again.
+- name: Look for GRUB's menu
+  ansible.builtin.stat:
+    path: "{{ base_grub_cfg }}"
+  register: _base_grub_cfg
+
+- name: Keep GRUB's menu for root only
+  ansible.builtin.file:
+    path: "{{ base_grub_cfg }}"
+    owner: root
+    mode: "0600"
+  when: _base_grub_cfg.stat.exists

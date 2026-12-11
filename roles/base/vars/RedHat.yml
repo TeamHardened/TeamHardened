@@ -33,6 +33,8 @@ base_disable_services:
   - dhcpd # DHCP server: not needed unless this host is a router
   - rpcbind # RPC portmapper: only needed for NFS/NIS
   - nfs-server # NFS server
+  - kdump # crash-dump capture: needs kexec, which the kernel settings
+  # forbid, and a dump holds the whole memory (keys, passwords)
 
 # dnf-automatic for RHEL/Rocky/AlmaLinux
 base_auto_upgrade_package: dnf-automatic
@@ -41,3 +43,8 @@ base_auto_upgrade_conf: /etc/dnf/automatic.conf
 base_auto_upgrade_timer: dnf-automatic-install.timer
 
 base_pwquality_conf: /etc/security/pwquality.conf
+
+# login.defs, the defaults useradd and the shadow tools read; GRUB's
+# generated menu (tasks/accounts.yml).
+base_login_defs_file: /etc/login.defs
+base_grub_cfg: /boot/grub2/grub.cfg

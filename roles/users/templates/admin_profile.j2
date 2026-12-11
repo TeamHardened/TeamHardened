@@ -4,6 +4,23 @@
 # Applied to all login shells. Settings are gated on admin group membership
 # so non-admin accounts on the same host are unaffected.
 
+{% if users_shell_idle_timeout | int > 0 %}
+{# §doc users.idle-timeout — Idle shells close #}
+# Every account's interactive shell, root's (sudo -i) included, closes after
+# {{ users_shell_idle_timeout }} seconds waiting for input, so a shell left open on an
+# unattended workstation does not stay usable. readonly: the shell cannot
+# unset it. Not exported: scripts started from the shell do not inherit it
+# (bash's read would time out with it). Skipped if this file runs twice.
+case $- in
+    *i*)
+        if [ "${TMOUT:-}" != "{{ users_shell_idle_timeout | int }}" ]; then
+            TMOUT={{ users_shell_idle_timeout | int }}
+            readonly TMOUT
+        fi
+        ;;
+esac
+
+{% endif %}
 if id -Gn 2>/dev/null | grep -qw "{{ admin_group }}"; then
 
     # Prevent world-readable file creation. The default umask (0022) allows

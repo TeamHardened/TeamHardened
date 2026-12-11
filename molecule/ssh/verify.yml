@@ -218,6 +218,53 @@
           are writable by anyone other than the owner. A group-writable authorized_keys
           allows group members to add their own public keys and gain unauthorized access.
 
+    - name: Check testadmin's home directory
+      ansible.builtin.stat:
+        path: /home/testadmin
+      register: home_stat
+
+    - name: Assert the admin's home is for its owner only (0700)
+      ansible.builtin.assert:
+        that: home_stat.stat.mode == '0700'
+        fail_msg: >-
+          /home/testadmin has mode {{ home_stat.stat.mode }}, not 0700: other
+          accounts could read the admin's files (users role, "Keep each
+          admin's home for its owner only").
+
+    # Behaviour, not the file: a login shell must come up with the timeout,
+    # and must refuse to change it. (The change is tried in a subshell: bash
+    # abandons the rest of a -c line after a refused readonly assignment.)
+    - name: Start a login shell as testadmin and try to turn the idle timeout off
+      ansible.builtin.command:
+        argv: [runuser, -u, testadmin, --, bash, -lic, 'echo "TMOUT=$TMOUT"; (TMOUT=0); echo "after=$TMOUT"']
+        chdir: /
+      register: tmout_shell
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the idle timeout is set and cannot be unset
+      ansible.builtin.assert:
+        that:
+          - "'TMOUT=900' in tmout_shell.stdout"
+          - "'after=900' in tmout_shell.stdout"
+          - "'readonly' in tmout_shell.stderr"
+        fail_msg: >-
+          A login shell has the wrong idle timeout or can change it
+          (stdout: {{ tmout_shell.stdout }}; stderr: {{ tmout_shell.stderr }}).
+
+    - name: Read su's PAM file
+      ansible.builtin.slurp:
+        src: /etc/pam.d/su
+      register: pam_su
+
+    - name: Assert su is limited to the superusers' group, after pam_rootok
+      ansible.builtin.assert:
+        that:
+          - _su is search('(?m)^auth\\s+sufficient\\s+pam_rootok\\.so[^\\n]*\\nauth\\s+required\\s+pam_wheel\\.so use_uid group=(sudo|wheel)$')
+        fail_msg: "/etc/pam.d/su lets any account use su:\n{{ _su }}"
+      vars:
+        _su: "{{ pam_su.content | b64decode }}"
+
     # -------------------------------------------------------------------------
     # Effective config via `sshd -T` (the running daemon's resolved settings,
     # not raw file text). This catches drop-in overrides, Match-block scoping,

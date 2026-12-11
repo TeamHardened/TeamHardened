@@ -1,0 +1,54 @@
+---
+# §doc base.module-blocklist — Kernel modules that never load
+# =============================================================================
+# base role — kernel modules no server here needs
+#
+# Most kernel modules load on demand: opening a socket of a protocol loads
+# its module, mounting a filesystem image loads its driver. Any account can
+# trigger that, so code few people run and fewer review (DCCP, RDS, TIPC,
+# old filesystems) is part of every local user's and every container's
+# attack surface. Many kernel privilege escalations started exactly there.
+#
+# For each module in the blocklist (vars/main.yml) this writes two lines:
+#   install <module> /bin/false   any attempt to load it fails, by name or
+#                                 by alias (a socket call, a mount)
+#   blacklist <module>            it is not loaded for hardware it matches
+# A module already loaded stays loaded until the next boot.
+# =============================================================================
+- name: Validate base_kernel_modules_allowed
+  ansible.builtin.assert:
+    that:
+      - base_kernel_modules_allowed is sequence and base_kernel_modules_allowed is not string
+      - base_kernel_modules_allowed | reject('in', base_kernel_module_blocklist) | list | length == 0
+    fail_msg: >-
+      base_kernel_modules_allowed takes names from the playbook's module
+      blocklist ({{ base_kernel_module_blocklist.keys() | join(', ') }}).
+      Got: {{ base_kernel_modules_allowed | to_json }}
+    quiet: true
+
+# The firewall's rules need their modules (tasks/kernel_modules.yml): a
+# blocklist that named one would leave UFW unable to start.
+- name: Keep the firewall's modules off the blocklist
+  ansible.builtin.assert:
+    that: base_kernel_module_blocklist.keys() | select('in', firewall_boot_modules) | list | length == 0
+    fail_msg: >-
+      The module blocklist names a module the firewall needs:
+      {{ base_kernel_module_blocklist.keys() | select('in', firewall_boot_modules) | join(', ') }}.
+    quiet: true
+
+- name: Refuse the kernel modules no server here needs
+  ansible.builtin.template:
+    src: modprobe-blocklist.conf.j2
+    dest: /etc/modprobe.d/teamhardened-blocklist.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Warn about each module this host may load after all
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  {{ item }} ({{ base_kernel_module_blocklist[item] }}) may load
+      (base_kernel_modules_allowed): any account can make the kernel load
+      it, and with it code that has held privilege escalations. Why it is
+      refused otherwise: /etc/modprobe.d/teamhardened-blocklist.conf .
+  loop: "{{ base_kernel_modules_allowed }}"

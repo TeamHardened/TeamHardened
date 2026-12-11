@@ -141,8 +141,10 @@ net.ipv4.conf.{{ i | replace('.', '/') }}.rp_filter = 2
 # Restrict access to kernel symbol addresses (/proc/kallsyms).
 # Kernel pointer values reveal the layout of kernel memory, which is essential
 # for constructing Return-Oriented Programming (ROP) chains in privilege
-# escalation exploits. Hiding them from unprivileged users breaks the
-# information-gathering phase of many kernel exploits.
+# escalation exploits. Hiding them breaks the information-gathering phase of
+# many kernel exploits. 2 hides them from root too: a process that became
+# root through some other bug still cannot read the map it needs to attack
+# the kernel itself. Only kernel debugging and profiling tools need them.
 #   0 = world-readable  |  1 = hidden from non-root  |  2 = hidden from all
 {{ line('kernel.kptr_restrict') }}
 
@@ -159,13 +161,16 @@ net.ipv4.conf.{{ i | replace('.', '/') }}.rp_filter = 2
 #    3 = deny all without CAP_SYS_ADMIN
 {{ line('kernel.perf_event_paranoid') }}
 
-# Restrict ptrace() to parent processes only. Without restriction, any process
-# running as the same user can attach a debugger to any other process, read its
-# memory, and extract credentials, session tokens, or private keys held in RAM.
-# This is a concrete risk if a web application process is compromised — the
-# attacker could use ptrace to dump memory from other services running as the
-# same user (e.g. an SSH agent, a database connection pool).
-#   0 = no restriction  |  1 = parent-only (recommended)  |  2 = CAP_SYS_PTRACE  |  3 = deny all
+# Restrict ptrace() to processes with CAP_SYS_PTRACE (root). Without
+# restriction, any process running as the same user can attach a debugger to
+# any other process, read its memory, and extract credentials, session
+# tokens, or private keys held in RAM. This is a concrete risk if a web
+# application process is compromised: the attacker could use ptrace to dump
+# memory from other services running as the same user (an SSH agent, a
+# database connection pool). 1 still lets a process trace its own children;
+# 2 leaves debugging to root, which is where admins run strace and gdb
+# anyway (with sudo). 3 cannot be undone without a reboot.
+#   0 = no restriction  |  1 = parent-only  |  2 = CAP_SYS_PTRACE  |  3 = deny all
 {{ line('kernel.yama.ptrace_scope') }}
 
 # Disable the magic SysRq key. On a remote server with no physical console
@@ -174,6 +179,28 @@ net.ipv4.conf.{{ i | replace('.', '/') }}.rp_filter = 2
 # actions — instant reboot, kill all processes, sync filesystems — that bypass
 # normal access controls and authentication entirely.
 {{ line('kernel.sysrq') }}
+
+{# §doc base.sysctl-entry-points — Kernel features exploits use #}
+# Forbid loading a new kernel with kexec. kexec replaces the running kernel
+# without a reboot or the bootloader: an attacker who gained root could boot
+# a kernel without this host's protections (no audit, no module signing)
+# while it keeps running. Once set it cannot be cleared without a reboot.
+# Crash-dump capture (kdump) needs kexec, so the playbook stops kdump too:
+# a crash dump holds the whole memory, keys and passwords included.
+{{ line('kernel.kexec_load_disabled') }}
+
+# Do not load a TTY line discipline module because a user asked for it.
+# Any user who can open a terminal can select a line discipline, and the
+# kernel then loads its module: several of those (n_hdlc, the serial-line
+# networking ones) held privilege escalations (CVE-2017-2636). Root can
+# still load one deliberately.
+{{ line('dev.tty.ldisc_autoload') }}
+
+# Only root may use userfaultfd. Exploits of kernel race conditions use it
+# to pause the kernel in the middle of copying user memory, which turns a
+# race that is hard to win into one that is won every time. Programs that
+# need it (live migration of VMs) run as root.
+{{ line('vm.unprivileged_userfaultfd') }}
 
 {# §doc base.sysctl-fs — Links and core dumps #}
 # =============================================================================
@@ -186,6 +213,13 @@ net.ipv4.conf.{{ i | replace('.', '/') }}.rp_filter = 2
 # disk where any user can read them. Disabling SUID core dumps eliminates
 # this information disclosure path.
 {{ line('fs.suid_dumpable') }}
+
+# Where the kernel sends a crash's core dump: to /bin/false, which discards
+# it. The other layers (fs.suid_dumpable above, a core size limit of 0 for
+# every session and service, systemd-coredump's Storage=none) already stop
+# dumps; this one also covers a crash handler a package installs, such as
+# Ubuntu's apport, which the playbook stops (tasks/services.yml).
+{{ line('kernel.core_pattern') }}
 
 # Prevent users from creating hard links to files they do not own.
 # A hard link to a SUID binary in a world-writable directory (e.g. /tmp)
@@ -207,6 +241,14 @@ net.ipv4.conf.{{ i | replace('.', '/') }}.rp_filter = 2
 # stat() check and its subsequent open(), causing the program to open the
 # attacker's chosen file instead of the intended one.
 {{ line('fs.protected_symlinks') }}
+
+# The same protection for named pipes (FIFOs) and regular files in sticky,
+# world- or group-writable directories such as /tmp: a privileged program
+# that opens a path there with O_CREAT does not open a file another user
+# planted in advance under the name it will use. 2 covers group-writable
+# sticky directories too, not only world-writable ones.
+{{ line('fs.protected_fifos') }}
+{{ line('fs.protected_regular') }}
 
 {# §doc base.sysctl-bpf — BPF #}
 # =============================================================================

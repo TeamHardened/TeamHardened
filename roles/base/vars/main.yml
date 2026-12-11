@@ -26,3 +26,37 @@ base_sysctl_changed: >-
     {%- set _ = out.append(key) -%}
   {%- endfor -%}
   {{ out }}
+
+# Kernel modules no server here needs, each with what it is: the module
+# blocklist (tasks/modprobe.yml, templates/modprobe-blocklist.conf.j2) refuses
+# every one not in base_kernel_modules_allowed (defaults/main.yml). The
+# kernel loads most of them on demand: when any account opens a socket of
+# that protocol or mounts an image of that filesystem, so their rarely
+# reviewed code is within reach of every local user and every container.
+base_kernel_module_blocklist:
+  # Filesystems for old Unix systems, flash chips and optical discs.
+  cramfs: compressed read-only filesystem of old embedded systems
+  freevxfs: Veritas VxFS, read-only, from old HP-UX and Solaris systems
+  jffs2: filesystem for raw flash chips, not for disks
+  hfs: Apple's filesystem from before macOS (HFS)
+  hfsplus: Apple's macOS filesystem before APFS (HFS+)
+  udf: optical disc filesystem (DVD, Blu-ray)
+  # Network protocols: each loads when any user opens a socket of its kind,
+  # and each has had kernel privilege escalations reachable that way.
+  dccp: Datagram Congestion Control Protocol, almost unused
+  sctp: Stream Control Transmission Protocol, used by telephony signalling
+  rds: Reliable Datagram Sockets, used by Oracle clusters
+  tipc: Transparent Inter-Process Communication, used by some clusters
+  atm: Asynchronous Transfer Mode networking
+  can: Controller Area Network, the bus in cars and machinery
+  n_hdlc: the HDLC line discipline for serial lines
+  rxrpc: the RPC protocol of the AFS network filesystem
+  ksmbd: the kernel's own SMB file server (Samba runs in user space)
+  # Hardware a server in a data centre or a VM does not have: each can still
+  # be loaded by plugging in a device, or by a crafted device on a physical
+  # server's port.
+  bluetooth: Bluetooth
+  firewire-core: FireWire, whose devices can read the host's memory (DMA)
+  thunderbolt: Thunderbolt, whose devices can read the host's memory (DMA)
+  usb-storage: USB disks and memory sticks
+  floppy: the floppy disk controller that some hypervisors still emulate

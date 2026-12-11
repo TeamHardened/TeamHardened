@@ -151,6 +151,43 @@
   ansible.builtin.set_fact:
     users_sudo_group: "{{ 'sudo' if ansible_facts.os_family == 'Debian' else 'wheel' }}"
 
+# §doc users.su — su only for superusers
+# su runs a shell as another account once that account's password is typed.
+# Root's password is locked, so su to root already fails; su to another
+# admin works with their password, so a project-admin who learned a
+# superuser's sudo password (seen over a shoulder, reused elsewhere) could
+# become them. pam_wheel limits su to the superusers' group, as sudo is; root
+# itself keeps su (pam_rootok, the line before), which the playbook's own
+# tasks do not use (they use runuser).
+- name: Look for su's PAM files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: [/etc/pam.d/su, /usr/lib/pam.d/su]
+  register: _users_pam_su
+
+# openSUSE Leap 16 ships PAM's files in /usr/lib/pam.d, where an update
+# replaces them; a file of the same name in /etc/pam.d wins over it.
+- name: Copy su's vendor PAM file to /etc/pam.d (openSUSE)
+  ansible.builtin.copy:
+    src: /usr/lib/pam.d/su
+    dest: /etc/pam.d/su
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - not _users_pam_su.results[0].stat.exists
+    - _users_pam_su.results[1].stat.exists
+
+- name: Let only superusers use su
+  ansible.builtin.lineinfile:
+    path: /etc/pam.d/su
+    regexp: '^\s*auth\s+required\s+pam_wheel\.so'
+    line: "auth       required   pam_wheel.so use_uid group={{ users_sudo_group }}"
+    insertafter: '^\s*auth\s+sufficient\s+pam_rootok\.so'
+    firstmatch: true
+  when: _users_pam_su.results | selectattr('stat.exists') | list | length > 0
+
 # =============================================================================
 # Dev server warning
 # When unsafe_dev_server: true is set in inventory, project-admins gain
@@ -326,6 +363,21 @@
   loop: "{{ users_active_users }}"
   loop_control:
     label: "{{ item.name }}: {{ users_admin_groups[item.name] | join(', ') }}"
+
+# §doc users.home-mode — Each admin's home for its owner only
+# Only its owner enters an admin's home: shell history, the TOTP secret's
+# folder and whatever an admin copied there stay out of other admins' and
+# the projects' accounts' reach. New homes get this from HOME_MODE (base
+# role, tasks/accounts.yml); this sets it on homes that already exist.
+- name: Keep each admin's home for its owner only
+  ansible.builtin.file:
+    path: "/home/{{ item.name }}"
+    state: directory
+    owner: "{{ item.name }}"
+    mode: "0700"
+  loop: "{{ users_active_users }}"
+  loop_control:
+    label: "{{ item.name }}"
 
 # exclusive: true removes any keys in authorized_keys that are not in this
 # list. This ensures a key rotation (removing an old key from admin_users)
