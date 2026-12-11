@@ -82,6 +82,18 @@
     mode: "0644"
   notify: Restart fail2ban
 
+# The [sshd-ddos] jail's filter: fail2ban's sshd filter without its
+# failed-login patterns, so only connection floods count there (the template
+# explains why). Before jail.local, whose validation loads every jail.
+- name: Deploy the SSH flood filter
+  ansible.builtin.template:
+    src: fail2ban-filter-sshd-flood.conf.j2
+    dest: /etc/fail2ban/filter.d/sshd-flood.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart fail2ban
+
 # jail.local overrides the defaults in jail.conf (which is managed by the
 # package and should not be edited directly — package upgrades overwrite it).
 # All site-local customisation belongs in jail.local .

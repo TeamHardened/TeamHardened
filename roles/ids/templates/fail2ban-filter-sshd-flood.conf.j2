@@ -1,0 +1,31 @@
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: ids | Template: fail2ban-filter-sshd-flood.conf.j2
+{# §doc ids.filter-sshd-flood — The flood filter (sshd-ddos) #}
+# =============================================================================
+# sshd-flood — SSH connection floods only, for the [sshd-ddos] jail
+#
+# fail2ban's own sshd filter puts the failed-login patterns (its cmnfailre)
+# first in every mode, mode=ddos included: a jail on sshd[mode=ddos] counts
+# each mistyped password or TOTP code as a flood. One connection with three
+# wrong codes writes seven matching lines, which is past [sshd-ddos]'s
+# maxretry, and its 24-hour ban hit an admin who mistyped, not a flood.
+#
+# This filter reads fail2ban's sshd.conf (its prefix, address and journal
+# patterns, kept current by the package) and keeps only what a flood leaves:
+#   mdre-ddos        no identification string, timeouts before login, bad
+#                    protocol versions, broken key exchanges
+#   mdre-ddos-other  connections closed or reset before authentication
+# Failed logins stay with [sshd], which bans for 2 hours.
+#
+# Test it against a log: fail2ban-regex /var/log/secure sshd-flood
+# =============================================================================
+
+[INCLUDES]
+
+before = sshd.conf
+
+[Definition]
+
+failregex = %(mdre-ddos)s
+            %(mdre-ddos-other)s
+            %(cfooterre)s

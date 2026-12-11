@@ -133,9 +133,12 @@ action      = %(action_)s
 # data breaches. Even with key-only authentication, these attempts fill logs
 # and consume CPU processing PAM negotiation.
 #
-# Mitigation: ban after 3 failures within 5 minutes for 2 hours. The short
-# maxretry (3) catches automated tools quickly. The long bantime (7200s / 2h)
-# discourages re-attempts from the same IP.
+# Mitigation: ban after 3 failed logins within 5 minutes, for 2 hours. Each
+# failed login writes two lines the filter counts ("PAM: Authentication
+# failure" and "Failed keyboard-interactive/pam"), so maxretry 6 is 3
+# failures: an admin who mistypes a TOTP code twice is not banned, a bot is
+# after its third try. The bantime (7200s / 2h) discourages re-attempts from
+# the same IP.
 # =============================================================================
 [sshd]
 {{ line('sshd', 'enabled') }}
@@ -143,13 +146,13 @@ port        = {{ ssh_port }}
 filter      = sshd
 logpath     = {{ ids_fail2ban_auth_log }}
 
-# SSH gets a stricter threshold than the global default.
-# 3 failures is enough to distinguish legitimate mistypes from automated attacks.
+# 6 matching lines: 3 failed logins (see above).
 {{ line('sshd', 'maxretry') }}
 
-# 2-hour ban for SSH brute-force — longer than the default 1-hour ban.
-# Attackers are often rate-limited by their own tooling; a 2-hour ban forces
-# them to wait between attempts, greatly slowing down any offline dictionary attack.
+# 2-hour ban for SSH brute-force, shorter than the default 24 hours: long
+# enough that a bot, already slowed by the 3 tries, cannot get far through a
+# list, and short enough that an admin locked out by mistyped codes waits 2
+# hours, not a day.
 {{ line('sshd', 'bantime') }}
 
 # 5-minute window. SSH bots typically fire in rapid bursts; 5 minutes catches
@@ -164,24 +167,22 @@ logpath     = {{ ids_fail2ban_auth_log }}
 # TCP connections to the SSH port in a short time, exhausting connection slots
 # and preventing legitimate logins.
 #
-# Mitigation: ban after 6 failures within the global findtime window for 24 hours.
-# The higher maxretry (6) prevents false positives from slow legitimate clients
-# (e.g., key agents probing multiple keys) while still catching floods quickly.
-# The 24-hour bantime removes persistent attackers from the allowed set for a day.
+# Mitigation: ban after 6 flood signs within the global findtime window, for
+# 24 hours: connections that send no SSH greeting, time out or close before
+# authenticating, or break the key exchange. Failed logins are not counted
+# here (they are [sshd]'s): the filter is the playbook's sshd-flood, because
+# fail2ban's sshd[mode=ddos] also counts every failed login, and three
+# mistyped TOTP codes would ban an admin for a day
+# (templates/fail2ban-filter-sshd-flood.conf.j2). The 24-hour bantime removes
+# a flooding address from the allowed set for a day.
 # =============================================================================
-# filter = sshd[mode=ddos] — the standalone `sshd-ddos` filter was removed in
-# fail2ban 0.10; its patterns are now a mode of the main sshd filter. Referencing
-# the old filter name makes the jail fail to load on every supported target
-# (Debian 13, Ubuntu 26.04 and EPEL 10 all ship fail2ban 1.1.0).
 [sshd-ddos]
 {{ line('sshd-ddos', 'enabled') }}
 port        = {{ ssh_port }}
 {{ line('sshd-ddos', 'filter') }}
 logpath     = {{ ids_fail2ban_auth_log }}
 
-# More failures allowed than [sshd] because ddos patterns spread across more
-# connection attempts before triggering. The longer bantime reflects the
-# higher confidence that this is a genuine attack at this threshold.
+# 6 flood signs: an admin's dropped connection now and then never reaches it.
 {{ line('sshd-ddos', 'maxretry') }}
 # 24 hours for confirmed DDoS-style attacks. (Comments must be on their own
 # line: fail2ban would read trailing text as part of the value.)

@@ -444,6 +444,74 @@
         that: sshd_maxretry.stdout | trim == '4'
         fail_msg: "sshd maxretry is {{ sshd_maxretry.stdout }}, expected 4 (fail2ban_jail in converge.yml)"
 
+    # The flood jail must not count failed logins: one connection with three
+    # mistyped TOTP codes would otherwise ban an admin for 24 hours. The
+    # installed filter is run over both logs, as fail2ban reads them.
+    - name: Write an SSH log of three mistyped codes and one of a connection flood
+      ansible.builtin.copy:
+        dest: "/tmp/sshd-{{ item.name }}.log"
+        mode: "0600"
+        content: "{{ item.lines | join('\n') }}\n"
+      loop:
+        - name: mistyped
+          lines:
+            - "Dec 10 20:48:12 host sshd-session[1318]: Connection from 192.0.2.7 port 52799 on 192.0.2.1 port 22 rdomain \"\""
+            - "Dec 10 20:48:12 host sshd-session[1318]: Postponed keyboard-interactive for admin from 192.0.2.7 port 52799 ssh2 [preauth]"
+            - "Dec 10 20:48:12 host sshd-session[1318]: error: PAM: Authentication failure for admin from 192.0.2.7"
+            - "Dec 10 20:48:12 host sshd-session[1318]: Failed keyboard-interactive/pam for admin from 192.0.2.7 port 52799 ssh2"
+            - "Dec 10 20:48:12 host sshd-session[1318]: error: PAM: Authentication failure for admin from 192.0.2.7"
+            - "Dec 10 20:48:12 host sshd-session[1318]: Failed keyboard-interactive/pam for admin from 192.0.2.7 port 52799 ssh2"
+            - "Dec 10 20:48:12 host sshd-session[1318]: error: PAM: Authentication failure for admin from 192.0.2.7"
+            - "Dec 10 20:48:12 host sshd-session[1318]: Failed keyboard-interactive/pam for admin from 192.0.2.7 port 52799 ssh2"
+            - "Dec 10 20:48:12 host sshd-session[1318]: error: maximum authentication attempts exceeded for admin from 192.0.2.7 port 52799 ssh2 [preauth]"
+            - "Dec 10 20:48:12 host sshd-session[1318]: Disconnecting authenticating user admin 192.0.2.7 port 52799: Too many authentication failures [preauth]"
+        - name: flood
+          lines:
+            - "Dec 10 21:00:01 host sshd-session[2001]: Did not receive identification string from 198.51.100.9 port 40001"
+            - "Dec 10 21:00:02 host sshd-session[2002]: Connection closed by 198.51.100.9 port 40002 [preauth]"
+            - "Dec 10 21:00:03 host sshd-session[2003]: Connection reset by 198.51.100.9 port 40003 [preauth]"
+            - "Dec 10 21:00:04 host sshd-session[2004]: Timeout before authentication for 198.51.100.9 port 40004"
+            - "Dec 10 21:00:05 host sshd-session[2005]: Connection closed by authenticating user root 198.51.100.9 port 40005 [preauth]"
+            - "Dec 10 21:00:06 host sshd-session[2006]: banner exchange: Connection from 198.51.100.9 port 40006: invalid format"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Run the flood jail's filter and the sshd jail's over both logs
+      ansible.builtin.command:
+        cmd: fail2ban-regex /tmp/sshd-{{ item.log }}.log /etc/fail2ban/filter.d/{{ item.filter }}.conf
+      loop:
+        - { log: mistyped, filter: sshd-flood }
+        - { log: flood, filter: sshd-flood }
+        - { log: mistyped, filter: sshd }
+      loop_control:
+        label: "{{ item.filter }} on {{ item.log }}"
+      register: f2b_regex
+      changed_when: false
+
+    - name: Assert the flood jail counts floods but not mistyped codes, and sshd counts the codes
+      ansible.builtin.assert:
+        that:
+          - "f2b_regex.results[0].stdout is search('Lines: \\d+ lines, \\d+ ignored, 0 matched')"
+          - "f2b_regex.results[1].stdout is search('Lines: 6 lines, \\d+ ignored, 6 matched')"
+          - "f2b_regex.results[2].stdout is search('Lines: \\d+ lines, \\d+ ignored, 7 matched')"
+        fail_msg: |-
+          sshd-flood on mistyped codes: {{ f2b_regex.results[0].stdout | regex_search('Lines:.*') }} (expected 0 matched)
+          sshd-flood on a flood: {{ f2b_regex.results[1].stdout | regex_search('Lines:.*') }} (expected 6 matched)
+          sshd on mistyped codes: {{ f2b_regex.results[2].stdout | regex_search('Lines:.*') }} (expected 7 matched)
+
+    - name: Read the flood jail's filter from the running fail2ban
+      ansible.builtin.command:
+        cmd: fail2ban-client get sshd-ddos failregex
+      register: ddos_failregex
+      changed_when: false
+
+    - name: Assert the running flood jail uses that filter, without the failed-login patterns
+      ansible.builtin.assert:
+        that:
+          - ddos_failregex.stdout is search('Did not receive identification string')
+          - ddos_failregex.stdout is not search('Failed ')
+        fail_msg: "sshd-ddos's running failregex: {{ ddos_failregex.stdout }}"
+
 # A jail fail2ban cannot load is refused before it replaces the running
 # configuration (the template's validate step), and fail2ban keeps running.
 - name: Verify — a broken fail2ban_jail is refused and the old jail.local kept

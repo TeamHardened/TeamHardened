@@ -42,14 +42,14 @@ fail2ban_jail_defaults:
     maxretry: 5 # ⚠️ failures within findtime before a ban
     loglevel: INFO
     backend: auto
-  sshd: # SSH logins: stricter than the default
+  sshd: # SSH logins: a shorter window and ban than the default
     enabled: true # ⚠️
-    maxretry: 3 # ⚠️
+    maxretry: 6 # ⚠️ each failed login writes two matching lines: 3 failures
     bantime: 7200 # ⚠️ 2 hours
     findtime: 300 # ⚠️ 5 minutes
-  sshd-ddos: # floods of SSH connections
+  sshd-ddos: # floods of SSH connections, not failed logins
     enabled: true # ⚠️
-    filter: sshd[mode=ddos]
+    filter: sshd-flood # the playbook's (templates/fail2ban-filter-sshd-flood.conf.j2)
     maxretry: 6 # ⚠️
     bantime: 86400 # ⚠️ 24 hours
   pam-generic: # local logins: su, login, other PAM services
