@@ -1,0 +1,174 @@
+---
+# =============================================================================
+# tests/kernel/router-advertisements.yml — forged IPv6 router advertisements
+#
+# WHY A TEST OUTSIDE MOLECULE:
+#   Who listens to router advertisements differs by distribution: the kernel,
+#   systemd-networkd, NetworkManager or dhcpcd, and none of the last three
+#   runs in a container. This test plays the attacker on each VM's own
+#   segment: two virtual cables (veth), each with its far end in a network
+#   namespace that sends forged advertisements (send-forged-ra.py). The near
+#   end of one is handled by the VM's network manager, the other by the
+#   kernel alone. It checks what the host takes from them, not what the role
+#   writes:
+#     1. before the role, both take an address and a route from the forger
+#        (the test can see an attack);
+#     2. after the base role's router_advertisements tasks (auto, on a VM
+#        whose IPv6 comes from no advertisement), neither takes anything;
+#     3. with ipv6_router_advertisements: accept, the manager's end takes
+#        them again (the way back works, live);
+#     4. auto again refuses them.
+#   ansible-playbook tests/kernel/router-advertisements.yml -i <inventory of test VMs>
+# =============================================================================
+
+- name: Forged IPv6 router advertisements on real VMs
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    _sender: /root/send-forged-ra.py
+    # near end, far end, namespace
+    _cables:
+      managed: {near: rtm, far: rtmx, ns: ra-test-m}
+      kernel: {near: rtk, far: rtkx, ns: ra-test-k}
+  tasks:
+    - name: Read which network manager runs
+      ansible.builtin.service_facts:
+
+    - name: Name the manager under test
+      ansible.builtin.set_fact:
+        _manager: >-
+          {{ 'NetworkManager' if (ansible_facts.services['NetworkManager.service'] | default({})).state | default('') == 'running'
+             else 'systemd-networkd' if (ansible_facts.services['systemd-networkd.service'] | default({})).state | default('') == 'running'
+             else 'dhcpcd' }}
+
+    - name: Copy the forger
+      ansible.builtin.copy:
+        src: send-forged-ra.py
+        dest: "{{ _sender }}"
+        mode: "0700"
+
+    - name: Take away cables an interrupted test left
+      ansible.builtin.include_tasks: router-advertisements-cleanup.yml
+
+    # The VM's real interfaces must not be what the role decides on: a
+    # leftover forged address there would make "auto" keep listening.
+    - name: Assert the VM's IPv6 comes from no router advertisement
+      ansible.builtin.shell: |
+        set -o pipefail
+        ip -6 address show scope global dynamic | { grep -c inet6 || true; }
+        ip -6 route show proto ra | wc -l
+      args:
+        executable: /bin/bash
+      register: _start
+      changed_when: false
+      failed_when: _start.stdout_lines | map('int') | sum > 0
+
+    - name: Forge, run the role, forge again
+      block:
+        # A VM the role ran on before refuses them already.
+        - name: Start from a VM that listens
+          ansible.builtin.include_role:
+            name: base
+            tasks_from: router_advertisements
+          vars:
+            ipv6_router_advertisements: accept
+
+        - name: Lay the two cables
+          ansible.builtin.shell: |
+            set -e
+            ip netns add {{ item.value.ns }}
+            ip link add {{ item.value.near }} type veth peer name {{ item.value.far }} netns {{ item.value.ns }}
+            ip -n {{ item.value.ns }} link set lo up
+            ip -n {{ item.value.ns }} link set {{ item.value.far }} up
+            ip link set {{ item.value.near }} up
+          loop: "{{ _cables | dict2items }}"
+          loop_control:
+            label: "{{ item.key }}"
+          changed_when: true
+
+        # The managed end, handled the way the VM handles its own interface.
+        - name: Hand the managed end to systemd-networkd
+          ansible.builtin.copy:
+            dest: /run/systemd/network/50-ra-test.network
+            content: "[Match]\nName={{ _cables.managed.near }}\n[Network]\nLinkLocalAddressing=ipv6\n"
+            mode: "0644"
+          when: _manager == 'systemd-networkd'
+
+        - name: Have systemd-networkd read it
+          ansible.builtin.command: networkctl reload
+          changed_when: true
+          when: _manager == 'systemd-networkd'
+
+        - name: Hand the managed end to NetworkManager, and keep it off the kernel end
+          ansible.builtin.shell: |
+            nmcli device set {{ _cables.kernel.near }} managed no
+            nmcli device set {{ _cables.managed.near }} managed yes
+            nmcli connection add type ethernet ifname {{ _cables.managed.near }} con-name ra-test \
+              ipv4.method disabled ipv6.method auto
+            nmcli connection up ra-test || true
+          changed_when: true
+          when: _manager == 'NetworkManager'
+
+        - name: Hand the managed end to dhcpcd
+          ansible.builtin.command: dhcpcd -b {{ _cables.managed.near }}
+          changed_when: true
+          when: _manager == 'dhcpcd'
+
+        # dhcpcd and NetworkManager take a few seconds to start on a new
+        # interface; an advertisement before that is missed, not refused.
+        - name: Give the manager time to take the cable up
+          ansible.builtin.pause:
+            seconds: 5
+
+        - name: Round 1, before the role
+          ansible.builtin.include_tasks: router-advertisements-round.yml
+          vars:
+            _round: before the role
+            _expect: {managed: true, kernel: true}
+
+        - name: Run the role's router advertisement tasks (auto)
+          ansible.builtin.include_role:
+            name: base
+            tasks_from: router_advertisements
+
+        - name: Round 2, after the role
+          ansible.builtin.include_tasks: router-advertisements-round.yml
+          vars:
+            _round: after the role
+            _expect: {managed: false, kernel: false}
+
+        - name: Run them with ipv6_router_advertisements accept
+          ansible.builtin.include_role:
+            name: base
+            tasks_from: router_advertisements
+          vars:
+            ipv6_router_advertisements: accept
+
+        # The kernel end existed before the file went: it listens again only
+        # after ifdown and ifup, as the role says.
+        - name: Round 3, accepted again
+          ansible.builtin.include_tasks: router-advertisements-round.yml
+          vars:
+            _round: accepted again
+            _expect: {managed: true}
+
+        - name: Run them with auto again
+          ansible.builtin.include_role:
+            name: base
+            tasks_from: router_advertisements
+
+        - name: Round 4, refused again
+          ansible.builtin.include_tasks: router-advertisements-round.yml
+          vars:
+            _round: refused again
+            _expect: {managed: false, kernel: false}
+
+      always:
+        - name: Take the cables away
+          ansible.builtin.include_tasks: router-advertisements-cleanup.yml
+
+        - name: Remove the forger
+          ansible.builtin.file:
+            path: "{{ _sender }}"
+            state: absent

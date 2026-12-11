@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-11
+
+- **IPv6 router advertisements are refused on hosts whose IPv6 needs none.** Any machine on the same network segment can forge one and become the host's IPv6 route. The next run refuses them on a host with no IPv6 address or route from an advertisement: in the kernel (`/etc/sysctl.d/98-ipv6-router-advertisements.conf`) and in its network manager (systemd-networkd drop-ins, NetworkManager profiles set from `auto` to `link-local` or `manual`, dhcpcd's `noipv6rs`), live, without dropping connections. A host that takes its IPv6 from them (SLAAC, as on Linode) keeps listening, as before. `ipv6_router_advertisements` (`auto`, `accept`, `refuse`) decides otherwise; set it to `accept` for a host that refuses them now before its provider turns IPv6 on by SLAAC ([the base role](roles/base/README.md#ipv6-router-advertisements)).
+
 ## 2026-12-10
 
 - **Kernel and account hardening from a comparison with the dev-sec and konstruktoid hardening roles.** The next run applies all of it:

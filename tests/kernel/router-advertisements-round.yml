@@ -1,0 +1,50 @@
+---
+# One round of router-advertisements.yml: on each cable in _expect, forge
+# advertisements from the far end, check whether the near end took an
+# address or a route from them, and clear what it took.
+- name: "Forge advertisements, {{ _round }}"
+  ansible.builtin.shell: |
+    set -o pipefail
+    ip netns exec {{ _cables[item.key].ns }} python3 -I {{ _sender }} {{ _cables[item.key].far }}
+    sleep 3
+    echo "addresses=$(ip -6 address show dev {{ _cables[item.key].near }} scope global | { grep -c 2001:db8:1: || true; })"
+    echo "routes=$(ip -6 route show dev {{ _cables[item.key].near }} proto ra | wc -l)"
+  args:
+    executable: /bin/bash
+  loop: "{{ _expect | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: _forged
+  changed_when: false
+
+- name: "Assert what each end took, {{ _round }}"
+  ansible.builtin.assert:
+    that:
+      - (r.stdout is search('addresses=[1-9]')) == r.item.value
+      - (r.stdout is search('routes=[1-9]')) == r.item.value
+    fail_msg: >-
+      {{ _round }}, {{ _manager }}: the {{ r.item.key }} end should
+      {{ 'take' if r.item.value else 'refuse' }} the forged advertisements,
+      but got {{ r.stdout_lines | join(', ') }}.
+    success_msg: >-
+      {{ _round }}, {{ _manager }}: the {{ r.item.key }} end
+      {{ 'took' if r.item.value else 'refused' }} them.
+  loop: "{{ _forged.results }}"
+  loop_control:
+    loop_var: r
+    label: "{{ r.item.key }}"
+
+# The role decides by what the host took: forged addresses left here would
+# make "auto" keep listening.
+- name: "Clear what the forger left, {{ _round }}"
+  # systemd-networkd puts its default route behind a nexthop object, which
+  # a route flush cannot remove: it is deleted by name.
+  ansible.builtin.shell: |
+    ip -6 address flush dev {{ _cables[item.key].near }} scope global
+    ip -6 route flush dev {{ _cables[item.key].near }} proto ra 2>/dev/null
+    while ip -6 route del default dev {{ _cables[item.key].near }} proto ra 2>/dev/null; do :; done
+    test -z "$(ip -6 route show dev {{ _cables[item.key].near }} proto ra)"
+  loop: "{{ _expect | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  changed_when: true

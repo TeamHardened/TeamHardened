@@ -7,6 +7,7 @@
 | [audit-rules.yml](audit-rules.yml) | The kernel of every supported distribution accepts every rule the [auditd role](../../roles/auditd/README.md) writes, for every `container_platform` |
 | [dns.yml](dns.yml) | The [dns role](../../roles/dns/README.md) sends every lookup to the provider over TLS, sets the network's own DNS servers aside, and puts the old resolver back when the provider cannot answer |
 | [container-dns.yml](container-dns.yml) | Root Docker's, rootless Podman's and rootless Docker's containers resolve through the host's resolver, any other DNS server is refused and logged, after a reboot too, and [`dns_provider: dhcp`](../../roles/dns/README.md#on-your-runtime) takes it all out |
+| [router-advertisements.yml](router-advertisements.yml) | A forged IPv6 router advertisement gives the host neither an address nor a route once the [base role](../../roles/base/README.md#ipv6-router-advertisements) refuses them, whichever of the kernel, systemd-networkd, NetworkManager or dhcpcd listens, and `ipv6_router_advertisements: accept` undoes it live |
 | [tailscale-dns.yml](tailscale-dns.yml) | With a DNS provider, [Tailscale](../../roles/tailscale/README.md) answers only the tailnet's names, and that route survives restarts and the dns role |
 
 ## Why audit rules need a kernel
@@ -18,6 +19,10 @@ It then checks what the privileged network rules record, with [check-network-rul
 It does that twice: with the rules loaded on their own, and as the auditd role loads them, with `augenrules` merging the distribution's own files in `/etc/audit/rules.d`. openSUSE's holds `-a task,never`, which switched syscall auditing off for every process; the role removes it ([distro_rules.yml](../../roles/auditd/tasks/distro_rules.yml)).
 
 It never loads the final `-e 2` (which would lock the rules until the next reboot), and clears the rules when it is done.
+
+## Why router advertisements need a network manager
+
+Who listens to IPv6 router advertisements differs by distribution, and the kernel's setting alone does not stop a network manager that listens on its own: NetworkManager and systemd-networkd set the kernel's `accept_ra` to 0 and take the advertisements themselves. The test plays the attacker. It lays two virtual cables (veth) on each VM, each with its far end in a network namespace that sends forged advertisements ([send-forged-ra.py](send-forged-ra.py)): one cable handled by the VM's own network manager, the other by the kernel alone. Before the role both take an address and a default route from the forger, so the test can see an attack. After the role neither does. It also runs the role's way back (`accept`) and checks that the manager's cable listens again.
 
 ## Running them
 

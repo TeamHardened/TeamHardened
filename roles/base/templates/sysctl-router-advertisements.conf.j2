@@ -1,0 +1,47 @@
+# =============================================================================
+# IPv6 router advertisements refused — managed by Ansible (base role)
+# Manual edits will be overwritten on next playbook run.
+#
+# This host's IPv6 is set by hand, or it has none, so it needs no router
+# advertisements (RAs). Anyone on the same network segment can send one, and
+# a host that listens takes the sender as its route, or addresses from it.
+# Why and how: roles/base/tasks/router_advertisements.yml ;
+# ipv6_router_advertisements decides it.
+#
+# Named 98- so that a value in the deployment's sysctl (99-hardening.conf,
+# read after this file) wins.
+#
+# "all" and "default" are what compliance scans read; "default" is what an
+# interface created later starts with. The "*" lines reach the interfaces
+# that exist already: systemd also applies them to each interface as it
+# appears (udev), and systemd-networkd and NetworkManager set their own
+# interfaces to the same.
+# =============================================================================
+
+# Ignore RAs: no route, prefix or router preference is taken from them.
+net.ipv6.conf.all.accept_ra = 0
+net.ipv6.conf.default.accept_ra = 0
+net.ipv6.conf.*.accept_ra = 0
+
+# Each part of an RA, refused on its own too, for kernels and scans that
+# read them apart: the default route, the address prefix, the router's
+# preference.
+net.ipv6.conf.all.accept_ra_defrtr = 0
+net.ipv6.conf.default.accept_ra_defrtr = 0
+net.ipv6.conf.all.accept_ra_pinfo = 0
+net.ipv6.conf.default.accept_ra_pinfo = 0
+net.ipv6.conf.all.accept_ra_rtr_pref = 0
+net.ipv6.conf.default.accept_ra_rtr_pref = 0
+
+# No addresses made up from an advertised prefix (SLAAC), and at most one
+# if something turns it back on.
+net.ipv6.conf.all.autoconf = 0
+net.ipv6.conf.default.autoconf = 0
+net.ipv6.conf.*.autoconf = 0
+net.ipv6.conf.all.max_addresses = 1
+net.ipv6.conf.default.max_addresses = 1
+
+# Do not ask for RAs either (router solicitations): a host that asks tells
+# the segment it is there and listening.
+net.ipv6.conf.all.router_solicitations = 0
+net.ipv6.conf.default.router_solicitations = 0

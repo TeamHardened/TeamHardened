@@ -1,0 +1,15 @@
+---
+# router-advertisements.yml's cables and the managers' hold on them, gone.
+- name: Take the test cables away
+  ansible.builtin.shell: |
+    nmcli connection delete ra-test 2>/dev/null
+    dhcpcd -x {{ _cables.managed.near }} 2>/dev/null
+    rm -f /run/systemd/network/50-ra-test.network
+    rm -rf /etc/systemd/network/50-ra-test.network.d
+    networkctl reload 2>/dev/null
+    {% for c in _cables.values() %}
+    ip link del {{ c.near }} 2>/dev/null
+    ip netns del {{ c.ns }} 2>/dev/null
+    {% endfor %}
+    true
+  changed_when: true

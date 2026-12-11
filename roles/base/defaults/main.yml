@@ -39,6 +39,20 @@ sysctl: {}
 # Learn: docs/multiple-networks.md#asymmetric-routes-and-reverse-path-filtering
 sysctl_rp_filter_loose_interfaces: []
 
+# §doc base.router-advertisements-setting — IPv6 router advertisements
+# Whether the host listens to IPv6 router advertisements, which tell it its
+# IPv6 address and route:
+#   auto     refuse them unless the host uses them now (an IPv6 address or
+#            route that came from one, or an ifupdown "inet6 auto" or "dhcp"
+#            interface); a host that does keeps them, as before
+#   accept   always listen (set it when the provider turns IPv6 on later,
+#            by SLAAC, on a host that refuses them now)
+#   refuse   never listen, even if the host uses them now: it loses that
+#            IPv6 address and route
+# Explained in tasks/router_advertisements.yml .
+# Learn: roles/base/README.md#ipv6-router-advertisements
+ipv6_router_advertisements: auto
+
 # The playbook's own values. Change them through sysctl above, not here.
 sysctl_defaults:
   net.ipv4.icmp_echo_ignore_broadcasts: 1

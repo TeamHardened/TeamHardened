@@ -29,7 +29,13 @@ The Linux kernel has hundreds of switches (*sysctls*) whose defaults favour comp
 
 ### Kernel modules that never load
 
-Much of the kernel is in modules, loaded when first needed, and the kernel decides that something is needed when any account asks: opening a socket of a network protocol loads its module, mounting an image loads its filesystem's driver. So code that almost nobody uses, and few people review, is within reach of every local account and every container. Many kernel privilege escalations started in exactly such modules (the DCCP, RDS and TIPC protocols, old filesystems). The role [refuses them](tasks/modprobe.yml#L2 "§doc base.module-blocklist"): every attempt to load one fails. The list covers filesystems of old systems and optical discs, rarely used network protocols, and hardware a server in a data centre or a VM does not have (Bluetooth, FireWire, Thunderbolt, USB disks); each is named with what it is in `/etc/modprobe.d/teamhardened-blocklist.conf`. A host that needs one, such as a physical server that backs up to a USB disk, [allows it by name](defaults/main.yml#L105 "§doc base.module-blocklist-setting"), and every run says so.
+Much of the kernel is in modules, loaded when first needed, and the kernel decides that something is needed when any account asks: opening a socket of a network protocol loads its module, mounting an image loads its filesystem's driver. So code that almost nobody uses, and few people review, is within reach of every local account and every container. Many kernel privilege escalations started in exactly such modules (the DCCP, RDS and TIPC protocols, old filesystems). The role [refuses them](tasks/modprobe.yml#L2 "§doc base.module-blocklist"): every attempt to load one fails. The list covers filesystems of old systems and optical discs, rarely used network protocols, and hardware a server in a data centre or a VM does not have (Bluetooth, FireWire, Thunderbolt, USB disks); each is named with what it is in `/etc/modprobe.d/teamhardened-blocklist.conf`. A host that needs one, such as a physical server that backs up to a USB disk, [allows it by name](defaults/main.yml#L119 "§doc base.module-blocklist-setting"), and every run says so.
+
+### IPv6 router advertisements
+
+On an IPv6 network, the router announces itself with *router advertisements*: "send your traffic through me", "take an address from this range". Nothing proves an advertisement came from the real router, and any machine on the same network segment can send one (another customer's server on a provider's shared network, a neighbour an attacker took over). A host that listens to a forged one sends its IPv6 traffic through the forger, who can then read or change it. A host whose IPv6 address is set by hand, or that has none, needs no advertisements at all, so the role [makes it stop listening](tasks/router_advertisements.yml#L2 "§doc base.router-advertisements"). Each distribution listens in its own place (the kernel, systemd-networkd, NetworkManager, dhcpcd), and a kernel setting alone leaves the network manager listening, so each is told.
+
+A host that takes its IPv6 address or route from advertisements (*SLAAC*, which Linode uses, or DHCPv6) keeps listening: refusing them would take its IPv6 away. On such a host the CIS, STIG and DevSec scans report "router advertisements accepted", by design. [`ipv6_router_advertisements`](defaults/main.yml#L42 "§doc base.router-advertisements-setting") decides otherwise. Set it to `accept` before a provider turns IPv6 on for a host that refuses them now.
 
 ### Patching
 
@@ -99,6 +105,7 @@ Many roles find things worth telling a person about: a scan finding, a failed ba
 | Link tricks in shared directories | [protected hard and symbolic links](templates/sysctl-hardening.conf.j2#L205 "§doc base.sysctl-fs"), pipes and files |
 | Rarely used kernel code loaded on demand | [modules for old filesystems, rare protocols and absent hardware refused](tasks/modprobe.yml#L2 "§doc base.module-blocklist") |
 | A root exploit swapping in its own kernel, or winning a kernel race | [kexec, line discipline autoloading and unprivileged userfaultfd off](templates/sysctl-hardening.conf.j2#L183 "§doc base.sysctl-entry-points") |
+| A forged router on the network segment | [IPv6 router advertisements refused](tasks/router_advertisements.yml#L2 "§doc base.router-advertisements") where the host's IPv6 needs none, by the kernel and its network manager |
 | A reboot or a root shell from the console | [Ctrl-Alt-Del and the debug shell masked](tasks/services.yml#L58 "§doc base.masked-units") |
 | An admin's files read by other accounts, a job left behind to come back | [home directories for their owner, cron and at for root only](tasks/accounts.yml#L2 "§doc base.accounts") |
 | Weak local passwords | [password rules from a standard](tasks/pam.yml#L37 "§doc base.pwquality"), [checked as written](tasks/pam.yml#L61 "§doc base.pwquality-check") |
@@ -122,7 +129,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Whatever `server_timezone` is, everything on the server shows that one zone, in one format: alerts and their saved reports (`2026-11-05 00:39:40 UTC`, the zone named because an email is read elsewhere), the alert ID, the digests' event lines, `waf-log` and `project-logs` (the same, without the zone name: their `-s` reads that time), and the containers' own log lines (Podman's `tz = "local"`; the WAF's containers on Docker too).
 >
-> **Configurable:** [`base_timezone_enforcement_enabled`](defaults/main.yml#L83 "§doc base.settings") — turn it off only where cloud-init or an image already owns the timezone. **In the code:** [the task](tasks/main.yml#L62 "§doc base.timezone").
+> **Configurable:** [`base_timezone_enforcement_enabled`](defaults/main.yml#L97 "§doc base.settings") — turn it off only where cloud-init or an image already owns the timezone. **In the code:** [the task](tasks/main.yml#L62 "§doc base.timezone").
 
 </details>
 
@@ -133,7 +140,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Legacy protocols like telnet, FTP, and rsh were designed before encryption was standard — they send your username, password, and all data in plaintext that anyone on the same network can read with a packet sniffer. There is no situation on a modern server where these should be installed. Removing the packages prevents them from being accidentally started or exploited via a vulnerability in a daemon you didn't know was there.
 >
-> **Configurable:** [`base_insecure_packages_enabled`](defaults/main.yml#L83 "§doc base.settings") — 🚨 `true` leaves cleartext-password tools installed. **In the code:** [the task](tasks/packages.yml#L24 "§doc base.remove-packages").
+> **Configurable:** [`base_insecure_packages_enabled`](defaults/main.yml#L97 "§doc base.settings") — 🚨 `true` leaves cleartext-password tools installed. **In the code:** [the task](tasks/packages.yml#L24 "§doc base.remove-packages").
 
 </details>
 
@@ -320,7 +327,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Every running service is a potential attack surface — an unpatched vulnerability in a daemon you don't need is just as dangerous as one you do. The `base` role stops and disables services like Bluetooth, CUPS (printing), and avahi (mDNS discovery) that have no place on a headless server. Fewer running processes means fewer things that can be exploited.
 >
-> **Configurable:** [`base_unused_services_enabled`](defaults/main.yml#L83 "§doc base.settings") — 🚨 `true` leaves those listening daemons running. **In the code:** [the task](tasks/services.yml#L19 "§doc base.services").
+> **Configurable:** [`base_unused_services_enabled`](defaults/main.yml#L97 "§doc base.settings") — 🚨 `true` leaves those listening daemons running. **In the code:** [the task](tasks/services.yml#L19 "§doc base.services").
 
 </details>
 
@@ -331,7 +338,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > While SSH password authentication is disabled, local passwords still matter — for sudo prompts, console access, and service accounts. The `pam_pwquality` module checks every password when it is set (`passwd`, `chpasswd`, the first sudo password) against [the rules of `password_standard`](../common/vars/main.yml), written to `/etc/security/pwquality.conf` with a comment for each. A rule the library does not know [stops the run](tasks/pam.yml#L61 "§doc base.pwquality-check"): the library would otherwise refuse every password, leaving admins unable to set one. The day the rules last change is [recorded](tasks/pam.yml#L76 "§doc base.pwquality-since"), for renewing older passwords.
 >
-> **Configurable:** [`password_standard` and `password_rules`](../common/defaults/main/passwords.yml#L8 "§doc passwords.standard"); [`pam_password_quality_enabled`](defaults/main.yml#L83 "§doc base.settings") — turning it off allows trivially weak local passwords. **In the code:** [the task](tasks/pam.yml#L37 "§doc base.pwquality").
+> **Configurable:** [`password_standard` and `password_rules`](../common/defaults/main/passwords.yml#L8 "§doc passwords.standard"); [`pam_password_quality_enabled`](defaults/main.yml#L97 "§doc base.settings") — turning it off allows trivially weak local passwords. **In the code:** [the task](tasks/pam.yml#L37 "§doc base.pwquality").
 >
 > [Read more 🡽](https://github.com/libpwquality/libpwquality)
 
@@ -344,7 +351,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The time between a CVE being published and an attacker having a working exploit is shrinking — sometimes measured in hours. Waiting for a weekly patch window leaves systems exposed. This playbook enables unattended-upgrades (Debian/Ubuntu), dnf-automatic (RHEL), or a zypper-based systemd timer (openSUSE) to apply security advisories daily, with email confirmation of what was patched. Only security packages are updated automatically; major version changes require a manual run.
 >
-> **Configurable:** [`unattended_upgrades_enabled`](defaults/main.yml#L138 "§doc base.updates-setting") — turning it off leaves known vulnerabilities open until someone patches by hand. **In the code:** [the task](tasks/unattended_upgrades.yml#L2 "§doc base.updates").
+> **Configurable:** [`unattended_upgrades_enabled`](defaults/main.yml#L152 "§doc base.updates-setting") — turning it off leaves known vulnerabilities open until someone patches by hand. **In the code:** [the task](tasks/unattended_upgrades.yml#L2 "§doc base.updates").
 >
 > [Read more 🡽](https://wiki.debian.org/UnattendedUpgrades)
 
@@ -357,7 +364,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A package update replaces files on disk, but a running program keeps the code it loaded when it started. After a library update (OpenSSL, glibc) every service that had loaded it still runs the vulnerable copy, for weeks if nothing restarts it, and a new kernel runs only after a reboot. `restart-check` finds those services the way the kernel sees them, as a program still mapping a file that was deleted, and traces each to its systemd unit. After every update run, and daily, it restarts them, except the units whose restart would cut logins, desktop sessions or the projects' containers, and raises one alert listing what it restarted, what is left for you, and why a reboot is needed. The same pending list is raised again only after a week.
 >
-> **Configurable:** [`update_restart_policy`](defaults/main.yml#L157 "§doc base.restart-setting") — `restart` (default) or `alert`, which restarts nothing and leaves the fix idle until you do; `update_restart_skip_units`, the units only listed. **In the code:** [the check](templates/restart-check.j2#L2 "§doc base.restart-check"), [how it is started](tasks/restarts.yml#L2 "§doc base.restarts").
+> **Configurable:** [`update_restart_policy`](defaults/main.yml#L171 "§doc base.restart-setting") — `restart` (default) or `alert`, which restarts nothing and leaves the fix idle until you do; `update_restart_skip_units`, the units only listed. **In the code:** [the check](templates/restart-check.j2#L2 "§doc base.restart-check"), [how it is started](tasks/restarts.yml#L2 "§doc base.restarts").
 
 </details>
 
@@ -437,7 +444,15 @@ These commands only read; they are safe on a production server.
 
    Expect `install /bin/false` and `masked`.
 
-5. **The updaters are scheduled:**
+5. **Router advertisements are refused** (on a host whose IPv6 comes from none):
+
+   ```bash
+   sysctl net.ipv6.conf.all.accept_ra net.ipv6.conf.default.accept_ra; ip -6 route show proto ra
+   ```
+
+   Expect `0`, `0` and no routes. On a host that keeps listening (SLAAC), the values are `1`.
+
+6. **The updaters are scheduled:**
 
    ```bash
    systemctl list-timers 'apt-daily-upgrade*' 'dnf-automatic*' 'zypper-security*' 'vendor-package-*'
@@ -445,7 +460,7 @@ These commands only read; they are safe on a production server.
 
    One distribution timer (`apt-daily-upgrade` runs unattended-upgrades on Debian and Ubuntu, `dnf-automatic-install` on Rocky and AlmaLinux, `zypper-security-update` on openSUSE), plus `vendor-package-check` and, under `auto`, `vendor-package-update`.
 
-6. **Nothing is left on old code:**
+7. **Nothing is left on old code:**
 
    ```bash
    sudo restart-check --dry-run
@@ -453,7 +468,7 @@ These commands only read; they are safe on a production server.
 
    Expect `Nothing to restart, no reboot needed.`, or the list the last alert gave.
 
-7. **What vendor software is installed, and at which version:**
+8. **What vendor software is installed, and at which version:**
 
    ```bash
    sudo /usr/local/sbin/vendor-package-update.sh report
@@ -461,7 +476,7 @@ These commands only read; they are safe on a production server.
 
    One `package: "version"` line per vendor package, ready to paste as pins.
 
-8. **The disk check runs, and saved reports are root's alone:**
+9. **The disk check runs, and saved reports are root's alone:**
 
    ```bash
    systemctl list-timers disk-space-alert.timer
@@ -519,12 +534,12 @@ The playbook's time limits for its long jobs (an AIDE scan, a project's first st
 
 UFW's rules need kernel modules (connection tracking, rate limits, matching by account) that a Rocky or AlmaLinux 10 cloud image leaves out: it ships only the kernel's core modules, and they are in `kernel-modules-extra`. Installed along with UFW, that package would come for the newest kernel in the repositories, not the one running, and UFW could not start. So the role [installs the running kernel's own copy](tasks/kernel_modules.yml#L2 "§doc base.kernel-modules") first, and the firewall starts without a reboot.
 
-Only if the running kernel's copy is no longer in the repositories (an old image, after a minor release) does the run install the newest one and reboot into its kernel. It does that before the ssh role changes how logins work, so the run logs back in as it started. A host whose logins already need a TOTP code (one made from a golden image, or any run after the first) is never rebooted by the run, because Ansible cannot type a code to log back in: the run stops and says to reboot the host, open the connection again with `scripts/ansible-connect.py` and run the playbook again. Set [`base_kernel_reboot_enabled: false`](defaults/main.yml#L117 "§doc base.kernel-reboot-setting") to have the run stop instead, so you reboot the host yourself and run the playbook again.
+Only if the running kernel's copy is no longer in the repositories (an old image, after a minor release) does the run install the newest one and reboot into its kernel. It does that before the ssh role changes how logins work, so the run logs back in as it started. A host whose logins already need a TOTP code (one made from a golden image, or any run after the first) is never rebooted by the run, because Ansible cannot type a code to log back in: the run stops and says to reboot the host, open the connection again with `scripts/ansible-connect.py` and run the playbook again. Set [`base_kernel_reboot_enabled: false`](defaults/main.yml#L131 "§doc base.kernel-reboot-setting") to have the run stop instead, so you reboot the host yourself and run the playbook again.
 
 ## Where it lives in the code
 
-- **Settings you change:** [hostname and timezone](../common/defaults/main/host.yml#L5 "§doc base.identity-setting") (shared); [the kernel settings, `sysctl`](defaults/main.yml#L9 "§doc base.sysctl-setting") ([checked](tasks/sysctl.yml#L7 "§doc base.sysctl-checks")), [loose reverse-path filtering on some interfaces](defaults/main.yml#L33 "§doc base.rp-loose-setting"), [the escape hatches](defaults/main.yml#L83 "§doc base.settings"), [kernel modules allowed after all](defaults/main.yml#L105 "§doc base.module-blocklist-setting"), [the reboot for the firewall's modules, if needed](defaults/main.yml#L117 "§doc base.kernel-reboot-setting") and [automatic updates and reboots](defaults/main.yml#L138 "§doc base.updates-setting"), [restarts after updates](defaults/main.yml#L157 "§doc base.restart-setting") (`defaults/main.yml`); [the vendor package policy and pins](../common/defaults/main/updates.yml#L6 "§doc base.vendor-setting") and [the standalone tools policy and pins](../common/defaults/main/updates.yml#L87 "§doc base.standalone-setting") (shared, `roles/common`).
-- **The tasks:** [hostname](tasks/main.yml#L32 "§doc base.identity") · [timezone](tasks/main.yml#L62 "§doc base.timezone") · [insecure packages](tasks/packages.yml#L24 "§doc base.remove-packages") · [essential packages](tasks/packages.yml#L47 "§doc base.packages") · [the firewall's kernel modules](tasks/kernel_modules.yml#L2 "§doc base.kernel-modules") · [kernel settings](tasks/sysctl.yml#L79 "§doc base.sysctl") · [core dumps](tasks/sysctl.yml#L95 "§doc base.core-dumps") · [kernel modules refused](tasks/modprobe.yml#L2 "§doc base.module-blocklist") · [unused services](tasks/services.yml#L19 "§doc base.services") · [Ctrl-Alt-Del and the debug shell](tasks/services.yml#L58 "§doc base.masked-units") · [/dev/shm](tasks/mounts.yml#L24 "§doc base.shm") · [home directories, cron and at, file modes](tasks/accounts.yml#L2 "§doc base.accounts") ([cron and at](tasks/accounts.yml#L45 "§doc base.cron-access")) · [password quality](tasks/pam.yml#L37 "§doc base.pwquality") · [banners](tasks/banner.yml#L29 "§doc base.banners")
+- **Settings you change:** [hostname and timezone](../common/defaults/main/host.yml#L5 "§doc base.identity-setting") (shared); [the kernel settings, `sysctl`](defaults/main.yml#L9 "§doc base.sysctl-setting") ([checked](tasks/sysctl.yml#L7 "§doc base.sysctl-checks")), [loose reverse-path filtering on some interfaces](defaults/main.yml#L33 "§doc base.rp-loose-setting"), [IPv6 router advertisements](defaults/main.yml#L42 "§doc base.router-advertisements-setting"), [the escape hatches](defaults/main.yml#L97 "§doc base.settings"), [kernel modules allowed after all](defaults/main.yml#L119 "§doc base.module-blocklist-setting"), [the reboot for the firewall's modules, if needed](defaults/main.yml#L131 "§doc base.kernel-reboot-setting") and [automatic updates and reboots](defaults/main.yml#L152 "§doc base.updates-setting"), [restarts after updates](defaults/main.yml#L171 "§doc base.restart-setting") (`defaults/main.yml`); [the vendor package policy and pins](../common/defaults/main/updates.yml#L6 "§doc base.vendor-setting") and [the standalone tools policy and pins](../common/defaults/main/updates.yml#L87 "§doc base.standalone-setting") (shared, `roles/common`).
+- **The tasks:** [hostname](tasks/main.yml#L32 "§doc base.identity") · [timezone](tasks/main.yml#L62 "§doc base.timezone") · [insecure packages](tasks/packages.yml#L24 "§doc base.remove-packages") · [essential packages](tasks/packages.yml#L47 "§doc base.packages") · [the firewall's kernel modules](tasks/kernel_modules.yml#L2 "§doc base.kernel-modules") · [kernel settings](tasks/sysctl.yml#L79 "§doc base.sysctl") · [core dumps](tasks/sysctl.yml#L95 "§doc base.core-dumps") · [kernel modules refused](tasks/modprobe.yml#L2 "§doc base.module-blocklist") · [IPv6 router advertisements](tasks/router_advertisements.yml#L2 "§doc base.router-advertisements") ([the running dhcpcd](tasks/router_advertisements.yml#L346 "§doc base.router-advertisements-dhcpcd")) · [unused services](tasks/services.yml#L19 "§doc base.services") · [Ctrl-Alt-Del and the debug shell](tasks/services.yml#L58 "§doc base.masked-units") · [/dev/shm](tasks/mounts.yml#L24 "§doc base.shm") · [home directories, cron and at, file modes](tasks/accounts.yml#L2 "§doc base.accounts") ([cron and at](tasks/accounts.yml#L45 "§doc base.cron-access")) · [password quality](tasks/pam.yml#L37 "§doc base.pwquality") · [banners](tasks/banner.yml#L29 "§doc base.banners")
 - **The kernel settings**, `templates/sysctl-hardening.conf.j2`, each with the attack it stops: [ICMP](templates/sysctl-hardening.conf.j2#L22 "§doc base.sysctl-icmp") · [routing](templates/sysctl-hardening.conf.j2#L39 "§doc base.sysctl-routing") ([loosened on some interfaces](templates/sysctl-hardening.conf.j2#L93 "§doc base.sysctl-rp-loose")) · [TCP](templates/sysctl-hardening.conf.j2#L111 "§doc base.sysctl-tcp") · [kernel memory](templates/sysctl-hardening.conf.j2#L128 "§doc base.sysctl-kernel") · [kernel features exploits use](templates/sysctl-hardening.conf.j2#L183 "§doc base.sysctl-entry-points") · [filesystem](templates/sysctl-hardening.conf.j2#L205 "§doc base.sysctl-fs") · [BPF](templates/sysctl-hardening.conf.j2#L253 "§doc base.sysctl-bpf") · [Kubernetes](templates/sysctl-hardening.conf.j2#L282 "§doc base.sysctl-k8s")
 - **Updates:** [distribution updaters](tasks/unattended_upgrades.yml#L2 "§doc base.updates") · [config files kept](templates/50unattended-upgrades.j2#L74 "§doc base.updates-conffiles") · [Debian's point releases](templates/50unattended-upgrades.j2#L21 "§doc base.updates-point-releases") · [the Ubuntu Pro warning](tasks/unattended_upgrades.yml#L103 "§doc base.ubuntu-pro") · [restarts and reboots after updates](tasks/restarts.yml#L2 "§doc base.restarts") · [the restart check](templates/restart-check.j2#L2 "§doc base.restart-check") · [vendor updates](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates") · [the vendor update script](templates/vendor-package-update.sh.j2#L2 "§doc base.vendor-script") · [how a role installs a vendor package](tasks/vendor_package.yml#L2 "§doc base.vendor-package") · [vendor apt repositories](tasks/apt_vendor_repo.yml#L2 "§doc base.apt-vendor-repo") · [standalone tools](tasks/github_release.yml#L2 "§doc base.github-release")
 - **Alerts:** [host-alert](templates/host-alert.j2#L6 "§doc base.host-alert") · [disk space](templates/disk-space-alert.sh.j2#L6 "§doc base.disk-alert") · [a failed service](templates/service-failure-alert.sh.j2#L6 "§doc base.failure-alert") · [the settings](../common/defaults/main/alerting.yml#L5 "§doc base.alert-settings")
@@ -536,6 +551,7 @@ Only if the running kernel's copy is no longer in the repositories (an old image
 - **Services restart on their own after updates**, for a moment each, at the update's hour (`update_restart_policy: restart`). `alert` avoids that, and leaves each fix idle until you restart the service.
 - **Reboots are yours to schedule.** Kernel fixes need a reboot, which an alert announces; `unattended_upgrades_reboot_enabled` is off by default.
 - **Strict reverse-path filtering can drop real traffic on a host with several networks**, when replies would leave through another interface than the requests came in on. Add the missing route, or loosen it on that interface alone: [Hosts on more than one network](../../docs/multiple-networks.md#asymmetric-routes-and-reverse-path-filtering).
+- **A host that refuses router advertisements does not pick up IPv6 later on its own.** When a provider turns IPv6 on by SLAAC for a server that had none, set `ipv6_router_advertisements: accept` for it first. Setting it back to `accept` takes effect at once for the network managers; an interface the kernel alone handles (ifupdown) listens again after a reboot.
 - **A refused module that is already loaded stays loaded** until the next boot; the blocklist stops it loading again.
 - **Debugging is for root:** with `kernel.yama.ptrace_scope` at 2, `strace` and `gdb` attach to a process only under `sudo`. Crash dumps are never kept (`kdump` is stopped, as `kexec` is forbidden), so a kernel crash leaves only its log.
 - **`/tmp` is left alone.** Making it `noexec` needs its own partition or tmpfs, set up when the server is installed.

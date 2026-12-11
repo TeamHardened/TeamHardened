@@ -1,0 +1,375 @@
+---
+# §doc base.router-advertisements — IPv6 router advertisements refused
+# =============================================================================
+# IPv6 router advertisements
+#
+# A router on an IPv6 network announces itself with router advertisements
+# (RAs): "send through me", "take an address from this prefix". Any machine
+# on the same network segment can send one, and nothing proves it came from
+# the real router. A host that listens to a forged one takes the attacker as
+# its route (and can send its traffic through them) or takes addresses and
+# DNS servers from them. A host whose IPv6 is set by hand, or that has none,
+# needs no RAs at all, so it stops listening.
+#
+# Who listens differs by distribution, so each is told:
+#   - the kernel (ifupdown, and every interface created later): the sysctl
+#     file below, net.ipv6.conf.*.accept_ra = 0 and the keys beside it;
+#   - systemd-networkd (Debian and Ubuntu cloud images): IPv6AcceptRA=no
+#     beside each network file;
+#   - NetworkManager (Rocky/AlmaLinux, openSUSE): each profile that takes
+#     its IPv6 setup from RAs (ipv6.method auto) is set to its static
+#     addresses (manual) or to link-local addresses only (link-local);
+#   - dhcpcd (Debian installed from its ISO): noipv6rs.
+#
+# A host whose IPv6 address or route came from an RA (SLAAC, as on Linode,
+# or DHCPv6, which an RA starts) keeps listening: refusing them would take
+# its IPv6 away. The CIS, STIG and DevSec scans then report "router
+# advertisements accepted" for that host, by design.
+# ipv6_router_advertisements (defaults/main.yml) decides otherwise.
+# =============================================================================
+
+- name: Validate ipv6_router_advertisements
+  ansible.builtin.assert:
+    that:
+      - ipv6_router_advertisements in ['auto', 'accept', 'refuse']
+    fail_msg: >-
+      ipv6_router_advertisements takes auto, accept or refuse. Got:
+      {{ ipv6_router_advertisements | to_json }}
+    quiet: true
+
+# "dynamic" marks an address with a lifetime, which only SLAAC and DHCPv6
+# give; "proto ra" marks a route learnt from an RA.
+- name: Read the IPv6 addresses that have a lifetime
+  ansible.builtin.command: ip -j -6 address show scope global
+  register: _base_ra_addresses
+  changed_when: false
+
+- name: Read the IPv6 routes learnt from router advertisements
+  ansible.builtin.command: ip -j -6 route show proto ra
+  register: _base_ra_routes
+  changed_when: false
+
+# ifupdown starts SLAAC or DHCPv6 itself when the interface comes up, even
+# if no router answered this time.
+- name: Find ifupdown interfaces that take their IPv6 setup from the network
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    cat /etc/network/interfaces /etc/network/interfaces.d/* 2>/dev/null
+    | grep -E '^[[:space:]]*iface[[:space:]]+[^[:space:]]+[[:space:]]+inet6[[:space:]]+(auto|dhcp)'
+    || true
+  args:
+    executable: /bin/bash
+  register: _base_ra_ifupdown
+  changed_when: false
+
+- name: Decide whether the host uses router advertisements now
+  ansible.builtin.set_fact:
+    _base_ra_in_use: >-
+      {{ (_base_ra_addresses.stdout | from_json
+          | map(attribute='addr_info') | flatten
+          | selectattr('dynamic', 'defined') | selectattr('dynamic') | list | length > 0)
+         or (_base_ra_routes.stdout | from_json | length > 0)
+         or (_base_ra_ifupdown.stdout | trim | length > 0) }}
+
+- name: Decide whether it refuses them
+  ansible.builtin.set_fact:
+    _base_ra_refuse: >-
+      {{ ipv6_router_advertisements == 'refuse'
+         or (ipv6_router_advertisements == 'auto' and not (_base_ra_in_use | bool)) }}
+
+- name: Warn that refusing router advertisements takes this host's IPv6 setup away
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  ipv6_router_advertisements is refuse, but this host's IPv6 address
+      or route comes from router advertisements: it loses them at the next
+      network restart or reboot. Set it to auto to keep them.
+  when:
+    - ipv6_router_advertisements == 'refuse'
+    - _base_ra_in_use | bool
+
+- name: Read which network managers run
+  ansible.builtin.service_facts:
+
+- name: Keep the network managers' state
+  ansible.builtin.set_fact:
+    _base_ra_networkd: "{{ (ansible_facts.services['systemd-networkd.service'] | default({})).state | default('') == 'running' }}"
+    _base_ra_nm: "{{ (ansible_facts.services['NetworkManager.service'] | default({})).state | default('') == 'running' }}"
+
+# -g prints the fields alone, separated by ':' (none of the three can hold
+# one).
+- name: List NetworkManager's profiles
+  ansible.builtin.command: nmcli -g UUID,TYPE,DEVICE connection show
+  register: _base_ra_nm_profiles
+  changed_when: false
+  when: _base_ra_nm | bool
+
+# NetworkManager has no place to note why a profile changed, so the profiles
+# this role moved off "auto" are listed here, to move them back when RAs are
+# accepted again.
+- name: Read the NetworkManager profiles this role moved off router advertisements
+  ansible.builtin.slurp:
+    src: /var/lib/teamhardened/ipv6-ra-nm-profiles
+  register: _base_ra_nm_state
+  failed_when: false
+
+- name: Keep that list
+  ansible.builtin.set_fact:
+    _base_ra_nm_moved: >-
+      {{ (_base_ra_nm_state.content | default('') | b64decode).split() }}
+
+- name: Find whether dhcpcd is configured
+  ansible.builtin.stat:
+    path: /etc/dhcpcd.conf
+  register: _base_ra_dhcpcd
+
+- name: Refuse router advertisements
+  when: _base_ra_refuse | bool
+  block:
+    - name: Deploy the kernel's router advertisement settings
+      ansible.builtin.template:
+        src: sysctl-router-advertisements.conf.j2
+        dest: /etc/sysctl.d/98-ipv6-router-advertisements.conf
+        owner: root
+        group: root
+        mode: "0644"
+      register: _base_ra_sysctl
+
+    - name: Apply them now
+      ansible.builtin.command: sysctl --system
+      changed_when: true
+      when: _base_ra_sysctl is changed
+
+    - name: Find systemd-networkd's network files
+      ansible.builtin.find:
+        paths: [/run/systemd/network, /etc/systemd/network]
+        patterns: "*.network"
+      register: _base_ra_network_files
+      when: _base_ra_networkd | bool
+
+    - name: Create the drop-in directories beside the network files
+      ansible.builtin.file:
+        path: "/etc/systemd/network/{{ item }}.d"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop: "{{ _base_ra_network_files.files | default([]) | map(attribute='path') | map('basename') | unique | list }}"
+      when: _base_ra_networkd | bool
+
+    - name: Tell systemd-networkd to refuse router advertisements
+      ansible.builtin.copy:
+        dest: "/etc/systemd/network/{{ item }}.d/50-ipv6-router-advertisements.conf"
+        content: |
+          # Managed by Ansible (base role): this host's IPv6 needs no router
+          # advertisements, so forged ones cannot set its route or addresses.
+          # ipv6_router_advertisements decides it.
+          [Network]
+          IPv6AcceptRA=no
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ _base_ra_network_files.files | default([]) | map(attribute='path') | map('basename') | unique | list }}"
+      register: _base_ra_networkd_conf
+      when: _base_ra_networkd | bool
+
+    - name: Have systemd-networkd read its new settings
+      ansible.builtin.command: networkctl reload
+      changed_when: true
+      when: _base_ra_networkd_conf is changed
+
+    - name: Read each wired profile's IPv6 method and static addresses
+      ansible.builtin.command: nmcli -g ipv6.method,ipv6.addresses connection show {{ item.split(':')[0] }}
+      loop: >-
+        {{ (_base_ra_nm_profiles.stdout_lines | default([]))
+           | select('search', ':(802-3-ethernet|vlan|bond|bridge|team|infiniband):') | list }}
+      register: _base_ra_nm_methods
+      changed_when: false
+      when: _base_ra_nm | bool
+
+    # With static addresses, manual keeps them; without, link-local keeps
+    # only the fe80:: address every IPv6 interface has.
+    - name: Choose what each NetworkManager profile on router advertisements moves to
+      ansible.builtin.set_fact:
+        _base_ra_nm_to_move: >-
+          {%- set out = [] -%}
+          {%- for r in _base_ra_nm_methods.results | default([]) | selectattr('stdout_lines', 'defined')
+                if (r.stdout_lines[0] | default('')) == 'auto' -%}
+            {%- set _ = out.append({'uuid': r.item.split(':')[0], 'device': r.item.split(':')[2],
+                                    'method': 'manual' if (r.stdout_lines[1] | default('') | trim) else 'link-local'}) -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: Create the playbook's state directory
+      ansible.builtin.file:
+        path: /var/lib/teamhardened
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      when: _base_ra_nm_to_move | length > 0
+
+    # Noted before the change, so a run that fails halfway still knows
+    # which profiles to move back.
+    - name: Note the NetworkManager profiles moved off router advertisements
+      ansible.builtin.copy:
+        dest: /var/lib/teamhardened/ipv6-ra-nm-profiles
+        content: |
+          {% for u in (_base_ra_nm_moved + (_base_ra_nm_to_move | map(attribute='uuid') | list)) | unique %}
+          {{ u }}
+          {% endfor %}
+        owner: root
+        group: root
+        mode: "0600"
+      when: _base_ra_nm_to_move | length > 0
+
+    # The running connection first, in place, without taking the interface
+    # down (and the run's own connection with it); the stored profile
+    # second, so a run that fails between the two finds the profile still
+    # on auto and does both again.
+    - name: Move the running connections off router advertisements
+      ansible.builtin.command: nmcli device modify {{ item.device }} ipv6.method {{ item.method }}
+      loop: "{{ _base_ra_nm_to_move | selectattr('device') | list }}"
+      loop_control:
+        label: "{{ item.device }}"
+      changed_when: true
+
+    - name: Move NetworkManager's profiles off router advertisements
+      ansible.builtin.command: nmcli connection modify {{ item.uuid }} ipv6.method {{ item.method }}
+      loop: "{{ _base_ra_nm_to_move }}"
+      loop_control:
+        label: "{{ item.uuid }} ({{ item.device | default('inactive', true) }})"
+      changed_when: true
+
+    - name: Tell dhcpcd to refuse router advertisements
+      ansible.builtin.blockinfile:
+        path: /etc/dhcpcd.conf
+        marker: "# {mark} ipv6_router_advertisements (base role)"
+        block: |
+          # This host's IPv6 needs no router advertisements.
+          noipv6rs
+      register: _base_ra_dhcpcd_added
+      when: _base_ra_dhcpcd.stat.exists
+
+- name: Listen to router advertisements again
+  when: not (_base_ra_refuse | bool)
+  block:
+    - name: Remove the kernel's router advertisement settings
+      ansible.builtin.file:
+        path: /etc/sysctl.d/98-ipv6-router-advertisements.conf
+        state: absent
+      register: _base_ra_sysctl_removed
+
+    # The file's values stay in the running kernel until a reboot: put back
+    # the kernel's own defaults (Documentation/networking/ip-sysctl.rst),
+    # for "all" and for interfaces created from now on.
+    - name: Put back the kernel's own values
+      ansible.builtin.command: >-
+        sysctl -w
+        {% for scope in ['all', 'default'] %}
+        net.ipv6.conf.{{ scope }}.accept_ra=1
+        net.ipv6.conf.{{ scope }}.accept_ra_defrtr=1
+        net.ipv6.conf.{{ scope }}.accept_ra_pinfo=1
+        net.ipv6.conf.{{ scope }}.accept_ra_rtr_pref=1
+        net.ipv6.conf.{{ scope }}.autoconf=1
+        net.ipv6.conf.{{ scope }}.max_addresses=16
+        net.ipv6.conf.{{ scope }}.router_solicitations=-1
+        {% endfor %}
+      changed_when: true
+      when: _base_ra_sysctl_removed is changed
+
+    - name: Find the systemd-networkd drop-ins that refused them
+      ansible.builtin.find:
+        paths: /etc/systemd/network
+        patterns: 50-ipv6-router-advertisements.conf
+        recurse: true
+      register: _base_ra_networkd_dropins
+
+    - name: Remove them
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ _base_ra_networkd_dropins.files }}"
+      loop_control:
+        label: "{{ item.path }}"
+      register: _base_ra_networkd_removed
+
+    - name: Have systemd-networkd read its settings again
+      ansible.builtin.command: networkctl reload
+      changed_when: true
+      when:
+        - _base_ra_networkd_removed is changed
+        - _base_ra_networkd | bool
+
+    - name: Move the running connections back to router advertisements
+      ansible.builtin.command: nmcli device modify {{ item.split(':')[2] }} ipv6.method auto
+      loop: >-
+        {{ (_base_ra_nm_profiles.stdout_lines | default([]))
+           | select('match', '^(' ~ (_base_ra_nm_moved | map('regex_escape') | join('|')) ~ '):[^:]*:.+$') | list }}
+      changed_when: true
+      when:
+        - _base_ra_nm | bool
+        - _base_ra_nm_moved | length > 0
+
+    # A profile deleted since is left out.
+    - name: Move NetworkManager's profiles back to router advertisements
+      ansible.builtin.command: nmcli connection modify {{ item }} ipv6.method auto
+      loop: >-
+        {{ _base_ra_nm_moved
+           | select('in', (_base_ra_nm_profiles.stdout_lines | default([])) | map('split', ':') | map('first') | list)
+           | list }}
+      changed_when: true
+      when: _base_ra_nm | bool
+
+    - name: Forget the profiles moved off router advertisements
+      ansible.builtin.file:
+        path: /var/lib/teamhardened/ipv6-ra-nm-profiles
+        state: absent
+      when: _base_ra_nm | bool
+
+    - name: Remove dhcpcd's refusal
+      ansible.builtin.blockinfile:
+        path: /etc/dhcpcd.conf
+        marker: "# {mark} ipv6_router_advertisements (base role)"
+        state: absent
+      register: _base_ra_dhcpcd_removed
+      when: _base_ra_dhcpcd.stat.exists
+
+    - name: Say how the kernel listens again
+      ansible.builtin.debug:
+        msg: >-
+          The kernel listens to router advertisements again on interfaces
+          created from now on, and systemd-networkd and NetworkManager on
+          theirs already. An interface neither manages (ifupdown) listens
+          again after a reboot, or ifdown and ifup.
+      when: _base_ra_sysctl_removed is changed
+
+# §doc base.router-advertisements-dhcpcd — The running dhcpcd told
+# dhcpcd (Debian installed from its ISO) runs one process per interface
+# under ifupdown, each with its own control socket in /run/dhcpcd: eth0.sock
+# for IPv4 and IPv6, eth0-6.sock for IPv6 alone, eth0-4.sock for IPv4 alone
+# (no router advertisements to refuse), and sock for one dhcpcd managing
+# every interface. "dhcpcd -n" through the matching socket makes that
+# process read its settings again, in place, keeping its IPv4 lease.
+# Without the matching -4 or -6 it finds no process and starts a second
+# dhcpcd beside the first, so each is named exactly.
+- name: Find the running dhcpcd processes
+  ansible.builtin.find:
+    paths: /run/dhcpcd
+    patterns: "*.sock"
+    excludes: "*.unpriv.sock"
+    file_type: any
+  register: _base_ra_dhcpcd_sockets
+  when: (_base_ra_dhcpcd_added is changed) or (_base_ra_dhcpcd_removed is changed)
+
+- name: Have each read its settings again
+  ansible.builtin.command:
+    argv: >-
+      {{ ['dhcpcd', '-n'] if _sock == 'sock'
+         else ['dhcpcd', '-6', '-n', _sock[:-2]] if _sock.endswith('-6')
+         else ['dhcpcd', '-n', _sock] }}
+  vars:
+    _sock: "{{ item.path | basename | regex_replace('\\.sock$', '') }}"
+  loop: "{{ _base_ra_dhcpcd_sockets.files | default([]) | rejectattr('path', 'search', '-4\\.sock$') | list }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  changed_when: true

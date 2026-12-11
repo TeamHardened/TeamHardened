@@ -98,6 +98,13 @@
   when: sysctl_hardening_enabled | bool
   tags: sysctl
 
+- name: Refuse IPv6 router advertisements where the host does not use them
+  ansible.builtin.include_tasks:
+    file: router_advertisements.yml
+    apply:
+      tags: [sysctl, router_advertisements] # lets `--tags` reach the included tasks too
+  tags: [sysctl, router_advertisements]
+
 # Before the roles whose long jobs record how long they took (AIDE, projects).
 - name: Install the job duration recorder
   ansible.builtin.include_tasks: durations.yml
