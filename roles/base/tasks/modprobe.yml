@@ -14,6 +14,25 @@
 #                                 by alias (a socket call, a mount)
 #   blacklist <module>            it is not loaded for hardware it matches
 # A module already loaded stays loaded until the next boot.
+#
+# Two rules of the module loader (kmod) can quietly undo the install line,
+# and both bit on openSUSE:
+#   - only the first install line for a module counts, and the files are
+#     read in name order: openSUSE's 60-blacklist_fs-hfs.conf has its own,
+#     so the file here is named 00-, to be read first;
+#   - a module with a softdep (load this other module too) ignores every
+#     install line: openSUSE gives usb_storage one, so the vendor file
+#     holding it is replaced by an empty one of the same name (a file in
+#     /etc/modprobe.d hides the one in /usr/lib/modprobe.d).
+# A softdep built into the module itself (the kernel's modules.softdep,
+# which depmod writes again for every kernel) cannot be hidden: ksmbd has
+# one on Debian, so root can still load it by name. Nothing loads it on its
+# own (only ksmbd-tools does, as root), and its blacklist line stays; the
+# kernel's module_blacklist= boot parameter refuses even that. A module
+# built into the kernel (thunderbolt on Rocky and AlmaLinux) is part of it
+# from boot, and no setting here can refuse it.
+# Every run then asks the loader what it would do for each other module, and
+# stops if one would load.
 # =============================================================================
 - name: Validate base_kernel_modules_allowed
   ansible.builtin.assert:
@@ -39,10 +58,112 @@
 - name: Refuse the kernel modules no server here needs
   ansible.builtin.template:
     src: modprobe-blocklist.conf.j2
-    dest: /etc/modprobe.d/teamhardened-blocklist.conf
+    dest: /etc/modprobe.d/00-teamhardened-blocklist.conf
     owner: root
     group: root
     mode: "0644"
+
+# The loader writes "-" and "_" in module names as the same character.
+- name: Name the refused modules as the loader does
+  ansible.builtin.set_fact:
+    _base_modules_refused: >-
+      {{ base_kernel_module_blocklist.keys() | reject('in', base_kernel_modules_allowed)
+         | map('replace', '-', '_') | list }}
+
+- name: Find the distribution's modprobe files that give modules a softdep
+  ansible.builtin.command: >-
+    grep -rlE --include=*.conf '^[[:space:]]*softdep[[:space:]]'
+    /usr/lib/modprobe.d /lib/modprobe.d
+  register: _base_softdep_files
+  changed_when: false
+  failed_when: _base_softdep_files.rc > 1
+
+- name: Read them
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop: "{{ _base_softdep_files.stdout_lines | unique }}"
+  register: _base_softdep_content
+
+# A file is hidden only when every line in it is about refused modules, so
+# nothing else it sets is lost; any other is reported below.
+- name: Choose the files to hide
+  ansible.builtin.set_fact:
+    _base_softdep_hide: >-
+      {%- set hide = [] -%}
+      {%- for r in _base_softdep_content.results -%}
+        {%- set lines = (r.content | b64decode).splitlines() | map('trim')
+                        | reject('match', '^(#|$)') | list -%}
+        {%- set mods = lines | map('split') | map(attribute=1) | map('replace', '-', '_') | list -%}
+        {%- if mods | select('in', _base_modules_refused) | list | length > 0 -%}
+          {%- set _ = hide.append({'name': r.item | basename,
+                                   'whole': mods | reject('in', _base_modules_refused) | list | length == 0}) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ hide | unique(attribute='name') }}
+
+- name: Hide the files whose softdep would undo the refusal
+  ansible.builtin.copy:
+    dest: "/etc/modprobe.d/{{ item.name }}"
+    content: |
+      # Managed by Ansible (base role): hides the distribution's file of the
+      # same name, in /usr/lib/modprobe.d. Its softdep was for a module this
+      # host refuses (00-teamhardened-blocklist.conf), and a module with a
+      # softdep ignores the line that refuses it.
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ _base_softdep_hide | selectattr('whole') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Read the softdeps built into this kernel's modules
+  ansible.builtin.slurp:
+    src: "/lib/modules/{{ ansible_facts.kernel }}/modules.softdep"
+  register: _base_builtin_softdeps
+  failed_when: false
+
+- name: Read the modules built into this kernel
+  ansible.builtin.slurp:
+    src: "/lib/modules/{{ ansible_facts.kernel }}/modules.builtin"
+  register: _base_builtin_modules
+  failed_when: false
+
+# It lists the modules it would load first (libraries such as crc16, which
+# are harmless), then the refused module's own step: install /bin/false.
+- name: Ask the module loader what it would do for each refused module
+  ansible.builtin.command: modprobe -n -v {{ item }}
+  loop: "{{ _base_modules_refused }}"
+  register: _base_modules_check
+  changed_when: false
+  failed_when: false
+
+- name: Stop if one would still load
+  ansible.builtin.assert:
+    that: _base_modules_still_load | length == 0
+    fail_msg: >-
+      These modules would still load, though the blocklist refuses them:
+      {{ _base_modules_still_load | join(', ') }}. Another file in
+      /etc/modprobe.d, /usr/lib/modprobe.d or /run/modprobe.d gives them an
+      install line read before 00-teamhardened-blocklist.conf, or a softdep
+      in a file that also sets other modules
+      ({{ _base_softdep_hide | rejectattr('whole') | map(attribute='name') | join(', ') | default('none', true) }}):
+      `modprobe -c | grep -E "^(install|softdep) <module>"` shows which.
+      Allow them in base_kernel_modules_allowed, or remove that line.
+    quiet: true
+  vars:
+    _base_modules_builtin_softdep: >-
+      {{ (_base_builtin_softdeps.content | default('') | b64decode).splitlines()
+         | select('match', '^softdep ') | map('split') | map(attribute=1)
+         | map('replace', '-', '_') | unique | list }}
+    _base_modules_builtin: >-
+      {{ (_base_builtin_modules.content | default('') | b64decode).splitlines()
+         | map('basename') | map('regex_replace', '[.]ko$', '')
+         | map('replace', '-', '_') | list }}
+    _base_modules_still_load: >-
+      {{ _base_modules_check.results
+         | rejectattr('stdout', 'search', '(?m)^install /bin/false')
+         | map(attribute='item') | reject('in', _base_modules_builtin_softdep)
+         | reject('in', _base_modules_builtin) | list }}
 
 - name: Warn about each module this host may load after all
   ansible.builtin.debug:
@@ -50,5 +171,5 @@
       ⚠️  {{ item }} ({{ base_kernel_module_blocklist[item] }}) may load
       (base_kernel_modules_allowed): any account can make the kernel load
       it, and with it code that has held privilege escalations. Why it is
-      refused otherwise: /etc/modprobe.d/teamhardened-blocklist.conf .
+      refused otherwise: /etc/modprobe.d/00-teamhardened-blocklist.conf .
   loop: "{{ base_kernel_modules_allowed }}"

@@ -65,6 +65,22 @@
 # debug-shell.service opens a root shell on tty9 with no password, for
 # debugging the boot. It is off, but `systemd.debug_shell` on the kernel's
 # command line starts it: masked, it cannot start.
+# Rocky and AlmaLinux ship ctrl-alt-del.target in /etc/systemd/system as a
+# link to reboot.target, where the mask goes; systemd will not replace it.
+- name: Look for a ctrl-alt-del.target link in the admin's unit directory
+  ansible.builtin.stat:
+    path: /etc/systemd/system/ctrl-alt-del.target
+    follow: false
+  register: _base_cad_link
+
+- name: Remove the link to reboot.target, for the mask to take its place
+  ansible.builtin.file:
+    path: /etc/systemd/system/ctrl-alt-del.target
+    state: absent
+  when:
+    - _base_cad_link.stat.islnk | default(false)
+    - _base_cad_link.stat.lnk_source != '/dev/null'
+
 - name: Mask Ctrl-Alt-Del and the debug shell
   ansible.builtin.systemd_service:
     name: "{{ item }}"

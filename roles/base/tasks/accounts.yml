@@ -73,15 +73,24 @@
 # The password hashes: readable by root (and, on Debian and openSUSE, the
 # shadow group, which the tools that check passwords run as), never by
 # others. The distributions ship them so; this keeps them so if a restore
-# or a hand edit changed it.
-- name: Keep the password hash files from other accounts
-  ansible.builtin.file:
+# or a hand edit changed it. openSUSE keeps no group passwords, so it has
+# no /etc/gshadow.
+- name: Look for the password hash files
+  ansible.builtin.stat:
     path: "{{ item }}"
-    owner: root
-    mode: o-rwx
   loop:
     - /etc/shadow
     - /etc/gshadow
+  register: _base_hash_files
+
+- name: Keep the password hash files from other accounts
+  ansible.builtin.file:
+    path: "{{ item.item }}"
+    owner: root
+    mode: o-rwx
+  loop: "{{ _base_hash_files.results | selectattr('stat.exists') | list }}"
+  loop_control:
+    label: "{{ item.item }}"
 
 # GRUB's menu lists the kernel's command line and, once a boot password is
 # set, that password's hash: root only. grub-mkconfig writes a new one after
