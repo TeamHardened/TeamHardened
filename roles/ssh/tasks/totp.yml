@@ -239,6 +239,26 @@
   ansible.builtin.getent:
     database: passwd
 
+# The users role creates the accounts. A run of this role without it
+# (--tags ssh) after an admin was added would otherwise stop at the next
+# task with "object of type 'dict' has no attribute '<name>'".
+- name: Require an account for every active admin
+  ansible.builtin.assert:
+    that: _ssh_admins_without_account | length == 0
+    fail_msg: >-
+      {{ _ssh_admins_without_account | join(', ') }} in admin_users
+      {{ 'has' if _ssh_admins_without_account | length == 1 else 'have' }}
+      no account on this host yet. The users role creates admin accounts:
+      run it with this one (--tags users,ssh), or the whole playbook.
+    quiet: true
+  vars:
+    _ssh_admins_without_account: >-
+      {{ ((admin_users | rejectattr('suspended', 'defined') | list)
+          + (admin_users | selectattr('suspended', 'defined') | rejectattr('suspended') | list))
+         | map(attribute='name')
+         | reject('in', ansible_facts.getent_passwd)
+         | list }}
+
 - name: Create each active admin's TOTP directory
   ansible.builtin.file:
     path: "{{ ansible_facts.getent_passwd[item.name][4] }}/{{ ssh_totp_dir }}"
