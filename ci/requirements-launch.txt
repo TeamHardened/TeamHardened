@@ -9,13 +9,15 @@
 #   pip install -r ci/requirements-launch.txt
 #
 # What each is for:
-#   linode_api4, polling   linode.cloud (Linode API v4)
+#   linode_api4, polling   linode.cloud (Linode API v4); ansible-specdoc,
+#                          which its modules import to describe their options
 #   python-dateutil        hetzner.hcloud (it bundles the hcloud client; its
 #                          other dependency, requests, comes with linode_api4)
 #   proxmoxer              community.proxmox (Proxmox VE API)
 #   pyvmomi, vmware-vcenter  vmware.vmware (vSphere's API, and its Automation
 #                          SDK, which vm_info needs)
 # =============================================================================
+ansible-specdoc==0.0.20
 linode_api4==5.48.0
 polling==0.3.2
 python-dateutil==2.9.0.post0
