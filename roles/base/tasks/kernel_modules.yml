@@ -23,8 +23,9 @@
 # role changes how logins work (no root login, admins only, TOTP): sshd reads
 # its new settings when it starts, and the run must reconnect after the
 # reboot with the login it began with. base_kernel_reboot_enabled: false
-# stops the run instead. Skipped in a container (Molecule), whose kernel is
-# the host's. The firewall role checks again before enabling UFW
+# stops the run instead, as does a host whose logins already need a TOTP
+# code (a golden image's), where Ansible could not log back in. Skipped in a
+# container (Molecule), whose kernel is the host's. The firewall role checks again before enabling UFW
 # (roles/firewall/tasks/kernel_modules.yml), for a run that left this role out.
 # =============================================================================
 
@@ -66,19 +67,44 @@
         - _base_kernel_missing.stdout_lines | length > 0
         - ansible_facts.os_family == 'RedHat'
 
+    # A reboot ends every login, and the run must log back in by itself. It
+    # can on a first run as root with a password (-u root -k), before the ssh
+    # role asks for TOTP codes. On a host whose sshd already asks for one (a
+    # golden image's, or any later run), Ansible came in through the
+    # connection scripts/ansible-connect.py opened, which the reboot closes,
+    # and it cannot type a code to open another: it would wait for the whole
+    # reboot_timeout and fail. Such a host stops here instead. (The path is
+    # the same on every family: roles/ssh/vars/.)
+    - name: Check whether SSH logins already need a TOTP code
+      ansible.builtin.command:
+        cmd: grep -qs pam_google_authenticator /etc/pam.d/sshd
+      register: _base_kernel_totp
+      changed_when: false
+      failed_when: _base_kernel_totp.rc > 1
+      when: _base_kernel_missing.stdout_lines | length > 0
+
     - name: Stop until the host runs a kernel with the firewall's modules
       ansible.builtin.fail:
         msg: >-
           The running kernel ({{ ansible_facts.kernel }}) cannot load the
-          modules the firewall's rules need: {{ _base_kernel_missing.stdout_lines | join(', ') }}.
+          modules the firewall's rules need: {{ _base_kernel_missing.stdout_lines | join(', ') }}.{% if ansible_facts.os_family == 'RedHat' %}
           Their package is installed for a newer kernel (the running kernel's
           own is no longer in the repositories), which the host runs after a
-          reboot. Reboot it (sudo systemctl reboot), then run the
-          playbook again; or set base_kernel_reboot_enabled: true to have
-          the playbook reboot it.
+          reboot.{% else %}
+          The distribution's packages have none for it. If the host was
+          upgraded, the newest kernel has them, and the host runs it after a
+          reboot; if it boots a kernel its provider supplies instead of the
+          distribution's (check uname -r), make it boot the distribution's.{% endif %}{% if _base_kernel_totp.rc | default(1) == 0 %}
+          The playbook does not reboot it: logins here need a TOTP code, so
+          Ansible could not log back in afterwards.
+          Reboot it (sudo systemctl reboot), then open the connection again
+          (scripts/ansible-connect.py -i {{ ansible_inventory_sources | first }} -l {{ inventory_hostname }})
+          and run the playbook again.{% else %}
+          Reboot it (sudo systemctl reboot), then run the playbook again; or
+          set base_kernel_reboot_enabled: true to have the playbook reboot it.{% endif %}
       when:
         - _base_kernel_missing.stdout_lines | length > 0
-        - not base_kernel_reboot_enabled | bool
+        - (not base_kernel_reboot_enabled | bool) or _base_kernel_totp.rc | default(1) == 0
 
     - name: Reboot into the kernel that has the firewall's modules
       ansible.builtin.reboot:

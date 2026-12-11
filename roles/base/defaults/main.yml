@@ -104,7 +104,9 @@ base_unused_services_enabled: false
 # that version is no longer in the repositories (an old image) does it
 # install the newest one and reboot into its kernel, before the ssh role
 # changes how you log in, so the run reconnects as it started. false: the
-# run stops instead and says to reboot and run it again.
+# run stops instead and says to reboot and run it again. A host whose logins
+# already need a TOTP code (a golden image's, or any later run) always
+# stops: Ansible cannot type a code to log back in after the reboot.
 # Learn: roles/base/README.md#the-firewalls-kernel-modules
 base_kernel_reboot_enabled: true
 
