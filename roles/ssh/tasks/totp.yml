@@ -78,6 +78,13 @@
       #          device). A wider window accepts more codes and so makes
       #          guessing easier; a device whose clock is further off should
       #          fix its time (NTP) rather than widen this.
+      #
+      #   -l, -i — The name the authenticator app shows (label
+      #         <admin>@<name>, issuer <name>). Left out, it is this host's
+      #         name. A server made from a golden image still has the image's
+      #         placeholder name until its first full run, so every such
+      #         server would look the same in the app: there the script asks
+      #         for a name, the address the admin connected to by default.
 
       set -euo pipefail
 
@@ -103,6 +110,28 @@
         esac
       fi
 
+      # The image's placeholder host name names no server: ask for one.
+      # SSH_CONNECTION's third field is this server's address on the
+      # connection. A name in an otpauth URL is issuer:account, so the name
+      # has no colon (an IPv6 address gets dashes instead).
+      LABEL_ARGS=()
+      if [ "$(hostname)" = "{{ ssh_golden_image_hostname }}" ]; then
+        addr="$(printf '%s' "${SSH_CONNECTION:-}" | awk '{print $3}' | tr ':' '-')"
+        echo
+        echo "This server does not have its own name yet (its first full playbook"
+        echo "run gives it one). Choose what your authenticator app calls it: the"
+        echo "name you know it by, or its address."
+        while true; do
+          read -r -p "Name for this server in your app${addr:+ [$addr]}: " name
+          name="${name:-$addr}"
+          if [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$ ]]; then
+            break
+          fi
+          echo "Use letters, digits, dots, dashes and underscores (up to 63)."
+        done
+        LABEL_ARGS=(-l "$(id -un)@$name" -i "$name")
+      fi
+
       echo
       echo "Setting up TOTP for user: $(whoami)"
       echo "Scan the QR code below with Google Authenticator, Authy, or a"
@@ -119,7 +148,7 @@
         fi
       fi
 
-      google-authenticator -t -d -f -r 3 -R 30 -w 3 -s "$AUTHFILE"
+      google-authenticator -t -d -f -r 3 -R 30 -w 3 "${LABEL_ARGS[@]}" -s "$AUTHFILE"
 
       # The PAM module (running as this user, see /etc/pam.d/sshd) refuses a
       # secret file that is not owned by this account or that anyone else

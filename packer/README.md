@@ -183,7 +183,7 @@ all:
 
 Then, either way:
 
-1. **Each admin enrolls first**, at their first login: the node opens an enrollment window a minute after it first boots (`ssh_totp_enroll_window_days`), and the server runs the TOTP setup itself, then asks superusers for their sudo password (see [TOTP enrollment](../roles/ssh/README.md#totp-enrollment)):
+1. **Each admin enrolls first**, at their first login: the node opens an enrollment window a minute after it first boots (`ssh_totp_enroll_window_days`), and the server runs the TOTP setup itself, asking first what the authenticator app should call the server (Enter keeps its address), then asks superusers for their sudo password (see [TOTP enrollment](../roles/ssh/README.md#totp-enrollment)):
    ```bash
    ssh -t admin1@192.168.1.10
    ```

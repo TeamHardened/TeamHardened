@@ -88,3 +88,11 @@ ssh_sshd_config_added: >-
 # enrollment scripts and totp-enroll-sync all read it from here.
 ssh_totp_dir: .totp
 ssh_totp_secret: "{{ ssh_totp_dir }}/secret"
+
+# The host name every golden image carries until its first full run names it
+# (the Packer builds pass server_hostname=golden-image, and the installer
+# files packer/http/* use the same name). setup-totp.sh asks an admin who
+# enrolls while the host still has it what to call the server in their app,
+# which would otherwise list every server made from the image as
+# <admin>@golden-image.
+ssh_golden_image_hostname: golden-image
