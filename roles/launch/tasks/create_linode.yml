@@ -13,6 +13,13 @@
     type: "{{ launch_linode_type }}"
     region: "{{ launch_linode_region }}"
     image: "{{ _launch_image }}"
+    # The distribution's own kernel, booted by its GRUB. Linode boots a
+    # Linode made from a private image with Linode's kernel
+    # (linode/latest-64bit) unless told otherwise; the distribution's
+    # packages have no modules for it, so the firewall's rules could not load
+    # (roles/base, "Make sure the running kernel can load the firewall's
+    # rules"), and kernel security updates would never be the running kernel.
+    kernel: linode/grub2
     root_pass: "{{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}"
     private_ip: "{{ launch_linode_private_ip | bool }}"
     firewall_id: "{{ launch_linode_firewall_id | int if launch_linode_firewall_id | int > 0 else omit }}"
