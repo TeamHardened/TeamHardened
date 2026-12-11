@@ -164,7 +164,14 @@ services:
 {% endif %}
     volumes:
       # Certificates, rule-set updates and (with SQLite) BunkerWeb's settings.
-      - bw-storage:/data
+      # ":Z" (SELinux hosts): the files Podman first copies from the image's
+      # /data into the empty volume carry that container's own SELinux
+      # categories, which a recreated scheduler (after every image update)
+      # does not have: it is refused its own files and restarts forever.
+      # ":Z" relabels the volume to the current container's categories at
+      # each start, so they stay private to it; only the scheduler mounts it.
+      # Without SELinux the option does nothing.
+      - bw-storage:/data:Z
 {% if bunkerweb_database == 'mariadb' %}
       - bw-db-socket:/run/mysqld
 {% elif bunkerweb_database == 'external' %}
