@@ -59,10 +59,11 @@ mail_relay_nexthop: "[{{ mail_relay_host }}]:{{ mail_relay_port }}"
 
 # SASL credentials. Proton's Bridge has its own bridge-generated password;
 # every other provider uses the App Password / SMTP password from the vault.
+# A missing one is empty, so "Validate SMTP credentials" names it.
 mail_relay_sasl_user: >-
-  {{ vault_protonmail_email if mail_relay_provider == 'protonmail' else vault_mail_relay_smtp_user }}
+  {{ vault_protonmail_email | default('') if mail_relay_provider == 'protonmail' else vault_mail_relay_smtp_user | default('') }}
 mail_relay_sasl_password: >-
-  {{ vault_protonmail_bridge_password if mail_relay_provider == 'protonmail' else vault_mail_relay_smtp_password }}
+  {{ vault_protonmail_bridge_password | default('') if mail_relay_provider == 'protonmail' else vault_mail_relay_smtp_password | default('') }}
 
 # -----------------------------------------------------------------------------
 # TLS security level for the hop to the relay (Postfix smtp_tls_security_level).

@@ -102,7 +102,7 @@ A deployment can mix both kinds: existing VMs with their `ansible_host` and no `
 
 1. Install the platforms' libraries into the virtual environment: `pip install -r ci/requirements-launch.txt` (the collections come with `requirements.yml`).
 2. Build the golden image for the platform ([packer/README.md](../../packer/README.md)), with the same deployment (`-var deployment=inventories/<name>`), so it records the image there.
-3. Put the platform's settings in `group_vars/all/settings.yml` (all of them are in [defaults/main.yml](defaults/main.yml#L41 "§doc launch.linode")), and its secret in the vault (`ansible-vault edit inventories/production/group_vars/all/secrets.yml`, names in [vault/secrets.yml.example](../../vault/secrets.yml.example)). For example, for Hetzner:
+3. Put the platform's settings in `group_vars/all/settings.yml` (all of them are in [defaults/main.yml](defaults/main.yml#L41 "§doc launch.linode")), and its secret in the vault (`ansible-vault edit inventories/production/group_vars/all/secrets.yml`, names in [vault/secrets.yml.example](../../vault/secrets.yml.example)). A vault made here skips the first run's prompt for the login your alert emails are sent with, so add that too (`vault_mail_relay_smtp_user` and `vault_mail_relay_smtp_password`); without it the first run stops before it changes anything and says so. For example, for Hetzner:
 
    ```yaml
    launch_hetzner_location: fsn1
