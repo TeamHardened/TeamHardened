@@ -22,8 +22,11 @@
 # Tagged: bootstrap — safe to run on a fresh server before SSH/firewall config.
 # =============================================================================
 
+# Every part below reads them, so a run of one part alone (--tags sysctl)
+# loads them too.
 - name: Include OS-family-specific variables
   ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
+  tags: always
 
 # A consistent hostname is essential for log attribution. When an event
 # appears in a remote syslog collector, the hostname identifies which host
@@ -77,13 +80,19 @@
   when: not (base_timezone_enforcement_enabled | default(true) | bool)
 
 - name: Manage packages
-  ansible.builtin.include_tasks: packages.yml
+  ansible.builtin.include_tasks:
+    file: packages.yml
+    apply:
+      tags: packages # lets `--tags` reach the included tasks too
   tags: packages
 
 # Before the ssh role: a reboot here reconnects with the login the run began
 # with, which the ssh role's settings would refuse after it.
 - name: Make sure the running kernel has the firewall's modules
-  ansible.builtin.include_tasks: kernel_modules.yml
+  ansible.builtin.include_tasks:
+    file: kernel_modules.yml
+    apply:
+      tags: packages # lets `--tags` reach the included tasks too
   tags: packages
 
 - name: Refuse the kernel modules no server here needs
@@ -94,7 +103,10 @@
   tags: [sysctl, modules]
 
 - name: Apply kernel sysctl hardening
-  ansible.builtin.include_tasks: sysctl.yml
+  ansible.builtin.include_tasks:
+    file: sysctl.yml
+    apply:
+      tags: sysctl # lets `--tags` reach the included tasks too
   when: sysctl_hardening_enabled | bool
   tags: sysctl
 
@@ -107,20 +119,32 @@
 
 # Before the roles whose long jobs record how long they took (AIDE, projects).
 - name: Install the job duration recorder
-  ansible.builtin.include_tasks: durations.yml
+  ansible.builtin.include_tasks:
+    file: durations.yml
+    apply:
+      tags: durations # lets `--tags` reach the included tasks too
   tags: durations
 
 # Before anything that raises alerts: every alert script calls host-alert.
 - name: Install the alert helper
-  ansible.builtin.include_tasks: alerts.yml
+  ansible.builtin.include_tasks:
+    file: alerts.yml
+    apply:
+      tags: alerts # lets `--tags` reach the included tasks too
   tags: alerts
 
 - name: Disable unused services
-  ansible.builtin.include_tasks: services.yml
+  ansible.builtin.include_tasks:
+    file: services.yml
+    apply:
+      tags: services # lets `--tags` reach the included tasks too
   tags: services
 
 - name: Secure filesystem mount points
-  ansible.builtin.include_tasks: mounts.yml
+  ansible.builtin.include_tasks:
+    file: mounts.yml
+    apply:
+      tags: mounts # lets `--tags` reach the included tasks too
   tags: mounts
 
 # Before the users role, which creates the admins' homes with HOME_MODE.
@@ -132,7 +156,10 @@
   tags: accounts
 
 - name: Configure PAM password quality policy
-  ansible.builtin.include_tasks: pam.yml
+  ansible.builtin.include_tasks:
+    file: pam.yml
+    apply:
+      tags: pam # lets `--tags` reach the included tasks too
   tags: pam
 
 # Automatic security patching closes the window between a CVE being
@@ -141,7 +168,10 @@
 # staged/tested patch cadence via WSUS-equivalent tooling or a change
 # window) and don't want packages updated outside of that process.
 - name: Configure automatic security updates
-  ansible.builtin.include_tasks: unattended_upgrades.yml
+  ansible.builtin.include_tasks:
+    file: unattended_upgrades.yml
+    apply:
+      tags: unattended_upgrades # lets `--tags` reach the included tasks too
   when: unattended_upgrades_enabled | default(true) | bool
   tags: unattended_upgrades
 
@@ -161,7 +191,10 @@
 # removes. Removing it before the package is installed made the first run
 # leave the script in place and the second run report a change.
 - name: Deploy login banners
-  ansible.builtin.include_tasks: banner.yml
+  ansible.builtin.include_tasks:
+    file: banner.yml
+    apply:
+      tags: banner # lets `--tags` reach the included tasks too
   tags: banner
 
 # Vendor-repository packages (Docker, Tailscale, CrowdSec, Falco, cloudflared,

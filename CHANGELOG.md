@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-12-11
 
+- **Fixed: `--tags sysctl`, `--tags services`, `--tags pam`, `--tags banner` and the base role's other tags ran none of their tasks,** and the post-run steps (new passwords after the rules changed, the image account's passwordless sudo removed) ran nothing under any `--tags`. The tags now reach the tasks they name.
 - **IPv6 router advertisements are refused on hosts whose IPv6 needs none.** Any machine on the same network segment can forge one and become the host's IPv6 route. The next run refuses them on a host with no IPv6 address or route from an advertisement: in the kernel (`/etc/sysctl.d/98-ipv6-router-advertisements.conf`) and in its network manager (systemd-networkd drop-ins, NetworkManager profiles set from `auto` to `link-local` or `manual`, dhcpcd's `noipv6rs`), live, without dropping connections. A host that takes its IPv6 from them (SLAAC, as on Linode) keeps listening, as before. `ipv6_router_advertisements` (`auto`, `accept`, `refuse`) decides otherwise; set it to `accept` for a host that refuses them now before its provider turns IPv6 on by SLAAC ([the base role](roles/base/README.md#ipv6-router-advertisements)).
 
 ## 2026-12-10

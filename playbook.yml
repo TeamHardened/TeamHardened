@@ -2150,6 +2150,8 @@
       ansible.builtin.include_role:
         name: users
         tasks_from: image_account_sudo.yml
+        apply:
+          tags: [always] # lets `--tags` reach the included tasks too
       tags: [always]
 
     # §doc playbook.renew-passwords — New passwords after the rules changed
@@ -2160,6 +2162,8 @@
       ansible.builtin.include_role:
         name: users
         tasks_from: renew_passwords.yml
+        apply:
+          tags: [always] # lets `--tags` reach the included tasks too
       when: pam_password_quality_enabled | default(true) | bool
       tags: [always]
 
@@ -2167,6 +2171,8 @@
       ansible.builtin.include_role:
         name: users
         tasks_from: image_account_sudo.yml
+        apply:
+          tags: [always] # lets `--tags` reach the included tasks too
       vars:
         users_image_sudo_last: true
       tags: [always]
