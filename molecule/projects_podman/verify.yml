@@ -75,6 +75,21 @@
       changed_when: false
       failed_when: "'accounts-ok' not in accts.stdout"
 
+    # The project-admin's leftover processes end at logout; only theirs
+    # (users role). Logging out is tested on the lab's VMs: a container has
+    # no SSH login session.
+    - name: Read logind's settings
+      ansible.builtin.command: systemd-analyze cat-config systemd/logind.conf
+      register: logind_conf
+      changed_when: false
+
+    - name: Assert logind ends only the project-admin's processes at logout
+      ansible.builtin.assert:
+        that:
+          - "'KillUserProcesses=yes' in logind_conf.stdout_lines"
+          - "'KillOnlyUsers=padmin' in logind_conf.stdout_lines"
+        fail_msg: "{{ logind_conf.stdout }}"
+
     # ---- projects run as their own accounts ---------------------------------
     - name: Read the running containers of each project account
       ansible.builtin.shell: |

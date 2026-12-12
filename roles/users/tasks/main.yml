@@ -479,6 +479,85 @@
   loop_control:
     label: "{{ item.name }}"
 
+# The three steps above stop new logins only: a session already open keeps
+# its shell, its group rights (a process keeps the groups it started with)
+# and anything left running in tmux or in the background. logind ends all of
+# them: every session of the account and every process in them. An account
+# with no session left returns 1 with "not logged in", which is the usual
+# case and not an error.
+# The account this run connects as is left alone: ending its sessions would
+# cut off the run halfway (the warning below says what to do instead).
+- name: End suspended admins' open sessions and their processes
+  ansible.builtin.command:
+    argv: [loginctl, terminate-user, "{{ item.name }}"]
+  register: _users_terminated
+  changed_when: _users_terminated.rc == 0
+  failed_when:
+    - _users_terminated.rc != 0
+    - "'not logged in' not in _users_terminated.stderr"
+  loop: "{{ users_suspended_users | rejectattr('name', 'in', _users_connecting_accounts) | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  vars:
+    _users_connecting_accounts: "{{ [ansible_user | default(''), ansible_facts.env.SUDO_USER | default('')] }}"
+
+- name: "WARNING: this run connects as a suspended admin"
+  ansible.builtin.debug:
+    msg:
+      - "WARNING: {{ item.name }} is suspended, but this run connects as {{ item.name }}."
+      - "Its open sessions were not ended, or the run would have cut itself off."
+      - "Its keys are gone, so it cannot log in again. Run the playbook as another"
+      - "superuser, which ends the remaining sessions."
+  loop: "{{ users_suspended_users | selectattr('name', 'in', _users_connecting_accounts) | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  vars:
+    _users_connecting_accounts: "{{ [ansible_user | default(''), ansible_facts.env.SUDO_USER | default('')] }}"
+
+# =============================================================================
+# Project-admins' processes end at logout
+# users_project_admin_processes_end_at_logout (default: true). The reasons
+# are in the template; no list means no file, never an empty list (which
+# would end the processes of every account).
+# =============================================================================
+
+- name: Create logind's drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/logind.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when:
+    - users_project_admin_processes_end_at_logout | bool
+    - users_project_admins | length > 0
+
+- name: Make a project-admin's processes end at logout (logind)
+  ansible.builtin.template:
+    src: logind-project-admins.conf.j2
+    dest: /etc/systemd/logind.conf.d/50-teamhardened-project-admins.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: _users_logind_conf
+  when:
+    - users_project_admin_processes_end_at_logout | bool
+    - users_project_admins | length > 0
+
+- name: Remove the logout rule when it has no project-admin to apply to
+  ansible.builtin.file:
+    path: /etc/systemd/logind.conf.d/50-teamhardened-project-admins.conf
+    state: absent
+  register: _users_logind_conf_removed
+  when: not (users_project_admin_processes_end_at_logout | bool) or users_project_admins | length == 0
+
+# A reload rereads logind's settings without touching the open sessions.
+- name: Reload logind to apply the logout rule
+  ansible.builtin.systemd_service:
+    name: systemd-logind
+    state: reloaded
+  when: _users_logind_conf is changed or _users_logind_conf_removed is changed
+
 # =============================================================================
 # Root hardening
 # Locking the root password forces all privilege escalation through sudo,

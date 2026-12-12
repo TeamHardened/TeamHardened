@@ -1,0 +1,26 @@
+# {{ ansible_managed }}
+{# §doc users.logout-cleanup — A project-admin's processes end at logout #}
+#
+# A project-admin's processes end when their last login session ends.
+#
+# Without this, anything a project-admin leaves behind keeps running after
+# they log out: a tmux or screen session, a `nohup` script, a background job.
+# Such a process keeps the account's rights with nobody watching it, and it
+# keeps them after the admin is suspended. It is also where an attacker who
+# took over the admin's key would hide something to outlast the session.
+#
+# logind stops everything in the session when it ends. It does not touch the
+# project's containers: those run in the project account's own systemd
+# manager (user@<uid>.service of ct-<project>), not in the admin's session,
+# even when the admin starts or restarts one with `sudo -u ct-<project>
+# podman`.
+#
+# Superusers are not listed: they keep tmux across a dropped connection,
+# which a long upgrade at the console needs. Root is never affected.
+#
+# KillOnlyUsers is never written empty: with KillUserProcesses=yes, an empty
+# list would end the processes of every account, superusers included. With no
+# project-admin the role removes this file instead.
+[Login]
+KillUserProcesses=yes
+KillOnlyUsers={{ users_project_admins | map(attribute='name') | sort | join(' ') }}

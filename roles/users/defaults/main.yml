@@ -40,6 +40,15 @@ sudo_io_max_mb: 1024
 # Learn: roles/users/README.md#idle-shells-close
 users_shell_idle_timeout: 900
 
+# §doc users.logout-cleanup-setting — A project-admin's processes end at logout
+# true: when a project-admin's last login session ends, every process they
+# left running in it ends too (tmux, screen, nohup, background jobs), so
+# nothing keeps their rights unattended or after a suspension. Their
+# projects' containers are not affected. Superusers keep tmux. false leaves
+# a project-admin's processes running after logout, as for any account.
+# Learn: roles/users/README.md#a-project-admins-processes-end-at-logout
+users_project_admin_processes_end_at_logout: true
+
 # Supplementary groups an admin may keep although this playbook does not grant
 # them. The users role sets each active admin's group list EXACTLY (admins,
 # sudo/wheel, docker, projects_group, project-<name> — by role), so a
