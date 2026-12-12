@@ -6,7 +6,7 @@
 # address#name: resolved connects to the address and checks that the server's
 # certificate is for that name, so a forged answer from anyone else on the
 # way, even one at that address, is refused.
-DNS={% for s in dns_servers_effective %}{{ s.address }}{{ ('#' ~ s.name) if s.name else '' }}{{ '' if loop.last else ' ' }}{% endfor %}
+DNS={% for s in dns_servers_effective %}{{ s.address }}{{ ('#' ~ s.name) if s.name else '' }}{{ '' if loop.last else ' ' }}{% endfor +%}
 # Empty: no fallback. Without it systemd-resolved falls back to servers built
 # into it (Cloudflare's, Google's) whenever the ones above give no answer,
 # quietly sending lookups somewhere nobody chose.
