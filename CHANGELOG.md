@@ -7,6 +7,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 ## 2026-12-12
 
 - **The run stops on a host where SELinux or AppArmor does not enforce, and a daily check alerts if it stops later.** Permissive SELinux, or AppArmor switched off, still lets everything work but confines nothing, root's programs and the containers included, with no visible sign. The run now stops before changing anything on such a host, and says how to switch it back on safely; it never switches it on itself, as SELinux turned straight from disabled to enforcing can leave a host that does not boot. `mac-check.timer` raises an alert between runs. `base_mac_enforcing_required: false` lets a host run without it, with a warning on every run ([the base role](roles/base/README.md#selinux-or-apparmor-always-enforcing)).
+- **The SSH client on each server follows the server's rules.** Connections from the server (git pulls, SFTP backups, an admin hopping on) now use the same restricted algorithms as sshd, keep the hosts they know as hashes, never forward the agent, and ask before trusting a new host (`/etc/ssh/ssh_config.d/00-teamhardened.conf`, ahead of the distribution's defaults and Rocky's crypto policy). A destination with a very old SSH server may refuse to connect; allow it its algorithms in the account's own `~/.ssh/config`, or set `ssh_client_config_enabled: false` ([the ssh role](roles/ssh/README.md#the-ssh-client-on-the-server)).
 
 ## 2026-12-11
 

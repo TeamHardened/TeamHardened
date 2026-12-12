@@ -1,0 +1,52 @@
+# {{ ansible_managed }}
+{# §doc ssh.client — The SSH client on the server #}
+#
+# The ssh client on this server: what admins and services use to connect
+# from here to elsewhere (git pulls of project repositories, backups over
+# SFTP, an admin hopping to another host). The ssh role hardens the server
+# side in sshd_config; this does the same for connections going out.
+#
+# Read before the distribution's own settings (the ssh client keeps the
+# first value it finds for each option, and this file sorts first), so they
+# apply whatever the distribution's defaults or system-wide crypto policy
+# say. An account's own ~/.ssh/config is read before this file and can
+# still choose otherwise for itself.
+
+# The server's own restricted algorithms (sshd_config, "Ciphers, MACs and
+# post-quantum key exchange"): only
+# modern key exchange (post-quantum first, where this OpenSSH has it),
+# authenticated ciphers and encrypt-then-MAC. An attacker in the network
+# path cannot then talk the connection down to an algorithm with known
+# weaknesses. A destination that offers none of them (a very old appliance)
+# fails to connect with "no matching key exchange method"; see the README.
+{% for key in ['KexAlgorithms', 'Ciphers', 'MACs', 'HostKeyAlgorithms'] %}
+{%   set value = ssh_sshd_config_effective[key] %}
+{%   if value is not none and not (value is string and value | length == 0) %}
+{{ key }} {{ value if value is string else value | join(',') }}
+{%   endif %}
+{% endfor %}
+
+# Store the hosts this account connected to as hashes in known_hosts, not by
+# name: someone who reads a stolen account's known_hosts learns the host keys
+# but not a list of where else to try its keys.
+HashKnownHosts yes
+
+# Never pass the SSH agent on: on the far side, root (or whoever took that
+# host over) could use the agent to log in anywhere as the admin, for as
+# long as the connection stays open. Use ProxyJump to hop instead, which
+# keeps the keys on the admin's own machine.
+ForwardAgent no
+ForwardX11 no
+
+# Ask before trusting a host seen for the first time, and refuse a host
+# whose key changed (a man in the middle, or a rebuilt server to check).
+StrictHostKeyChecking ask
+
+# Host-based login (the server vouching for its users) is off on the server
+# side too; ssh-keysign has lost its setuid bit (base role).
+HostbasedAuthentication no
+EnableSSHKeysign no
+
+# No Kerberos on these servers: GSSAPI only adds a round of authentication
+# attempts that reveal the account name to the destination's realm.
+GSSAPIAuthentication no

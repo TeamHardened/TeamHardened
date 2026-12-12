@@ -454,6 +454,60 @@
     validate: /usr/sbin/sshd -t -f %s
   notify: Reload sshd
 
+# The ssh client, for connections from this server (templates/
+# ssh_client_config.j2). 00- so it sorts before the distribution's own
+# drop-ins (Rocky's 50-redhat.conf brings in the system crypto policy): the
+# client keeps the first value it reads.
+- name: Harden the SSH client
+  when: ssh_client_config_enabled | bool
+  block:
+    - name: Create the SSH client's drop-in directory
+      ansible.builtin.file:
+        path: /etc/ssh/ssh_config.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Deploy the SSH client settings
+      ansible.builtin.template:
+        src: ssh_client_config.j2
+        dest: /etc/ssh/ssh_config.d/00-teamhardened.conf
+        owner: root
+        group: root
+        mode: "0644"
+        validate: ssh -G -F %s localhost
+
+    # A distribution whose ssh_config did not include the directory would
+    # ignore the file: check what the client actually uses.
+    - name: Read the settings the SSH client uses
+      ansible.builtin.command:
+        argv: [ssh, -G, localhost]
+      register: _ssh_client_effective
+      changed_when: false
+
+    - name: Check that the SSH client uses them
+      ansible.builtin.assert:
+        that:
+          - _ssh_client_kex | length == 0 or ('kexalgorithms ' ~ _ssh_client_kex) in _ssh_client_effective.stdout_lines
+          - "'forwardagent no' in _ssh_client_effective.stdout_lines"
+        fail_msg: >-
+          The SSH client ignores /etc/ssh/ssh_config.d/00-teamhardened.conf (its
+          ssh_config does not include /etc/ssh/ssh_config.d/*.conf before its own
+          settings). ssh -G localhost shows what it uses.
+        quiet: true
+      vars:
+        _ssh_client_kex: >-
+          {{ '' if ssh_sshd_config_effective.KexAlgorithms is none
+             else (ssh_sshd_config_effective.KexAlgorithms if ssh_sshd_config_effective.KexAlgorithms is string
+                   else ssh_sshd_config_effective.KexAlgorithms | join(',')) }}
+
+- name: Remove the SSH client settings (ssh_client_config_enabled is false)
+  ansible.builtin.file:
+    path: /etc/ssh/ssh_config.d/00-teamhardened.conf
+    state: absent
+  when: not (ssh_client_config_enabled | bool)
+
 # =============================================================================
 # Escape-hatch warnings
 #

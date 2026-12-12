@@ -43,6 +43,17 @@ ssh_sftp_enabled: true
 # warns.
 ssh_rsa_host_key_enabled: false
 
+# §doc ssh.client-setting — The SSH client on the server
+# true: connections from this server (git pulls, SFTP backups, an admin
+# hopping on) use the server's own restricted algorithms, keep the hosts
+# they know as hashes, never forward the agent, and ask before trusting a
+# new host. A destination with a very old SSH server may then refuse to
+# connect ("no matching key exchange method"): set the algorithms for that
+# host alone in the connecting account's ~/.ssh/config, or false to leave
+# the client as the distribution ships it.
+# Learn: roles/ssh/README.md#the-ssh-client-on-the-server
+ssh_client_config_enabled: true
+
 # -----------------------------------------------------------------------------
 # §doc ssh.sshd-config — sshd_config, in sshd's own keywords
 # sshd_config: the server's settings, in sshd's own keywords
