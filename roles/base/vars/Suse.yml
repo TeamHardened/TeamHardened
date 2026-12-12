@@ -46,3 +46,6 @@ base_grub_cfg: /boot/grub2/grub.cfg
 # how the removal survives a package update that reinstalls the program.
 base_ssh_keysign_path: /usr/libexec/ssh/ssh-keysign
 base_setuid_keeper: permissions
+
+# The mandatory access control this family enforces (tasks/mac.yml).
+base_mac: selinux

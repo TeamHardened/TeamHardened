@@ -1,0 +1,75 @@
+#!/bin/bash
+# Managed by Ansible — do not edit manually.
+# Role: base | Template: mac-check.j2
+# Deployed to: /usr/local/sbin/mac-check
+#
+{# §doc base.mac-check — SELinux or AppArmor enforcing #}
+# Checks that this host's mandatory access control enforces: {{ 'SELinux, in Enforcing mode now and after the next boot' if base_mac == 'selinux' else 'AppArmor, enabled in the kernel and enforcing its profiles' }}.
+#
+# Why: SELinux or AppArmor confines what a program may touch even when it
+# runs as root, so a compromised service or container cannot read or change
+# the rest of the host. Many of the playbook's protections assume it: the
+# projects' container isolation, the WAF's labels, the confined daemons.
+# Permissive (SELinux) or disabled, it still logs but stops nothing, and it
+# shows no sign of it in normal use: an admin's `setenforce 0` while
+# debugging, a package script, or an attacker who got root and wants it off
+# would all go unnoticed.
+#
+#   mac-check           raise an alert (host-alert) if it does not enforce;
+#                       run daily by mac-check.timer
+#   mac-check --print   only print what is wrong, exit 1 if anything is (the
+#                       playbook's run uses this to stop)
+#
+# Testing: HOST_ALERT_DRY_RUN=1 prints the email instead of raising it.
+
+set -uo pipefail
+
+problems=()
+{% if base_mac == 'selinux' %}
+mode=$(getenforce 2>/dev/null) || mode="unknown (getenforce failed)"
+if [ "$mode" != Enforcing ]; then
+    problems+=("SELinux is $mode now, not Enforcing: it logs what it would refuse, and refuses nothing.")
+fi
+# The mode the next boot starts in.
+boot=$(sed -n 's/^[[:space:]]*SELINUX=//p' /etc/selinux/config 2>/dev/null | tr -d '"[:space:]' | tail -n 1)
+if [ "$boot" != enforcing ]; then
+    problems+=("/etc/selinux/config sets SELINUX=${boot:-(nothing)}: SELinux will not enforce after the next boot.")
+fi
+{% else %}
+enabled=$(cat /sys/module/apparmor/parameters/enabled 2>/dev/null)
+if [ "$enabled" != Y ]; then
+    problems+=("AppArmor is not enabled in the running kernel (look for apparmor=0 or security= on the kernel command line).")
+else
+    enforced=$(grep -c ' (enforce)$' /sys/kernel/security/apparmor/profiles 2>/dev/null)
+    if [ "${enforced:-0}" -eq 0 ]; then
+        problems+=("AppArmor is enabled but enforces no profile: apparmor.service did not load them, or they were all switched to complain mode.")
+    fi
+fi
+{% endif %}
+
+[ {% raw %}${#problems[@]}{% endraw %} -eq 0 ] && exit 0
+
+if [ "${1:-}" = --print ]; then
+    printf '%s\n' "${problems[@]}"
+    exit 1
+fi
+
+{
+    echo "{{ 'SELinux' if base_mac == 'selinux' else 'AppArmor' }} does not enforce on {{ server_hostname }}:"
+    echo
+    printf '  - %s\n' "${problems[@]}"
+    echo
+    echo "Nobody may have meant to: an admin turning it off while debugging,"
+    echo "a package script, or someone who got root. Find out who and why"
+    echo "(sudo ausearch -m MAC_STATUS,MAC_CONFIG_CHANGE -i), then put it back:"
+{% if base_mac == 'selinux' %}
+    echo "  sudo setenforce 1"
+    echo "  and SELINUX=enforcing in /etc/selinux/config"
+{% else %}
+    echo "  sudo systemctl enable --now apparmor"
+    echo "  (and remove apparmor=0 or security= from the kernel command line)"
+{% endif %}
+    echo
+    echo "The next playbook run stops on this host until it enforces again."
+} | host-alert --tag mac-check --severity crit \
+    --subject "{{ 'SELinux' if base_mac == 'selinux' else 'AppArmor' }} does not enforce on {{ server_hostname }}"

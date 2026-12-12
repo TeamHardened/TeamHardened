@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-12
+
+- **The run stops on a host where SELinux or AppArmor does not enforce, and a daily check alerts if it stops later.** Permissive SELinux, or AppArmor switched off, still lets everything work but confines nothing, root's programs and the containers included, with no visible sign. The run now stops before changing anything on such a host, and says how to switch it back on safely; it never switches it on itself, as SELinux turned straight from disabled to enforcing can leave a host that does not boot. `mac-check.timer` raises an alert between runs. `base_mac_enforcing_required: false` lets a host run without it, with a warning on every run ([the base role](roles/base/README.md#selinux-or-apparmor-always-enforcing)).
+
 ## 2026-12-11
 
 - **On Debian and Ubuntu hosts without a rootless container engine, only root may create user namespaces.** They put kernel code that is otherwise root's within reach of every account, where many recent local privilege escalations began. The next run sets `kernel.unprivileged_userns_clone = 0` on Debian hosts with `container_platform` `docker_root` or `kubernetes` (and no `gui_enabled`), and writes Ubuntu's own AppArmor restriction (`kernel.apparmor_restrict_unprivileged_userns = 1`) on every Ubuntu host. Rocky, AlmaLinux and openSUSE are unchanged: their only switch also stops systemd's service sandboxing. `base_user_namespaces_restricted` decides otherwise ([the base role](roles/base/README.md#user-namespaces-for-root-alone)).

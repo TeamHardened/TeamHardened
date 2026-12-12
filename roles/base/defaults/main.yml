@@ -128,6 +128,18 @@ base_unused_services_enabled: false
 # Learn: roles/base/README.md#kernel-modules-that-never-load
 base_kernel_modules_allowed: []
 
+# §doc base.mac-setting — SELinux or AppArmor enforcing
+# Whether the run stops on a host where SELinux (Rocky, AlmaLinux, openSUSE)
+# is not enforcing, or AppArmor (Debian, Ubuntu) is not enabled. It confines
+# every program, root's included, and the roles rely on it; permissive, it
+# logs and refuses nothing, with no visible sign. The run does not switch it
+# on itself (on unlabelled files that can stop a host booting) but says how.
+# A daily check alerts when it stops enforcing between runs. false lets the
+# run continue on such a host, with a warning on every run, and no daily
+# alert.
+# Learn: roles/base/README.md#selinux-or-apparmor-always-enforcing
+base_mac_enforcing_required: true
+
 # §doc base.setuid-setting — Programs that lose setuid and setgid
 # Programs from the playbook's list (vars/main.yml, base_setuid_removed)
 # that keep their setuid or setgid bit on this host. The list's programs run

@@ -84,3 +84,6 @@ base_userns_sysctl:
   open: >-
     {{ {'kernel.unprivileged_userns_clone': 1} if ansible_facts.distribution == 'Debian'
        else {'kernel.apparmor_restrict_unprivileged_userns': 1} }}
+
+# The mandatory access control this family enforces (tasks/mac.yml).
+base_mac: apparmor

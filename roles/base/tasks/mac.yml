@@ -1,0 +1,115 @@
+---
+# §doc base.mac — SELinux or AppArmor enforcing
+# =============================================================================
+# Mandatory access control must enforce
+#
+# SELinux (Rocky, AlmaLinux, openSUSE) or AppArmor (Debian, Ubuntu) confines
+# programs even when they run as root. The roles rely on it (container
+# isolation, the labels the projects and the WAF set up), but nothing shows
+# when it stops enforcing: permissive SELinux still logs and refuses nothing.
+#
+# The run stops on a host where it does not enforce, before changing
+# anything, rather than switching it on itself: SELinux switched from
+# disabled straight to enforcing, on files that were never labelled, can
+# leave a host that no longer boots or lets anyone log in. The message says
+# how to switch it on safely. base_mac_enforcing_required: false lets the run
+# continue, with a warning on every run.
+#
+# A daily check (mac-check.timer, templates/mac-check.j2) raises an alert
+# when it stops enforcing between runs.
+#
+# Skipped in a container (Molecule): a container has no MAC of its own.
+# =============================================================================
+
+- name: Check SELinux or AppArmor
+  when: not (ansible_facts.virtualization_role | default('') == 'guest'
+         and ansible_facts.virtualization_type | default('') in ['docker', 'podman', 'container', 'containerd', 'lxc'])
+  block:
+    - name: Install the SELinux or AppArmor check (mac-check)
+      ansible.builtin.template:
+        src: mac-check.j2
+        dest: /usr/local/sbin/mac-check
+        owner: root
+        group: root
+        mode: "0750"
+
+    - name: Check that it enforces ({{ base_mac }})
+      ansible.builtin.command:
+        argv: [/usr/local/sbin/mac-check, --print]
+      register: _base_mac_check
+      changed_when: false
+      failed_when: false
+
+    - name: Stop where it does not enforce ({{ base_mac }})
+      ansible.builtin.fail:
+        msg: "{{ _base_mac_check.stdout_lines + [''] + (_base_mac_fix_selinux if base_mac == 'selinux' else _base_mac_fix_apparmor) }}"
+      when:
+        - _base_mac_check.rc != 0
+        - base_mac_enforcing_required | bool
+      vars:
+        _base_mac_fix_selinux:
+          - "Nothing was changed. Put SELinux back into enforcing mode first:"
+          - "  If it is Permissive now: sudo setenforce 1, and set SELINUX=enforcing in"
+          - "  /etc/selinux/config. Check that nothing is refused afterwards"
+          - "  (sudo ausearch -m AVC -ts recent)."
+          - "  If it is Disabled: set SELINUX=permissive in /etc/selinux/config, run"
+          - "  sudo touch /.autorelabel and reboot (the files get their labels), check"
+          - "  sudo ausearch -m AVC -ts boot for refusals, then set enforcing as above."
+          - "  Going from disabled straight to enforcing can leave a host that no longer boots."
+          - "To run the playbook without it, set base_mac_enforcing_required: false for this host."
+        _base_mac_fix_apparmor:
+          - "Nothing was changed. Switch AppArmor back on first:"
+          - "  sudo systemctl enable --now apparmor, and remove apparmor=0 or"
+          - "  security= from the kernel command line (/etc/default/grub, then"
+          - "  sudo update-grub and a reboot) if it is there."
+          - "To run the playbook without it, set base_mac_enforcing_required: false for this host."
+
+    - name: "WARNING: it does not enforce, and base_mac_enforcing_required is false ({{ base_mac }})"
+      ansible.builtin.debug:
+        msg: >-
+          {{ ['WARNING on ' ~ inventory_hostname ~ ':'] + _base_mac_check.stdout_lines
+             + ['Programs, root included, run unconfined, and nothing alerts about it.',
+                'Set base_mac_enforcing_required: true once it enforces.'] }}
+      when:
+        - _base_mac_check.rc != 0
+        - not (base_mac_enforcing_required | bool)
+
+    - name: Install the daily check's units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        content: "{{ item.content }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - name: mac-check.service
+          content: |
+            # Managed by Ansible (base role)
+            [Unit]
+            Description=Alert when {{ 'SELinux' if base_mac == 'selinux' else 'AppArmor' }} does not enforce
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/mac-check
+        - name: mac-check.timer
+          content: |
+            # Managed by Ansible (base role)
+            [Unit]
+            Description=Check daily that {{ 'SELinux' if base_mac == 'selinux' else 'AppArmor' }} enforces
+            [Timer]
+            OnBootSec=15min
+            OnCalendar=daily
+            RandomizedDelaySec=1h
+            Persistent=true
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+
+    # Only while it is required: where it is allowed not to enforce, a daily
+    # alert would only repeat what every run already says.
+    - name: Run the check daily
+      ansible.builtin.systemd_service:
+        name: mac-check.timer
+        state: "{{ 'started' if base_mac_enforcing_required | bool else 'stopped' }}"
+        enabled: "{{ base_mac_enforcing_required | bool }}"
+        daemon_reload: true

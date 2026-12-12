@@ -28,6 +28,13 @@
   ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
   tags: always
 
+- name: Check that SELinux or AppArmor enforces
+  ansible.builtin.include_tasks:
+    file: mac.yml
+    apply:
+      tags: mac # lets `--tags` reach the included tasks too
+  tags: mac
+
 # A consistent hostname is essential for log attribution. When an event
 # appears in a remote syslog collector, the hostname identifies which host
 # generated it. Without this, all servers provisioned from the same image

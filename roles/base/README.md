@@ -27,13 +27,17 @@ The kernel settings fall into three groups. Local exploits are made harder to ai
 
 The Linux kernel has hundreds of switches (*sysctls*) whose defaults favour compatibility over safety. This role turns nearly forty of them towards safety, in three groups. **Local exploits** become harder to aim: an attacker who can already run a program cannot easily learn where the kernel's code and data are in memory, inspect other processes, load programs into the kernel, or use the kernel features that make races easy to win (userfaultfd); and one who became root cannot swap in a kernel of their own (kexec). **Network tricks** are refused: forged source addresses, redirections from other machines and floods of half-open connections. **Leaks and misuse** are blocked: a crashing program cannot write its memory (possibly holding keys and passwords) to disk. Each can be changed on its own, by the kernel's own name, in `sysctl` (`kernel.sysrq: 176`); every run warns about each one a deployment turns down.
 
+### SELinux or AppArmor, always enforcing
+
+Ordinary file permissions stop nothing that runs as root. *Mandatory access control* does: SELinux (Rocky, AlmaLinux, openSUSE) or AppArmor (Debian, Ubuntu) confines each program to what it needs, root's included, so a broken-into service or container cannot reach the rest of the host. Several roles rely on it (the projects' container isolation, the labels on their files). It can stop enforcing without anyone noticing: SELinux in *permissive* mode still logs, refuses nothing, and everything keeps working. So the run [stops on a host where it does not enforce](tasks/mac.yml#L2 "§doc base.mac"), before changing anything, and says how to switch it back on safely. It does not switch it on itself: SELinux turned straight from disabled to enforcing, on files that were never labelled, can leave a host that no longer boots. Between runs, a [daily check](templates/mac-check.j2#L6 "§doc base.mac-check") raises an alert if it stops enforcing. [`base_mac_enforcing_required: false`](defaults/main.yml#L131 "§doc base.mac-setting") lets the run continue on such a host, with a warning every time.
+
 ### Kernel modules that never load
 
 Much of the kernel is in modules, loaded when first needed, and the kernel decides that something is needed when any account asks: opening a socket of a network protocol loads its module, mounting an image loads its filesystem's driver. So code that almost nobody uses, and few people review, is within reach of every local account and every container. Many kernel privilege escalations started in exactly such modules (the DCCP, RDS and TIPC protocols, old filesystems). The role [refuses them](tasks/modprobe.yml#L2 "§doc base.module-blocklist"): every attempt to load one fails. The list covers filesystems of old systems and optical discs, rarely used network protocols, and hardware a server in a data centre or a VM does not have (Bluetooth, FireWire, Thunderbolt, USB disks); each is named with what it is in `/etc/modprobe.d/00-teamhardened-blocklist.conf`. A host that needs one, such as a physical server that backs up to a USB disk, [allows it by name](defaults/main.yml#L119 "§doc base.module-blocklist-setting"), and every run says so.
 
 ### Programs that run as root for anyone
 
-A few programs must do something an ordinary account may not: `passwd` writes the password file, `sudo` starts commands as root. They are installed *setuid* (or *setgid*): whoever starts them, they run with their owner's rights, root's. Each one is a door from an ordinary account to root through any bug in it: pkexec's PwnKit gave root to every local user on almost every Linux system for twelve years before anyone noticed. Distributions install more of them than a server needs, for desktops and shared machines: changing your own full name or shell, mounting a USB stick, joining a group with a group password. The role [takes the extra rights away](tasks/setuid.yml#L2 "§doc base.setuid") from those ([the list, with what each is for](vars/main.yml#L64 "§doc base.setuid-list")); root runs them as before. `sudo`, `su`, `passwd` and the few others accounts here use keep theirs. A package update would put the bit back, so each distribution is made to keep it off its own way (dpkg on Debian and Ubuntu, its permissions file on openSUSE, a dnf hook on Rocky and AlmaLinux). A host that needs one of them [keeps it by name](defaults/main.yml#L131 "§doc base.setuid-setting"), and every run says so.
+A few programs must do something an ordinary account may not: `passwd` writes the password file, `sudo` starts commands as root. They are installed *setuid* (or *setgid*): whoever starts them, they run with their owner's rights, root's. Each one is a door from an ordinary account to root through any bug in it: pkexec's PwnKit gave root to every local user on almost every Linux system for twelve years before anyone noticed. Distributions install more of them than a server needs, for desktops and shared machines: changing your own full name or shell, mounting a USB stick, joining a group with a group password. The role [takes the extra rights away](tasks/setuid.yml#L2 "§doc base.setuid") from those ([the list, with what each is for](vars/main.yml#L64 "§doc base.setuid-list")); root runs them as before. `sudo`, `su`, `passwd` and the few others accounts here use keep theirs. A package update would put the bit back, so each distribution is made to keep it off its own way (dpkg on Debian and Ubuntu, its permissions file on openSUSE, a dnf hook on Rocky and AlmaLinux). A host that needs one of them [keeps it by name](defaults/main.yml#L143 "§doc base.setuid-setting"), and every run says so.
 
 ### User namespaces for root alone
 
@@ -43,7 +47,7 @@ A *user namespace* lets an ordinary account be "root" over its own private copy 
 - **Ubuntu:** AppArmor already restricts them on every host, so an ordinary program gets a user namespace without the rights that make it dangerous, and the container engines' AppArmor profiles allow what they need. The role writes the setting so nothing loosens it.
 - **Rocky, AlmaLinux and openSUSE:** left open. Their only switch (`user.max_user_namespaces`) stops root as well: systemd services sandboxed with `PrivateUsers=` (such as `irqbalance`) then fail to start.
 
-Hosts with a rootless engine (`podman`, `docker`, the monitoring server) keep them for the projects' accounts, which are confined by their own UID ranges and the firewall instead. [`base_user_namespaces_restricted`](defaults/main.yml#L142 "§doc base.userns-setting") decides otherwise.
+Hosts with a rootless engine (`podman`, `docker`, the monitoring server) keep them for the projects' accounts, which are confined by their own UID ranges and the firewall instead. [`base_user_namespaces_restricted`](defaults/main.yml#L154 "§doc base.userns-setting") decides otherwise.
 
 ### IPv6 router advertisements
 
@@ -117,6 +121,7 @@ Many roles find things worth telling a person about: a scan finding, a failed ba
 | Spoofing, redirects, floods | [ICMP](templates/sysctl-hardening.conf.j2#L22 "§doc base.sysctl-icmp"), [routing](templates/sysctl-hardening.conf.j2#L39 "§doc base.sysctl-routing") and [TCP](templates/sysctl-hardening.conf.j2#L111 "§doc base.sysctl-tcp") settings |
 | Secrets written to disk by a crash | [core dumps off in four layers](tasks/sysctl.yml#L95 "§doc base.core-dumps") |
 | Link tricks in shared directories | [protected hard and symbolic links](templates/sysctl-hardening.conf.j2#L227 "§doc base.sysctl-fs"), pipes and files |
+| A service or container broken into reaching the rest of the host, as root | [SELinux or AppArmor required to enforce](tasks/mac.yml#L2 "§doc base.mac"), checked [daily](templates/mac-check.j2#L6 "§doc base.mac-check") |
 | Rarely used kernel code loaded on demand | [modules for old filesystems, rare protocols and absent hardware refused](tasks/modprobe.yml#L2 "§doc base.module-blocklist") |
 | A root exploit swapping in its own kernel, or winning a kernel race | [kexec, line discipline autoloading and unprivileged userfaultfd off](templates/sysctl-hardening.conf.j2#L183 "§doc base.sysctl-entry-points") |
 | A bug in a program that runs as root for any account (PwnKit) | [setuid and setgid removed](tasks/setuid.yml#L2 "§doc base.setuid") from the programs no account here needs, and kept off across package updates |
@@ -145,7 +150,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Whatever `server_timezone` is, everything on the server shows that one zone, in one format: alerts and their saved reports (`2026-11-05 00:39:40 UTC`, the zone named because an email is read elsewhere), the alert ID, the digests' event lines, `waf-log` and `project-logs` (the same, without the zone name: their `-s` reads that time), and the containers' own log lines (Podman's `tz = "local"`; the WAF's containers on Docker too).
 >
-> **Configurable:** [`base_timezone_enforcement_enabled`](defaults/main.yml#L97 "§doc base.settings") — turn it off only where cloud-init or an image already owns the timezone. **In the code:** [the task](tasks/main.yml#L65 "§doc base.timezone").
+> **Configurable:** [`base_timezone_enforcement_enabled`](defaults/main.yml#L97 "§doc base.settings") — turn it off only where cloud-init or an image already owns the timezone. **In the code:** [the task](tasks/main.yml#L72 "§doc base.timezone").
 
 </details>
 
@@ -367,7 +372,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The time between a CVE being published and an attacker having a working exploit is shrinking — sometimes measured in hours. Waiting for a weekly patch window leaves systems exposed. This playbook enables unattended-upgrades (Debian/Ubuntu), dnf-automatic (RHEL), or a zypper-based systemd timer (openSUSE) to apply security advisories daily, with email confirmation of what was patched. Only security packages are updated automatically; major version changes require a manual run.
 >
-> **Configurable:** [`unattended_upgrades_enabled`](defaults/main.yml#L175 "§doc base.updates-setting") — turning it off leaves known vulnerabilities open until someone patches by hand. **In the code:** [the task](tasks/unattended_upgrades.yml#L2 "§doc base.updates").
+> **Configurable:** [`unattended_upgrades_enabled`](defaults/main.yml#L187 "§doc base.updates-setting") — turning it off leaves known vulnerabilities open until someone patches by hand. **In the code:** [the task](tasks/unattended_upgrades.yml#L2 "§doc base.updates").
 >
 > [Read more 🡽](https://wiki.debian.org/UnattendedUpgrades)
 
@@ -380,7 +385,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A package update replaces files on disk, but a running program keeps the code it loaded when it started. After a library update (OpenSSL, glibc) every service that had loaded it still runs the vulnerable copy, for weeks if nothing restarts it, and a new kernel runs only after a reboot. `restart-check` finds those services the way the kernel sees them, as a program still mapping a file that was deleted, and traces each to its systemd unit. After every update run, and daily, it restarts them, except the units whose restart would cut logins, desktop sessions or the projects' containers, and raises one alert listing what it restarted, what is left for you, and why a reboot is needed. The same pending list is raised again only after a week.
 >
-> **Configurable:** [`update_restart_policy`](defaults/main.yml#L194 "§doc base.restart-setting") — `restart` (default) or `alert`, which restarts nothing and leaves the fix idle until you do; `update_restart_skip_units`, the units only listed. **In the code:** [the check](templates/restart-check.j2#L2 "§doc base.restart-check"), [how it is started](tasks/restarts.yml#L2 "§doc base.restarts").
+> **Configurable:** [`update_restart_policy`](defaults/main.yml#L206 "§doc base.restart-setting") — `restart` (default) or `alert`, which restarts nothing and leaves the fix idle until you do; `update_restart_skip_units`, the units only listed. **In the code:** [the check](templates/restart-check.j2#L2 "§doc base.restart-check"), [how it is started](tasks/restarts.yml#L2 "§doc base.restarts").
 
 </details>
 
@@ -452,7 +457,15 @@ These commands only read; they are safe on a production server.
 
    Expect `0`.
 
-4. **A refused kernel module does not load:**
+4. **SELinux or AppArmor enforces:**
+
+   ```bash
+   sudo mac-check --print && echo enforcing
+   ```
+
+   Expect `enforcing`. On a host that is not, it says what is wrong.
+
+5. **A refused kernel module does not load:**
 
    ```bash
    modprobe -n -v dccp; systemctl is-enabled ctrl-alt-del.target
@@ -460,7 +473,7 @@ These commands only read; they are safe on a production server.
 
    Expect `install /bin/false` and `masked`.
 
-5. **Only the programs accounts need run as root for anyone:**
+6. **Only the programs accounts need run as root for anyone:**
 
    ```bash
    find / -xdev -perm /6000 -type f -not -path '/var/lib/project-accounts/*' -ls
@@ -468,7 +481,7 @@ These commands only read; they are safe on a production server.
 
    Expect `sudo`, `su`, `passwd`, `unix_chkpwd`, Postfix's `postdrop` and `postqueue`, and little else; never `pkexec`, `mount`, `chfn` or `newgrp`. (Inside a project account's home are its container images, whose programs have root's rights only inside the container.)
 
-6. **Router advertisements are refused** (on a host whose IPv6 comes from none):
+7. **Router advertisements are refused** (on a host whose IPv6 comes from none):
 
    ```bash
    sysctl net.ipv6.conf.all.accept_ra net.ipv6.conf.default.accept_ra; ip -6 route show proto ra
@@ -476,7 +489,7 @@ These commands only read; they are safe on a production server.
 
    Expect `0`, `0` and no routes. On a host that keeps listening (SLAAC), the values are `1`.
 
-7. **The updaters are scheduled:**
+8. **The updaters are scheduled:**
 
    ```bash
    systemctl list-timers 'apt-daily-upgrade*' 'dnf-automatic*' 'zypper-security*' 'vendor-package-*'
@@ -484,7 +497,7 @@ These commands only read; they are safe on a production server.
 
    One distribution timer (`apt-daily-upgrade` runs unattended-upgrades on Debian and Ubuntu, `dnf-automatic-install` on Rocky and AlmaLinux, `zypper-security-update` on openSUSE), plus `vendor-package-check` and, under `auto`, `vendor-package-update`.
 
-8. **Nothing is left on old code:**
+9. **Nothing is left on old code:**
 
    ```bash
    sudo restart-check --dry-run
@@ -492,7 +505,7 @@ These commands only read; they are safe on a production server.
 
    Expect `Nothing to restart, no reboot needed.`, or the list the last alert gave.
 
-9. **What vendor software is installed, and at which version:**
+10. **What vendor software is installed, and at which version:**
 
    ```bash
    sudo /usr/local/sbin/vendor-package-update.sh report
@@ -500,7 +513,7 @@ These commands only read; they are safe on a production server.
 
    One `package: "version"` line per vendor package, ready to paste as pins.
 
-10. **The disk check runs, and saved reports are root's alone:**
+11. **The disk check runs, and saved reports are root's alone:**
 
    ```bash
    systemctl list-timers disk-space-alert.timer
@@ -558,12 +571,12 @@ The playbook's time limits for its long jobs (an AIDE scan, a project's first st
 
 UFW's rules need kernel modules (connection tracking, rate limits, matching by account) that a Rocky or AlmaLinux 10 cloud image leaves out: it ships only the kernel's core modules, and they are in `kernel-modules-extra`. Installed along with UFW, that package would come for the newest kernel in the repositories, not the one running, and UFW could not start. So the role [installs the running kernel's own copy](tasks/kernel_modules.yml#L2 "§doc base.kernel-modules") first, and the firewall starts without a reboot.
 
-Only if the running kernel's copy is no longer in the repositories (an old image, after a minor release) does the run install the newest one and reboot into its kernel. It does that before the ssh role changes how logins work, so the run logs back in as it started. A host whose logins already need a TOTP code (one made from a golden image, or any run after the first) is never rebooted by the run, because Ansible cannot type a code to log back in: the run stops and says to reboot the host, open the connection again with `scripts/ansible-connect.py` and run the playbook again. Set [`base_kernel_reboot_enabled: false`](defaults/main.yml#L154 "§doc base.kernel-reboot-setting") to have the run stop instead, so you reboot the host yourself and run the playbook again.
+Only if the running kernel's copy is no longer in the repositories (an old image, after a minor release) does the run install the newest one and reboot into its kernel. It does that before the ssh role changes how logins work, so the run logs back in as it started. A host whose logins already need a TOTP code (one made from a golden image, or any run after the first) is never rebooted by the run, because Ansible cannot type a code to log back in: the run stops and says to reboot the host, open the connection again with `scripts/ansible-connect.py` and run the playbook again. Set [`base_kernel_reboot_enabled: false`](defaults/main.yml#L166 "§doc base.kernel-reboot-setting") to have the run stop instead, so you reboot the host yourself and run the playbook again.
 
 ## Where it lives in the code
 
-- **Settings you change:** [hostname and timezone](../common/defaults/main/host.yml#L5 "§doc base.identity-setting") (shared); [the kernel settings, `sysctl`](defaults/main.yml#L9 "§doc base.sysctl-setting") ([checked](tasks/sysctl.yml#L7 "§doc base.sysctl-checks")), [loose reverse-path filtering on some interfaces](defaults/main.yml#L33 "§doc base.rp-loose-setting"), [IPv6 router advertisements](defaults/main.yml#L42 "§doc base.router-advertisements-setting"), [the escape hatches](defaults/main.yml#L97 "§doc base.settings"), [kernel modules allowed after all](defaults/main.yml#L119 "§doc base.module-blocklist-setting"), [setuid programs kept](defaults/main.yml#L131 "§doc base.setuid-setting"), [user namespaces for root alone](defaults/main.yml#L142 "§doc base.userns-setting"), [the reboot for the firewall's modules, if needed](defaults/main.yml#L154 "§doc base.kernel-reboot-setting") and [automatic updates and reboots](defaults/main.yml#L175 "§doc base.updates-setting"), [restarts after updates](defaults/main.yml#L194 "§doc base.restart-setting") (`defaults/main.yml`); [the vendor package policy and pins](../common/defaults/main/updates.yml#L6 "§doc base.vendor-setting") and [the standalone tools policy and pins](../common/defaults/main/updates.yml#L87 "§doc base.standalone-setting") (shared, `roles/common`).
-- **The tasks:** [hostname](tasks/main.yml#L35 "§doc base.identity") · [timezone](tasks/main.yml#L65 "§doc base.timezone") · [insecure packages](tasks/packages.yml#L24 "§doc base.remove-packages") · [essential packages](tasks/packages.yml#L47 "§doc base.packages") · [the firewall's kernel modules](tasks/kernel_modules.yml#L2 "§doc base.kernel-modules") · [kernel settings](tasks/sysctl.yml#L79 "§doc base.sysctl") · [core dumps](tasks/sysctl.yml#L95 "§doc base.core-dumps") · [kernel modules refused](tasks/modprobe.yml#L2 "§doc base.module-blocklist") · [setuid and setgid removed](tasks/setuid.yml#L2 "§doc base.setuid") · [IPv6 router advertisements](tasks/router_advertisements.yml#L2 "§doc base.router-advertisements") ([the running dhcpcd](tasks/router_advertisements.yml#L346 "§doc base.router-advertisements-dhcpcd")) · [unused services](tasks/services.yml#L19 "§doc base.services") · [Ctrl-Alt-Del and the debug shell](tasks/services.yml#L58 "§doc base.masked-units") · [/dev/shm](tasks/mounts.yml#L24 "§doc base.shm") · [home directories, cron and at, file modes](tasks/accounts.yml#L2 "§doc base.accounts") ([cron and at](tasks/accounts.yml#L45 "§doc base.cron-access")) · [password quality](tasks/pam.yml#L37 "§doc base.pwquality") · [banners](tasks/banner.yml#L29 "§doc base.banners")
+- **Settings you change:** [hostname and timezone](../common/defaults/main/host.yml#L5 "§doc base.identity-setting") (shared); [the kernel settings, `sysctl`](defaults/main.yml#L9 "§doc base.sysctl-setting") ([checked](tasks/sysctl.yml#L7 "§doc base.sysctl-checks")), [loose reverse-path filtering on some interfaces](defaults/main.yml#L33 "§doc base.rp-loose-setting"), [IPv6 router advertisements](defaults/main.yml#L42 "§doc base.router-advertisements-setting"), [the escape hatches](defaults/main.yml#L97 "§doc base.settings"), [SELinux or AppArmor not enforcing, allowed](defaults/main.yml#L131 "§doc base.mac-setting"), [kernel modules allowed after all](defaults/main.yml#L119 "§doc base.module-blocklist-setting"), [setuid programs kept](defaults/main.yml#L143 "§doc base.setuid-setting"), [user namespaces for root alone](defaults/main.yml#L154 "§doc base.userns-setting"), [the reboot for the firewall's modules, if needed](defaults/main.yml#L166 "§doc base.kernel-reboot-setting") and [automatic updates and reboots](defaults/main.yml#L187 "§doc base.updates-setting"), [restarts after updates](defaults/main.yml#L206 "§doc base.restart-setting") (`defaults/main.yml`); [the vendor package policy and pins](../common/defaults/main/updates.yml#L6 "§doc base.vendor-setting") and [the standalone tools policy and pins](../common/defaults/main/updates.yml#L87 "§doc base.standalone-setting") (shared, `roles/common`).
+- **The tasks:** [hostname](tasks/main.yml#L42 "§doc base.identity") · [timezone](tasks/main.yml#L72 "§doc base.timezone") · [insecure packages](tasks/packages.yml#L24 "§doc base.remove-packages") · [essential packages](tasks/packages.yml#L47 "§doc base.packages") · [the firewall's kernel modules](tasks/kernel_modules.yml#L2 "§doc base.kernel-modules") · [kernel settings](tasks/sysctl.yml#L79 "§doc base.sysctl") · [core dumps](tasks/sysctl.yml#L95 "§doc base.core-dumps") · [SELinux or AppArmor enforcing](tasks/mac.yml#L2 "§doc base.mac") · [kernel modules refused](tasks/modprobe.yml#L2 "§doc base.module-blocklist") · [setuid and setgid removed](tasks/setuid.yml#L2 "§doc base.setuid") · [IPv6 router advertisements](tasks/router_advertisements.yml#L2 "§doc base.router-advertisements") ([the running dhcpcd](tasks/router_advertisements.yml#L346 "§doc base.router-advertisements-dhcpcd")) · [unused services](tasks/services.yml#L19 "§doc base.services") · [Ctrl-Alt-Del and the debug shell](tasks/services.yml#L58 "§doc base.masked-units") · [/dev/shm](tasks/mounts.yml#L24 "§doc base.shm") · [home directories, cron and at, file modes](tasks/accounts.yml#L2 "§doc base.accounts") ([cron and at](tasks/accounts.yml#L45 "§doc base.cron-access")) · [password quality](tasks/pam.yml#L37 "§doc base.pwquality") · [banners](tasks/banner.yml#L29 "§doc base.banners")
 - **The kernel settings**, `templates/sysctl-hardening.conf.j2`, each with the attack it stops: [ICMP](templates/sysctl-hardening.conf.j2#L22 "§doc base.sysctl-icmp") · [routing](templates/sysctl-hardening.conf.j2#L39 "§doc base.sysctl-routing") ([loosened on some interfaces](templates/sysctl-hardening.conf.j2#L93 "§doc base.sysctl-rp-loose")) · [TCP](templates/sysctl-hardening.conf.j2#L111 "§doc base.sysctl-tcp") · [kernel memory](templates/sysctl-hardening.conf.j2#L128 "§doc base.sysctl-kernel") · [kernel features exploits use](templates/sysctl-hardening.conf.j2#L183 "§doc base.sysctl-entry-points") · [user namespaces for root alone](templates/sysctl-hardening.conf.j2#L206 "§doc base.sysctl-userns") · [filesystem](templates/sysctl-hardening.conf.j2#L227 "§doc base.sysctl-fs") · [BPF](templates/sysctl-hardening.conf.j2#L275 "§doc base.sysctl-bpf") · [Kubernetes](templates/sysctl-hardening.conf.j2#L304 "§doc base.sysctl-k8s")
 - **Updates:** [distribution updaters](tasks/unattended_upgrades.yml#L2 "§doc base.updates") · [config files kept](templates/50unattended-upgrades.j2#L74 "§doc base.updates-conffiles") · [Debian's point releases](templates/50unattended-upgrades.j2#L21 "§doc base.updates-point-releases") · [the Ubuntu Pro warning](tasks/unattended_upgrades.yml#L103 "§doc base.ubuntu-pro") · [restarts and reboots after updates](tasks/restarts.yml#L2 "§doc base.restarts") · [the restart check](templates/restart-check.j2#L2 "§doc base.restart-check") · [vendor updates](tasks/vendor_updates.yml#L2 "§doc base.vendor-updates") · [the vendor update script](templates/vendor-package-update.sh.j2#L2 "§doc base.vendor-script") · [how a role installs a vendor package](tasks/vendor_package.yml#L2 "§doc base.vendor-package") · [vendor apt repositories](tasks/apt_vendor_repo.yml#L2 "§doc base.apt-vendor-repo") · [standalone tools](tasks/github_release.yml#L2 "§doc base.github-release")
 - **Alerts:** [host-alert](templates/host-alert.j2#L6 "§doc base.host-alert") · [disk space](templates/disk-space-alert.sh.j2#L6 "§doc base.disk-alert") · [a failed service](templates/service-failure-alert.sh.j2#L6 "§doc base.failure-alert") · [the settings](../common/defaults/main/alerting.yml#L5 "§doc base.alert-settings")
@@ -578,6 +591,7 @@ Only if the running kernel's copy is no longer in the repositories (an old image
 - **A host that refuses router advertisements does not pick up IPv6 later on its own.** When a provider turns IPv6 on by SLAAC for a server that had none, set `ipv6_router_advertisements: accept` for it first. Setting it back to `accept` takes effect at once for the network managers; an interface the kernel alone handles (ifupdown) listens again after a reboot.
 - **Ordinary accounts cannot mount disks, change their own full name or shell, or use group passwords;** root still can, and a host that needs one of these keeps it with `base_setuid_kept`. On Rocky and AlmaLinux, a package update reinstalls such a program with its bit, and dnf's hook removes it again as the update finishes.
 - **On Rocky, AlmaLinux and openSUSE, ordinary accounts keep user namespaces** on every host: restricting them there would stop systemd's own service sandboxing too. A Debian host without a rootless engine cannot run a rootless container or a desktop browser's sandbox until `base_user_namespaces_restricted` is false.
+- **A host without SELinux or AppArmor enforcing is not provisioned** until it does, or until `base_mac_enforcing_required` is false for it. Switching SELinux on from disabled needs a relabelling reboot; the run's message says how.
 - **A refused module that is already loaded stays loaded** until the next boot; the blocklist stops it loading again.
 - **A few modules escape the blocklist on some distributions:** one built into the kernel (Thunderbolt on Rocky and AlmaLinux) is there from boot, and one with a dependency built into it (ksmbd on Debian) can still be loaded by name, by root alone. Nothing loads either on its own, and every run checks that each other module is refused.
 - **Debugging is for root:** with `kernel.yama.ptrace_scope` at 2, `strace` and `gdb` attach to a process only under `sudo`. Crash dumps are never kept (`kdump` is stopped, as `kexec` is forbidden), so a kernel crash leaves only its log.
