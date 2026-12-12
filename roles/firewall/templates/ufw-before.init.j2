@@ -13,14 +13,34 @@
 # exactly while the firewall is on.
 set -e
 
-hook() { # $1 = iptables | ip6tables
-    "$1" -t nat -N {{ firewall_owner_rules_prefix }}-redirect 2>/dev/null || true
+hooked() { # both jumps are in place
     "$1" -t nat -C PREROUTING -j {{ firewall_owner_rules_prefix }}-redirect 2>/dev/null \
-        || "$1" -t nat -I PREROUTING 1 -j {{ firewall_owner_rules_prefix }}-redirect
-    # Connections made on this host to its own public ports (OUTPUT).
-    "$1" -t nat -N {{ firewall_owner_rules_prefix }}-redirect-local 2>/dev/null || true
-    "$1" -t nat -C OUTPUT -j {{ firewall_owner_rules_prefix }}-redirect-local 2>/dev/null \
-        || "$1" -t nat -I OUTPUT 1 -j {{ firewall_owner_rules_prefix }}-redirect-local
+        && "$1" -t nat -C OUTPUT -j {{ firewall_owner_rules_prefix }}-redirect-local 2>/dev/null
+}
+
+# At boot this script is the first to use the nat table, and that first use
+# can fail ("Chain ... does not exist" right after creating it) or lose a jump
+# without any error; the lab saw it on openSUSE, at a few boots in ten, never
+# later. So each attempt is checked, and repeated up to five times: without
+# the jumps, projects' published low ports (80, 443) get no connections.
+hook() { # $1 = iptables | ip6tables
+    tries=0
+    until hooked "$1"; do
+        tries=$((tries + 1))
+        if [ "$tries" -gt 5 ]; then
+            echo "$1: could not add the jumps to the nat PREROUTING and OUTPUT chains" >&2
+            return 1
+        fi
+        [ "$tries" -eq 1 ] || sleep 1
+        "$1" -t nat -N {{ firewall_owner_rules_prefix }}-redirect 2>/dev/null || true
+        "$1" -t nat -C PREROUTING -j {{ firewall_owner_rules_prefix }}-redirect 2>/dev/null \
+            || "$1" -t nat -I PREROUTING 1 -j {{ firewall_owner_rules_prefix }}-redirect || true
+        # Connections made on this host to its own public ports (OUTPUT).
+        "$1" -t nat -N {{ firewall_owner_rules_prefix }}-redirect-local 2>/dev/null || true
+        "$1" -t nat -C OUTPUT -j {{ firewall_owner_rules_prefix }}-redirect-local 2>/dev/null \
+            || "$1" -t nat -I OUTPUT 1 -j {{ firewall_owner_rules_prefix }}-redirect-local || true
+    done
+    [ "$tries" -le 1 ] || echo "$1: the jumps were added on attempt $tries" >&2
 }
 
 unhook() {
