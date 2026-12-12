@@ -290,9 +290,12 @@ fi
 # Step 3: sudo refuses superusers due to renew their password everything
 # but the helper that ends it (set-first-password --check and --renewed;
 # /etc/sudoers.d/10-admins keeps them out of the I/O log). The last matching
-# rule wins, so this file sorts last. The whole sudo configuration is
-# checked with it in place, and on an error it is removed again (sudo
-# skips the temporary file: its name has a dot).
+# rule wins, so this file sorts last. It is checked once in place, on its
+# own (visudo -f: it defines no aliases another file could clash with),
+# and on an error it is removed again (sudo skips the temporary file: its
+# name has a dot). Not the whole configuration: openSUSE ships
+# /usr/etc/sudoers with mode 0444, which visudo -c always reports as an
+# error.
 renew_list=$(list_of "${needs_renewal[@]}")
 if [ -n "$renew_list" ]; then
   rules="# Managed by totp-enroll-sync — do not edit. Superusers whose sudo
@@ -309,7 +312,7 @@ $u ALL=(root) NOPASSWD: /usr/local/sbin/set-first-password --check, /usr/local/s
     chmod 0440 "$tmp"
     mv -f -- "$tmp" "$SUDOERS_RENEWAL"
     changed=1
-    if ! err=$(visudo -cq 2>&1); then
+    if ! err=$(visudo -cqf "$SUDOERS_RENEWAL" 2>&1); then
       rm -f -- "$SUDOERS_RENEWAL"
       alert crit security "totp-enroll-sync could not block sudo for password renewal on $HOST" "$err"
     fi
