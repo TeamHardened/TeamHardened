@@ -89,6 +89,53 @@ password_standards:
 password_rules_effective: >-
   {{ password_standards[password_standard] | default({}) | combine(password_rules) }}
 
+# What each standard asks beyond the password itself (derived; do not set
+# them: password_history, password_max_age_days, password_lockout_attempts
+# and password_lockout_seconds in roles/common/defaults/main/passwords.yml
+# change single values):
+#   history          a new password may not be one of the last N (0: no check)
+#   max_age_days     a password expires after N days (0: never)
+#   min_age_days     and may be changed again only N days after it was set,
+#                    so the history cannot be cycled through in one sitting
+#   lockout_attempts N wrong passwords (sudo, console, su) within 15 minutes
+#                    lock the account's password (0: never)
+#   lockout_seconds  for N seconds (0: until a superuser unlocks it, or a
+#                    reboot)
+password_standard_policies:
+  nist: # 800-63B-4: no forced changes ("SHALL NOT"), throttle guessing
+    history: 24
+    max_age_days: 0
+    min_age_days: 0
+    lockout_attempts: 5
+    lockout_seconds: 900
+  pci_dss: # v4.0.1 8.3.4 (10 tries, 30 minutes), 8.3.7 (last 4), 8.3.9 (90 days)
+    history: 4
+    max_age_days: 90
+    min_age_days: 0
+    lockout_attempts: 10
+    lockout_seconds: 1800
+  cis: # 2024-2025 Linux benchmarks
+    history: 24
+    max_age_days: 365
+    min_age_days: 1
+    lockout_attempts: 5
+    lockout_seconds: 900
+  stig: # RHEL 9 STIG
+    history: 5
+    max_age_days: 60
+    min_age_days: 1
+    lockout_attempts: 3
+    lockout_seconds: 0
+
+# The policy in force (derived): the standard's, with this deployment's
+# single values over it (a setting left empty keeps the standard's).
+password_policy_effective: >-
+  {{ password_standard_policies[password_standard] | default(password_standard_policies.nist)
+     | combine({'history': password_history, 'max_age_days': password_max_age_days,
+                'lockout_attempts': password_lockout_attempts,
+                'lockout_seconds': password_lockout_seconds} | dict2items
+               | rejectattr('value', 'none') | items2dict) }}
+
 # The same rules in plain words (derived), for whoever chooses a password:
 # set-sudo-password shows them, and they are what the check enforces.
 password_rules_description: >-
@@ -128,6 +175,12 @@ password_rules_description: >-
   {%- endif -%}
   {%- if (r.difok | default(1) | int) > 1 -%}
     {%- set _ = out.append('When you change it: at least ' ~ (r.difok | int) ~ ' characters different from the old one.') -%}
+  {%- endif -%}
+  {%- if (password_policy_effective.history | int) > 0 -%}
+    {%- set _ = out.append('Not one of your last ' ~ (password_policy_effective.history | int) ~ ' passwords.') -%}
+  {%- endif -%}
+  {%- if (password_policy_effective.max_age_days | int) > 0 -%}
+    {%- set _ = out.append('It expires after ' ~ (password_policy_effective.max_age_days | int) ~ ' days; you are asked for a new one then.') -%}
   {%- endif -%}
   {{ out }}
 

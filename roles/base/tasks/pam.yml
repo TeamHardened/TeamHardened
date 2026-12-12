@@ -113,3 +113,145 @@
       Only disable this if password quality is already enforced by another
       mechanism on this host.
   when: not (pam_password_quality_enabled | default(true) | bool)
+
+# §doc base.pam-policy — Earlier passwords refused, lockout after wrong ones
+# Two modules join the password prompts' PAM stacks (sudo, the console, su,
+# passwd and chpasswd), each with its settings in its own file:
+#   pam_pwhistory  a new password may not be an earlier one
+#                  (/etc/security/pwhistory.conf, templates/pwhistory.conf.j2)
+#   pam_faillock   wrong passwords lock the password for a while
+#                  (/etc/security/faillock.conf, templates/faillock.conf.j2)
+# Each distribution has its own tool that owns those stacks, and each is
+# told the way it expects (base_pam_tool, vars/<family>.yml), so a package
+# update that rewrites the stacks keeps them: pam-auth-update profiles on
+# Debian and Ubuntu (the lines the CIS benchmarks give), authselect's
+# features on Rocky and AlmaLinux, pam-config on openSUSE. sshd's own stack
+# (the ssh role) asks for no password and includes none of them, so
+# neither module touches an SSH login.
+# pam_pwhistory checks the new password that pam_pwquality asked for
+# (use_authtok); where pam_pwquality is missing it is first in the stack and
+# asks itself (the profile's Password-Initial line), or chpasswd would fail.
+- name: Configure password history and lockout
+  vars:
+    _history: "{{ password_policy_effective.history | int > 0 }}"
+    _lockout: "{{ password_policy_effective.lockout_attempts | int > 0 }}"
+  block:
+    - name: Write the history and lockout settings
+      ansible.builtin.template:
+        src: "{{ item }}.conf.j2"
+        dest: "/etc/security/{{ item }}.conf"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [pwhistory, faillock]
+
+    - name: Add them to the PAM stacks (Debian, Ubuntu)
+      when: base_pam_tool == 'pam-auth-update'
+      vars:
+        _wanted: >-
+          {{ (['teamhardened-pwhistory'] if _history | bool else [])
+             + (['teamhardened-faillock-preauth', 'teamhardened-faillock'] if _lockout | bool else []) }}
+        _all: [teamhardened-pwhistory, teamhardened-faillock-preauth, teamhardened-faillock]
+      block:
+        - name: Install the PAM profiles in use
+          ansible.builtin.copy:
+            src: "pam-configs/{{ item }}"
+            dest: "/usr/share/pam-configs/{{ item }}"
+            owner: root
+            group: root
+            mode: "0644"
+          loop: "{{ _wanted }}"
+
+        # pam-auth-update rewrites common-auth, common-account and
+        # common-password from every profile it has; it prints nothing, so
+        # whether they changed is told by their checksum.
+        - name: Rewrite the PAM stacks from the profiles
+          ansible.builtin.shell: |
+            set -euo pipefail
+            sum() { cat /etc/pam.d/common-auth /etc/pam.d/common-account /etc/pam.d/common-password | sha256sum; }
+            before=$(sum)
+            {% if _all | difference(_wanted) %}
+            pam-auth-update --remove {{ _all | difference(_wanted) | join(' ') }}
+            {% endif %}
+            {% if _wanted %}
+            pam-auth-update --enable {{ _wanted | join(' ') }}
+            {% endif %}
+            [ "$before" = "$(sum)" ] || echo changed
+          args:
+            executable: /bin/bash
+          environment:
+            DEBIAN_FRONTEND: noninteractive
+          register: _base_pam_auth_update
+          changed_when: "'changed' in _base_pam_auth_update.stdout"
+
+        - name: Remove the PAM profiles no longer in use
+          ansible.builtin.file:
+            path: "/usr/share/pam-configs/{{ item }}"
+            state: absent
+          loop: "{{ _all | difference(_wanted) }}"
+
+    # authselect writes system-auth and password-auth from its profile and
+    # the features turned on; a feature it applies is kept through updates.
+    - name: Add them to the PAM stacks (Rocky, AlmaLinux)
+      when: base_pam_tool == 'authselect'
+      vars:
+        _features:
+          with-pwhistory: "{{ _history | bool }}"
+          with-faillock: "{{ _lockout | bool }}"
+      block:
+        - name: Read authselect's features
+          ansible.builtin.command:
+            argv: [authselect, current, --raw]
+          register: _base_authselect
+          changed_when: false
+          check_mode: false
+
+        - name: Turn authselect's features on or off
+          ansible.builtin.command:
+            argv:
+              - authselect
+              - "{{ 'enable-feature' if item.value | bool else 'disable-feature' }}"
+              - "{{ item.key }}"
+          loop: "{{ _features | dict2items }}"
+          loop_control:
+            label: "{{ item.key }}: {{ 'on' if item.value | bool else 'off' }}"
+          when: (item.key in _base_authselect.stdout.split()) != (item.value | bool)
+          changed_when: true
+
+    # pam-config adds pam_pwhistory to common-password-pc; it has no
+    # pam_faillock, so the role writes common-auth itself
+    # (templates/pam-common-auth-suse.j2 says why and how).
+    - name: Add them to the PAM stacks (openSUSE)
+      when: base_pam_tool == 'pam-config'
+      block:
+        - name: Read whether pam-config has the history check
+          ansible.builtin.command:
+            argv: [pam-config, --query, --pwhistory]
+          register: _base_pam_config_history
+          changed_when: false
+          check_mode: false
+
+        - name: Add or remove the history check (pam-config)
+          ansible.builtin.command:
+            argv: "{{ ['pam-config', '--add', '--pwhistory', '--pwhistory-use_authtok'] if _history | bool
+                      else ['pam-config', '--delete', '--pwhistory'] }}"
+          when: (_base_pam_config_history.stdout | length > 0) != (_history | bool)
+          changed_when: true
+
+        - name: Write common-auth with the lockout
+          ansible.builtin.template:
+            src: pam-common-auth-suse.j2
+            dest: /etc/pam.d/common-auth
+            owner: root
+            group: root
+            mode: "0644"
+            follow: false
+          when: _lockout | bool
+
+        - name: Link common-auth back to pam-config's file (no lockout)
+          ansible.builtin.file:
+            src: common-auth-pc
+            dest: /etc/pam.d/common-auth
+            state: link
+            force: true
+          when: not (_lockout | bool)

@@ -1,0 +1,6 @@
+Name: Lockout after wrong passwords: count each wrong one (TeamHardened, base role)
+Default: yes
+Priority: 0
+Auth-Type: Primary
+Auth:
+	[default=die]			pam_faillock.so authfail

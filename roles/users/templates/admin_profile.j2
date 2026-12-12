@@ -90,6 +90,9 @@ if id -Gn 2>/dev/null | grep -qw "{{ admin_group }}"; then
                     renew)
                         printf '\nThe password rules changed after you chose your sudo password: sudo is\n'
                         printf 'refused until you choose a new one. Renew it now:  set-sudo-password\n\n' ;;
+                    expired)
+                        printf '\nYour sudo password has expired: sudo is refused until you choose a new\n'
+                        printf 'one. Renew it now:  set-sudo-password\n\n' ;;
                 esac
             fi
             ;;

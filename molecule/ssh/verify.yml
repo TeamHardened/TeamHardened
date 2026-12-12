@@ -1084,6 +1084,7 @@
             tasks_from: pam.yml
           vars: &molecule_rules_vars
             base_pwquality_conf: /etc/security/pwquality.conf
+            base_pam_tool: "{{ {'Debian': 'pam-auth-update', 'RedHat': 'authselect', 'Suse': 'pam-config'}[ansible_facts.os_family] }}"
             console_totp_enabled: true
             password_rules: {no_such_setting: 1}
 

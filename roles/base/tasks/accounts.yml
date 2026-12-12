@@ -10,37 +10,61 @@
 # accounts included, could read an admin's files: shell history, the TOTP
 # secret's folder, keys an admin copied there. useradd reads HOME_MODE when
 # it creates a home; the users role sets the mode of the homes that exist.
-- name: Create new home directories for their owner only
-  ansible.builtin.lineinfile:
-    path: "{{ base_login_defs_file }}"
-    regexp: '^\s*#?\s*HOME_MODE\s'
-    line: "HOME_MODE 0700"
-    owner: root
-    group: root
-    mode: "0644"
-  when: ansible_facts.os_family != 'Suse'
-
-- name: Create new home directories for their owner only (openSUSE)
-  when: ansible_facts.os_family == 'Suse'
+#
+# §doc base.password-ageing — Password ageing defaults
+# Password ageing for accounts created from now on (useradd reads these;
+# the users role applies the same to the admins that exist): a password
+# expires after password_max_age_days (99999: never, as under nist), may be
+# changed again only after min_age_days (so pam_pwhistory's list cannot be
+# cycled through in one sitting), and its owner is warned 7 days ahead.
+# What expiry means for an SSH login: roles/ssh/templates/pam_sshd.j2.
+- name: Set the defaults for new accounts (home mode, password ageing)
+  vars:
+    _max: "{{ password_policy_effective.max_age_days | int }}"
+    _base_login_defs:
+      HOME_MODE: "0700"
+      PASS_MAX_DAYS: "{{ _max if _max | int > 0 else 99999 }}"
+      PASS_MIN_DAYS: "{{ password_policy_effective.min_age_days | int }}"
+      PASS_WARN_AGE: 7
   block:
-    - name: Create the login.defs drop-in directory
+    - name: Write them into login.defs
+      ansible.builtin.lineinfile:
+        path: "{{ base_login_defs_file }}"
+        regexp: '^\s*#?\s*{{ item.key }}\s'
+        line: "{{ item.key }} {{ item.value }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ _base_login_defs | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when: ansible_facts.os_family != 'Suse'
+
+    # openSUSE ships login.defs as /usr/etc/login.defs and reads drop-ins
+    # from /etc/login.defs.d, which win over it.
+    - name: Create the login.defs drop-in directory (openSUSE)
       ansible.builtin.file:
         path: "{{ base_login_defs_file | dirname }}"
         state: directory
         owner: root
         group: root
         mode: "0755"
+      when: ansible_facts.os_family == 'Suse'
 
-    - name: Write the login.defs drop-in
+    - name: Write the login.defs drop-in (openSUSE)
       ansible.builtin.copy:
         dest: "{{ base_login_defs_file }}"
         content: |
           # Managed by Ansible (base role): new home directories for their
-          # owner only (roles/base/tasks/accounts.yml says why).
-          HOME_MODE 0700
+          # owner only, and password ageing (roles/base/tasks/accounts.yml
+          # says why).
+          {% for key, value in _base_login_defs.items() %}
+          {{ key }} {{ value }}
+          {% endfor %}
         owner: root
         group: root
         mode: "0644"
+      when: ansible_facts.os_family == 'Suse'
 
 # §doc base.cron-access — Only root schedules jobs
 # cron and at run what is scheduled with them long after the person who

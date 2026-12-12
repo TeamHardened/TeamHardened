@@ -1,0 +1,31 @@
+# /etc/security/faillock.conf — locking a password after wrong tries
+# Managed by Ansible (base role). Manual edits will be overwritten.
+{# §doc base.faillock-conf — Lockout after wrong passwords #}
+#
+# pam_faillock counts wrong passwords at the prompts that ask for one: sudo,
+# the console and su (never SSH, which asks for a key and a TOTP code).
+# Someone who sits in an admin's session (a terminal left open, malware
+# running as them) and tries to guess the sudo password gets a few tries,
+# then nothing for a while. Standard: {{ password_standard }}
+# (password_lockout_attempts and password_lockout_seconds,
+# roles/common/defaults/main/passwords.yml).
+#
+# See who is locked, and unlock them (as another superuser):
+#   sudo faillock
+#   sudo faillock --user <admin> --reset
+
+# Lock after this many wrong passwords...
+deny = {{ password_policy_effective.lockout_attempts | int }}
+
+# ...made within this many seconds of each other.
+fail_interval = 900
+
+# Locked for this long; 0: until a superuser resets it, or a reboot (the
+# counts live in /run/faillock, which a reboot empties).
+unlock_time = {{ password_policy_effective.lockout_seconds | int }}
+
+# Each lock goes to the audit log, with the account's name.
+audit
+
+# root is never locked: its password is locked already (no password login
+# for root at all), and locking it would only lock the console's last way in.

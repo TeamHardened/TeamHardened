@@ -764,6 +764,104 @@
       Ansible cannot become root as them (-K).
   when: _no_password | length > 0
 
+# §doc users.password-ageing — When a superuser's password expires
+# The superusers' passwords follow password_max_age_days (the standard's
+# when empty: never under nist): shadow's maximum age, minimum age and
+# warning days, as login.defs gives new accounts (base role). Once one
+# expires, sudo and the console ask for a new password themselves, and an
+# SSH login (which never uses it) goes on to the renewal step
+# (set-first-password --check says "expired"; totp-enroll-sync blocks sudo
+# until then). A week ahead, password-expiry-notice emails the admin.
+- name: Apply password ageing to the superusers
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    password_expire_max: "{{ _max if _max | int > 0 else 99999 }}"
+    password_expire_min: "{{ password_policy_effective.min_age_days | int }}"
+    password_expire_warn: 7
+  vars:
+    _max: "{{ password_policy_effective.max_age_days | int }}"
+  loop: "{{ users_superusers }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Email superusers a week before their password expires
+  when: password_policy_effective.max_age_days | int > 0
+  block:
+    - name: Install the expiry notice (password-expiry-notice)
+      ansible.builtin.template:
+        src: password-expiry-notice.j2
+        dest: /usr/local/sbin/password-expiry-notice
+        owner: root
+        group: root
+        mode: "0750"
+
+    - name: Install the expiry notice's units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        content: "{{ item.content }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - name: password-expiry-notice.service
+          content: |
+            # Managed by Ansible (users role)
+            [Unit]
+            Description=Email superusers whose password expires soon, or has
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/password-expiry-notice
+        - name: password-expiry-notice.timer
+          content: |
+            # Managed by Ansible (users role)
+            [Unit]
+            Description=Check daily which superusers' passwords expire soon
+            [Timer]
+            OnCalendar=daily
+            RandomizedDelaySec=1h
+            Persistent=true
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Run the expiry notice daily
+      ansible.builtin.systemd_service:
+        name: password-expiry-notice.timer
+        state: started
+        enabled: true
+        daemon_reload: true
+
+- name: Remove the expiry notice (passwords do not expire)
+  when: password_policy_effective.max_age_days | int == 0
+  block:
+    - name: Check for the expiry notice's timer
+      ansible.builtin.stat:
+        path: /etc/systemd/system/password-expiry-notice.timer
+      register: _users_expiry_timer
+
+    - name: Stop the expiry notice's timer
+      ansible.builtin.systemd_service:
+        name: password-expiry-notice.timer
+        state: stopped
+        enabled: false
+      when: _users_expiry_timer.stat.exists
+
+    - name: Remove the expiry notice's files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/password-expiry-notice.timer
+        - /etc/systemd/system/password-expiry-notice.service
+        - /usr/local/sbin/password-expiry-notice
+      register: _users_expiry_removed
+
+    - name: Reload systemd after removing the expiry notice
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: _users_expiry_removed is changed
+
 # =============================================================================
 # Project-admin notification infrastructure
 # A JSON mapping of project names to project-admin email addresses and a

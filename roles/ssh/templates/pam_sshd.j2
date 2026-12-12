@@ -114,9 +114,32 @@ auth    required    pam_deny.so
 # the stock file that are deliberately left out are listed with the reason.
 #
 # Not included on any family: the stock "auth" includes (common-auth /
-# password-auth: password checks — replaced by TOTP above) and the "password"
+# password-auth: password checks — replaced by TOTP above), the "password"
 # phase (changing a password over SSH — password authentication is disabled,
-# so sshd never needs it; PAM falls back to /etc/pam.d/other, which denies).
+# so sshd never needs it; PAM falls back to /etc/pam.d/other, which denies),
+# and the stock "account" include, replaced by the one pam_unix line below.
+#
+{# §doc ssh.pam-account — An expired password does not stop an SSH login #}
+# pam_unix (account) — refuses an account that has expired (shadow's
+# expiry date) or is past its password's inactive days. The distribution's
+# account stack (common-account, password-auth) also answers "new password
+# required" for a password past its maximum age (password_max_age_days),
+# and sshd then asks for the change during the login itself: after key and
+# TOTP code, within LoginGraceTime ({{ ssh_sshd_config_effective.LoginGraceTime | default(30) }} seconds),
+# which is too short to choose a new password and store it in a password
+# manager, and which Ansible (no terminal) cannot answer at all. Here that
+# one answer is ignored: an SSH login never uses the password, and the
+# users role's renewal step (set-sudo-password, after the login, with no
+# time limit) asks for the new one while sudo refuses the admin until then.
+# sudo and the console keep the distribution's stack, and ask themselves.
+# The stock include would also bring in pam_faillock's account line, which
+# clears an admin's count of wrong sudo passwords: an SSH login does not.
+# pam_permit after it: pam_nologin and pam_sepermit answer "ignore" when
+# they have nothing against the login, and a stack in which every module
+# ignored the request fails; a refusal by pam_unix (default=bad) still
+# fails it, whatever follows.
+{% set account_unix = 'account [success=ok new_authtok_reqd=ignore default=bad]    pam_unix.so
+account required    pam_permit.so' %}
 #
 # pam_loginuid (session, required, on every family) — writes the user's UID
 # to /proc/self/loginuid, the kernel's "audit UID" (auid). The auid is
@@ -158,8 +181,9 @@ auth    required    pam_deny.so
 # while the system is being worked on.
 account required    pam_nologin.so
 
-# Standard account validity checks: expiry date, account locked status, etc.
-@include common-account
+# Account validity: expiry date and inactive password (above: not the
+# password's maximum age).
+{{ account_unix }}
 
 # pam_selinux close/open bracket the session modules so that only modules
 # AFTER "open" run in the user's SELinux context. Debian/Ubuntu use AppArmor,
@@ -209,8 +233,9 @@ account required    pam_sepermit.so
 # Reject logins when /etc/nologin exists (created by shutdown(8)).
 account required    pam_nologin.so
 
-# Standard account validity checks: expiry date, account locked status, etc.
-account include     password-auth
+# Account validity: expiry date and inactive password (above: not the
+# password's maximum age).
+{{ account_unix }}
 
 # pam_selinux close must be the first session rule and open must only be
 # followed by modules that should run in the user's SELinux context: they
@@ -248,9 +273,10 @@ session include     postlogin
 # Reject logins when /etc/nologin exists (created by shutdown(8)).
 account requisite   pam_nologin.so
 
-# Standard account validity checks: expiry date, account locked status, etc.
-account substack    common-account
-account include     postlogin-account
+# Account validity: expiry date and inactive password (above: not the
+# password's maximum age). postlogin-account, an empty hook for local
+# additions, is not included either.
+{{ account_unix }}
 
 session required    pam_loginuid.so
 {% if ssh_session_input_logging_enabled | bool %}

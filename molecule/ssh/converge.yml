@@ -91,6 +91,7 @@
         tasks_from: pam.yml
       vars:
         base_pwquality_conf: /etc/security/pwquality.conf
+        base_pam_tool: "{{ {'Debian': 'pam-auth-update', 'RedHat': 'authselect', 'Suse': 'pam-config'}[ansible_facts.os_family] }}"
 
   roles:
     # users role must run first — creates admin_group and testadmin account.

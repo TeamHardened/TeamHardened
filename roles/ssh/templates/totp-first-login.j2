@@ -23,7 +23,7 @@ secret="$(getent passwd "$(id -un)" | cut -d: -f6)/{{ ssh_totp_secret }}"
 password_state() { sudo -n /usr/local/sbin/set-first-password --check 2> /dev/null || true; }
 needs_password() {
   [ -x /usr/local/bin/set-sudo-password ] &&
-    case "$(password_state)" in unset|renew) true ;; *) false ;; esac
+    case "$(password_state)" in unset|renew|expired) true ;; *) false ;; esac
 }
 
 if [ ! -t 0 ] || [ ! -t 1 ]; then

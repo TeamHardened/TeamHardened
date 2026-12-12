@@ -36,6 +36,9 @@ base_disable_services:
 
 base_pwquality_conf: /etc/security/pwquality.conf
 
+# The tool that owns the PAM stacks of the password prompts (tasks/pam.yml).
+base_pam_tool: pam-config
+
 # login.defs: openSUSE ships it as /usr/etc/login.defs and reads drop-ins
 # from /etc/login.defs.d, which win over it. GRUB's generated menu
 # (tasks/accounts.yml).

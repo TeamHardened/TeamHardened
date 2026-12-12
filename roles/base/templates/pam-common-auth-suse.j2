@@ -1,0 +1,27 @@
+# /etc/pam.d/common-auth — openSUSE: password checks, with lockout
+# Managed by Ansible (base role). Manual changes will be overwritten.
+{# §doc base.pam-faillock-suse — openSUSE's common-auth, with lockout #}
+#
+# pam-config writes common-auth-pc, and common-auth is normally a link to
+# it, but pam-config cannot add pam_faillock. pam_faillock's "authfail"
+# line must run only when the password was wrong, which takes a jump over
+# it on success, and a line that includes another file cannot jump. So
+# this file takes the link's place, with pam-config's one line (pam_unix)
+# written out, in the layout of pam_faillock's manual (man pam_faillock,
+# first example). With password_lockout_attempts at 0, the role puts the
+# link back. Every service that asks for a password includes this file:
+# sudo, login, su (sshd does not: the ssh role's stack asks for TOTP).
+#
+#   locked already     → preauth refuses at once, before the prompt
+#   right password     → pam_unix succeeds, jumps over authfail; authsucc
+#                        clears the count, and the stack succeeds
+#   wrong password     → authfail counts it and ends the stack ("die")
+#
+# A module added later with pam-config (sssd, for example) lands in
+# common-auth-pc, which this file does not read: add it here, or turn the
+# lockout off.
+auth    requisite                       pam_faillock.so preauth
+auth    [success=1 default=bad]         pam_unix.so try_first_pass
+auth    [default=die]                   pam_faillock.so authfail
+auth    sufficient                      pam_faillock.so authsucc
+auth    required                        pam_deny.so

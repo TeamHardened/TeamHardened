@@ -1,0 +1,17 @@
+# /etc/security/pwhistory.conf — earlier passwords may not come back
+# Managed by Ansible (base role). Manual edits will be overwritten.
+{# §doc base.pwhistory-conf — Earlier passwords refused #}
+#
+# pam_pwhistory keeps hashes of each account's earlier passwords in
+# /etc/security/opasswd (root only) and refuses a new password that matches
+# one of them. Without it, an admin asked for a new password (when it
+# expires, or the rules change) could type the old one back, and a password
+# that leaked once would be valid again. Standard: {{ password_standard }}
+# (password_history, roles/common/defaults/main/passwords.yml).
+
+# How many earlier passwords are refused.
+remember = {{ password_policy_effective.history | int }}
+
+# Also when root sets the password (chpasswd in set-first-password), not only
+# when an admin changes their own.
+enforce_for_root

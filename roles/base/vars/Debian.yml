@@ -60,6 +60,9 @@ base_unattended_service: unattended-upgrades
 
 base_pwquality_conf: /etc/security/pwquality.conf
 
+# The tool that owns the PAM stacks of the password prompts (tasks/pam.yml).
+base_pam_tool: pam-auth-update
+
 # login.defs, the defaults useradd and the shadow tools read; GRUB's
 # generated menu (tasks/accounts.yml).
 base_login_defs_file: /etc/login.defs
