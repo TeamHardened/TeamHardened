@@ -9,7 +9,7 @@
 #
 # Auto-injected services (process name → enable condition):
 #   dns             — always (udp+tcp/53; only to dns_provider's servers, with 853)
-#   ntp             — always (udp/123; required for TLS and TOTP auth)
+#   ntp             — always (udp/123, and tcp/4460 for NTS; required for TLS and TOTP auth)
 #   package_repos   — always (tcp/80+443; required for apt/dnf/zypper updates)
 #   smtp_relay        — always, non-protonmail (port/dest from mail_relay_provider)
 #   protonmail_bridge — mail_relay_provider: protonmail (Bridge is a host process)
@@ -118,11 +118,20 @@
 
 # NTP — always required. Without time sync the host's clock drifts, breaking
 # TLS certificate validation, audit log timestamps, and Kerberos/TOTP auth.
-- name: Collect NTP egress rule (always required with egress filtering)
+# With NTS (time_nts_enabled, roles/common/defaults/main/time.yml) chrony
+# first agrees keys with each server over TLS on TCP 4460, then asks the
+# time on UDP 123. Both to any destination: the key exchange may name
+# another host for the time itself, and the servers' addresses change
+# (anycast, several per name). Pinning 4460 to them would need a refresh
+# that follows DNS (as smtp_resolved.yml does) and would gain nothing while
+# package_repos below already allows TCP 443 to any address.
+- name: Collect NTP egress rules (always required with egress filtering)
   ansible.builtin.set_fact:
     firewall_egress_candidates: >-
       {{ firewall_egress_candidates + [{'proto': 'udp', 'port': '123',
-           'dest': 'any', 'comment': 'time sync (NTP)', 'tag': 'ntp'}] }}
+           'dest': 'any', 'comment': 'time sync (NTP)', 'tag': 'ntp'}]
+         + ([{'proto': 'tcp', 'port': '4460', 'dest': 'any',
+              'comment': 'time sync key exchange (NTS)', 'tag': 'ntp'}] if time_nts_enabled | bool else []) }}
   when: (firewall_egress_allowlist | selectattr('process', 'equalto', 'ntp') | list | length) == 0
 
 # Package repositories — always required. Blocking HTTP/HTTPS out prevents

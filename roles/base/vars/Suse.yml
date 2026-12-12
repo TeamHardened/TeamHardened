@@ -49,3 +49,13 @@ base_setuid_keeper: permissions
 
 # The mandatory access control this family enforces (tasks/mac.yml).
 base_mac: selinux
+
+# chrony (tasks/timesync.yml): its main configuration, which replaces the
+# distribution's own, its service and the file where it keeps the clock's drift.
+base_chrony_conf: /etc/chrony.conf
+base_chrony_service: chronyd
+base_chrony_driftfile: /var/lib/chrony/drift
+
+# How the run checks a new chrony.conf before putting it in place: chronyd
+# parses it and exits.
+base_chrony_validate: chronyd -p -f %s

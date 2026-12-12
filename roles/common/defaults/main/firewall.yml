@@ -54,7 +54,7 @@ firewall_ssh_interfaces: []
 # allow-all to deny-all. The firewall role then auto-injects allow rules for:
 #
 #   process: dns             — always         (udp+tcp/53)
-#   process: ntp             — always         (udp/123)
+#   process: ntp             — always         (udp/123, and tcp/4460 for NTS)
 #   process: package_repos   — always         (tcp/80+443)
 #   process: smtp_relay      — always         (port+dest derived from mail_relay_provider)
 #   process: protonmail_bridge — mail_relay_provider: protonmail

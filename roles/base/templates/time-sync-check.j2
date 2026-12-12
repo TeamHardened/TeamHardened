@@ -1,0 +1,74 @@
+#!/bin/bash
+# Managed by Ansible — do not edit manually.
+# Role: base | Template: time-sync-check.j2
+# Deployed to: /usr/local/sbin/time-sync-check
+#
+{# §doc base.time-sync-check — The clock check #}
+# Raises an alert when the clock has no time source it trusts any more
+# (chrony has none selected, or reports "Not synchronised"), and a notice
+# when it is back. Run every hour by time-sync-check.timer.
+#
+# Why: a clock left alone drifts by seconds a day. Long before anything
+# breaks visibly, admins' TOTP codes start to fail at login, TLS connections
+# to services with fresh certificates fail, and the logs of this host stop
+# lining up with everyone else's. The usual causes: the time servers are
+# unreachable (the firewall, DNS), or NTS's key exchange fails (a proxy, a
+# clock already too far off to check the servers' certificates).
+#
+#   time-sync-check           alert once when sync is lost, notice once back
+#   time-sync-check --print   print the state, exit 1 when not in sync
+#
+# Testing: HOST_ALERT_DRY_RUN=1 prints the emails instead of raising them.
+
+set -uo pipefail
+
+STATE=/var/lib/host-alert/time-sync.lost
+mkdir -p /var/lib/host-alert 2>/dev/null
+
+leap=$(chronyc -c tracking 2>/dev/null | awk -F, '{print $NF}')
+selected=$(chronyc -c sources 2>/dev/null | awk -F, '$2 == "*"' | wc -l)
+
+in_sync=yes
+if [ -z "$leap" ] || [ "$leap" = "Not synchronised" ] || [ "$selected" -eq 0 ]; then
+    in_sync=no
+fi
+
+if [ "${1:-}" = --print ]; then
+    echo "leap status: ${leap:-chronyd not answering}; selected sources: $selected"
+    [ "$in_sync" = yes ]
+    exit
+fi
+
+report() {
+    echo "$1"
+    echo
+    echo "chronyc tracking:"
+    chronyc tracking 2>&1 | sed 's/^/  /'
+    echo
+    echo "chronyc sources (a * marks the one in use):"
+    chronyc -n sources 2>&1 | sed 's/^/  /'
+{% if time_nts_enabled | bool %}
+    echo
+    echo "chronyc authdata (NTS: a server without keys could not complete its key exchange):"
+    chronyc -N authdata 2>&1 | sed 's/^/  /'
+{% endif %}
+}
+
+if [ "$in_sync" = no ] && [ ! -e "$STATE" ]; then
+    {
+        report "The clock of {{ server_hostname }} has no time source it trusts."
+        echo
+        echo "Until it has, it drifts: TOTP codes at login start to fail, then TLS"
+        echo "connections, and the logs stop lining up with other hosts'. Check that"
+        echo "it reaches {{ time_servers | join(', ') }}"
+        echo "({{ 'TCP 4460 and UDP 123' if time_nts_enabled | bool else 'UDP 123' }}), and that DNS works. Another notice follows once it is back."
+    } | host-alert --tag time-sync-check --severity err \
+        --subject "The clock of {{ server_hostname }} is not in sync" \
+        && touch "$STATE"
+elif [ "$in_sync" = yes ] && [ -e "$STATE" ]; then
+    report "The clock of {{ server_hostname }} is in sync again." \
+        | host-alert --tag time-sync-check --severity notice \
+            --subject "The clock of {{ server_hostname }} is in sync again" \
+        && rm -f "$STATE"
+fi
+exit 0

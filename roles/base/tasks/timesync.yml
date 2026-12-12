@@ -1,0 +1,136 @@
+---
+# §doc base.timesync — A clock nobody can forge
+# =============================================================================
+# Time sync: chrony with NTS on every distribution
+#
+# Logins (a TOTP code is valid for 30 seconds), TLS certificate checks,
+# audit records and log correlation all trust the clock. Plain NTP answers
+# are not authenticated: anyone in the network path can move the clock, to
+# make an expired or revoked certificate valid again or to scramble the
+# order of events in the logs. chrony with NTS (Network Time Security)
+# authenticates every answer.
+#
+# chrony on every family: Debian's default, systemd-timesyncd, cannot do
+# NTS (installing chrony replaces it there). The servers, and whether NTS is
+# used, are in time_servers and time_nts_enabled
+# (roles/common/defaults/main/time.yml); the firewall role lets NTS's key
+# exchange (TCP 4460) and NTP (UDP 123) out.
+#
+# A check every hour (time-sync-check.timer) raises an alert when the clock
+# has lost its sources, and another when it is back.
+# =============================================================================
+
+- name: "WARNING: time sync without NTS (time_nts_enabled is false)"
+  ansible.builtin.debug:
+    msg:
+      - "WARNING: {{ inventory_hostname }} takes its time over plain NTP, whose answers"
+      - "anyone in the network path can forge, moving the clock that logins, TLS"
+      - "and the logs rely on. Set time_nts_enabled: true once its servers offer NTS."
+  when: not (time_nts_enabled | bool)
+
+- name: Install chrony
+  ansible.builtin.package:
+    name: chrony
+    state: present
+
+- name: Read which time services are installed
+  ansible.builtin.service_facts:
+
+# Two daemons both setting the clock would fight; chrony is the one that can
+# authenticate its servers. On Debian, installing chrony removes the
+# systemd-timesyncd package, and its unit is then listed as not-found.
+- name: Stop systemd-timesyncd, which cannot do NTS
+  ansible.builtin.systemd_service:
+    name: systemd-timesyncd
+    state: stopped
+    enabled: false
+    masked: true
+  when: >-
+    ansible_facts.services['systemd-timesyncd.service'].status | default('not-found')
+    != 'not-found'
+
+- name: Configure chrony
+  ansible.builtin.template:
+    src: chrony.conf.j2
+    dest: "{{ base_chrony_conf }}"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "{{ base_chrony_validate }}" # chronyd parses it, changing nothing
+  register: _base_chrony_conf
+
+- name: Start chrony, now and at boot
+  ansible.builtin.systemd_service:
+    name: "{{ base_chrony_service }}"
+    state: "{{ 'restarted' if _base_chrony_conf is changed else 'started' }}"
+    enabled: true
+
+# The run does not wait on servers out on the internet beyond this: a
+# host that cannot reach them yet is reported, not stopped.
+- name: Wait for the clock to sync (up to two minutes)
+  ansible.builtin.command:
+    argv: [chronyc, waitsync, "12", "0", "0", "10"] # 12 tries, 10 s apart
+  register: _base_chrony_sync
+  changed_when: false
+  failed_when: false
+
+- name: Read the time sources' state
+  ansible.builtin.command:
+    argv: [chronyc, -n, sources]
+  register: _base_chrony_sources
+  changed_when: false
+  when: _base_chrony_sync.rc != 0
+
+- name: "WARNING: the clock did not sync"
+  ansible.builtin.debug:
+    msg: >-
+      {{ ['WARNING: ' ~ inventory_hostname ~ ' did not sync its clock within two minutes.',
+          'Check that it can reach ' ~ time_servers | join(', ')
+          ~ (' (TCP 4460 for NTS, UDP 123)' if time_nts_enabled | bool else ' (UDP 123)') ~ ':']
+         + _base_chrony_sources.stdout_lines
+         + ['sudo chronyc -N authdata shows whether each NTS key exchange worked.'] }}
+  when: _base_chrony_sync.rc != 0
+
+- name: Install the clock check (time-sync-check)
+  ansible.builtin.template:
+    src: time-sync-check.j2
+    dest: /usr/local/sbin/time-sync-check
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Install the clock check's units
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - name: time-sync-check.service
+      content: |
+        # Managed by Ansible (base role)
+        [Unit]
+        Description=Alert when the clock has lost its time sources
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/time-sync-check
+    - name: time-sync-check.timer
+      content: |
+        # Managed by Ansible (base role)
+        [Unit]
+        Description=Check every hour that the clock is in sync
+        [Timer]
+        OnBootSec=30min
+        OnUnitActiveSec=1h
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Run the clock check every hour
+  ansible.builtin.systemd_service:
+    name: time-sync-check.timer
+    state: started
+    enabled: true
+    daemon_reload: true

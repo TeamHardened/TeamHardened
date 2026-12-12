@@ -87,3 +87,15 @@ base_userns_sysctl:
 
 # The mandatory access control this family enforces (tasks/mac.yml).
 base_mac: apparmor
+
+# chrony (tasks/timesync.yml): its main configuration, which replaces the
+# distribution's own, its service and the file where it keeps the clock's drift.
+base_chrony_conf: /etc/chrony/chrony.conf
+base_chrony_service: chrony
+base_chrony_driftfile: /var/lib/chrony/chrony.drift
+
+# How the run checks a new chrony.conf before putting it in place: chronyd
+# parses it and exits. chronyd's AppArmor profile lets it read only its own
+# files under /etc/chrony, not the run's temporary copy, so the check runs
+# outside that profile (aa-exec); the chronyd service stays confined.
+base_chrony_validate: aa-exec -p unconfined -- chronyd -p -f %s

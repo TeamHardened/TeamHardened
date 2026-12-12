@@ -93,6 +93,17 @@
       tags: packages # lets `--tags` reach the included tasks too
   tags: packages
 
+# Skipped in a container (Molecule): its clock is the host's, which chronyd
+# may not set there.
+- name: Sync the clock with chrony and NTS
+  ansible.builtin.include_tasks:
+    file: timesync.yml
+    apply:
+      tags: timesync # lets `--tags` reach the included tasks too
+  tags: timesync
+  when: not (ansible_facts.virtualization_role | default('') == 'guest'
+         and ansible_facts.virtualization_type | default('') in ['docker', 'podman', 'container', 'containerd', 'lxc'])
+
 # Before the ssh role: a reboot here reconnects with the login the run began
 # with, which the ssh role's settings would refuse after it.
 - name: Make sure the running kernel has the firewall's modules

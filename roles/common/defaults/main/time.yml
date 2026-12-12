@@ -1,0 +1,29 @@
+---
+# -----------------------------------------------------------------------------
+# §doc base.time-setting — Where the server's clock comes from
+# The time servers the server's clock follows, read by the base role
+# (chrony, tasks/timesync.yml) and the firewall role (outgoing NTS and NTP).
+# Learn: roles/base/README.md#a-clock-nobody-can-forge
+#
+# Logins (TOTP codes are valid for 30 seconds), TLS certificates, audit
+# records and log correlation all depend on the clock. Plain NTP is not
+# authenticated: anyone in the network path can answer instead of the time
+# server and move the clock, to make an expired certificate valid again or
+# to scramble the logs. NTS (Network Time Security) authenticates every
+# answer with keys agreed over TLS, as HTTPS does, so a forged answer is
+# dropped.
+#
+# Four servers from four independent operators, each with NTS: chrony moves
+# the clock only when at least two of them agree (minsources), so one
+# server that is wrong, or taken over, cannot move it alone.
+time_servers:
+  - time.cloudflare.com # Cloudflare, anycast worldwide
+  - nts.netnod.se # Netnod, operator of Sweden's official time
+  - ptbtime1.ptb.de # PTB, Germany's national metrology institute
+  - time.dfm.dk # DFM, Denmark's national metrology institute
+
+# true: every server is reached with NTS (key exchange on TCP port 4460,
+# then NTP on UDP port 123). 🚨 false: plain NTP, which anyone in the
+# network path can forge; only for time servers without NTS (a provider's
+# internal one, listed in time_servers instead). Every run warns.
+time_nts_enabled: true

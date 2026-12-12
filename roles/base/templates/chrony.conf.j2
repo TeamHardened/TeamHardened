@@ -1,0 +1,50 @@
+# {{ ansible_managed }}
+{# §doc base.chrony — chrony, with NTS #}
+#
+# The clock's only source. It replaces the distribution's own chrony.conf,
+# which took its servers from the public NTP pool and from DHCP, with no way
+# to tell a forged answer from a real one.
+
+# The time servers (time_servers, roles/common/defaults/main/time.yml).
+{% if time_nts_enabled | bool %}
+# "nts": the server proves each answer with keys agreed over TLS (Network
+# Time Security), so nobody in the network path can move this clock with
+# forged answers. "iburst" syncs quickly after a start.
+{% else %}
+# ⚠️ Plain NTP (time_nts_enabled: false): the answers are not authenticated,
+# and anyone in the network path can forge them.
+{% endif %}
+{% for server in time_servers %}
+server {{ server }} iburst{{ ' nts' if time_nts_enabled | bool else '' }}
+{% endfor %}
+
+# Move the clock only when at least two servers agree: one wrong server, or
+# one taken over, cannot move it alone.
+minsources {{ [2, time_servers | length] | min }}
+
+# NTS keys and cookies kept across restarts, so a restart needs no new TLS
+# key exchange with every server.
+ntsdumpdir /var/lib/chrony
+
+# How fast this machine's clock drifts, learnt over time.
+driftfile {{ base_chrony_driftfile }}
+
+# Step the clock (instead of slewing it gradually) only in the first three
+# updates after a start, when it is off by more than a second: a host that
+# booted with a wrong clock is right within seconds, and later no answer
+# can make the clock jump.
+makestep 1.0 3
+
+# Keep the hardware clock in step, so the next boot starts close to the
+# right time.
+rtcsync
+
+# No sources from DHCP or from other configuration files: a rogue DHCP
+# server on the network could otherwise hand out its own time server.
+# Change the servers through time_servers.
+
+# chronyc talks to chronyd over its Unix socket (root only); the UDP command
+# port on localhost would let any local account query it.
+cmdport 0
+
+logdir /var/log/chrony
