@@ -201,6 +201,28 @@ net.ipv4.conf.{{ i | replace('.', '/') }}.rp_filter = 2
 # race that is hard to win into one that is won every time. Programs that
 # need it (live migration of VMs) run as root.
 {{ line('vm.unprivileged_userfaultfd') }}
+{% if base_userns_sysctl is defined %}
+
+{# §doc base.sysctl-userns — User namespaces for root alone #}
+{%   if base_user_namespaces_restricted | bool %}
+# Only root may create user namespaces. Inside its own user namespace an
+# ordinary account is "root" over a private copy of parts of the kernel
+# (network stack, mounts), and reaches kernel code that otherwise only root
+# can: a large share of recent local privilege escalations started there
+# (netfilter, overlayfs, io_uring with namespaces). This host runs no
+# rootless container engine (container_platform {{ container_platform }}) and no
+# desktop, so no ordinary account needs them; root's container engines and
+# systemd's sandboxing are root's and keep working.
+{%   else %}
+# User namespaces stay open to ordinary accounts: this host's rootless
+# container engine (or its desktop's browser sandbox) needs them. Each
+# project's account is still confined by its own UID range and the
+# firewall. base_user_namespaces_restricted turns this around.
+{%   endif %}
+{%   for key, value in (base_userns_sysctl.restricted if base_user_namespaces_restricted | bool else base_userns_sysctl.open).items() %}
+{{ key }} = {{ value }}
+{%   endfor %}
+{% endif %}
 
 {# §doc base.sysctl-fs — Links and core dumps #}
 # =============================================================================

@@ -139,6 +139,17 @@ base_kernel_modules_allowed: []
 # Learn: roles/base/README.md#programs-that-run-as-root-for-anyone
 base_setuid_kept: []
 
+# §doc base.userns-setting — User namespaces for root alone
+# Whether only root may create user namespaces. An ordinary account inside
+# its own user namespace reaches kernel code that is otherwise root's, the
+# start of many local privilege escalations. Rootless container engines
+# (container_platform podman or docker) and a desktop's browser sandbox need
+# them for ordinary accounts, so by default they are restricted only on hosts
+# with neither: docker_root and kubernetes, without gui_enabled.
+# Debian: kernel.unprivileged_userns_clone. Ubuntu: AppArmor's restriction,
+# on every host (its default). Rocky, AlmaLinux and openSUSE: see the README.
+# Learn: roles/base/README.md#user-namespaces-for-root-alone
+base_user_namespaces_restricted: "{{ container_platform in ['docker_root', 'kubernetes'] and not (gui_enabled | bool) }}"
 
 # §doc base.kernel-reboot-setting — Reboot for the firewall's kernel modules
 # Whether the base role may reboot the host when the running kernel cannot

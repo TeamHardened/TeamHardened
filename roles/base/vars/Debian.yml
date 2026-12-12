@@ -69,3 +69,18 @@ base_grub_cfg: /boot/grub/grub.cfg
 # how the removal survives a package update that reinstalls the program.
 base_ssh_keysign_path: /usr/lib/openssh/ssh-keysign
 base_setuid_keeper: statoverride
+
+# User namespaces (templates/sysctl-hardening.conf.j2, "User namespaces"):
+# the keys written when base_user_namespaces_restricted is true, and when it
+# is false. Debian's own kernel setting keeps them for root (and the root
+# container engines) alone. Ubuntu restricts them with AppArmor on every host
+# by default: an ordinary program gets a user namespace without the rights
+# that make it dangerous, while the container engines' AppArmor profiles
+# allow them; the setting is written so that nothing loosens it.
+base_userns_sysctl:
+  restricted: >-
+    {{ {'kernel.unprivileged_userns_clone': 0} if ansible_facts.distribution == 'Debian'
+       else {'kernel.apparmor_restrict_unprivileged_userns': 1} }}
+  open: >-
+    {{ {'kernel.unprivileged_userns_clone': 1} if ansible_facts.distribution == 'Debian'
+       else {'kernel.apparmor_restrict_unprivileged_userns': 1} }}
