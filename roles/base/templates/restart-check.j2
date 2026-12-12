@@ -29,8 +29,9 @@
 #   3. A reboot is needed when a newer kernel is installed than the one
 #      running, when the running kernel's own file was replaced after boot
 #      (Debian reuses the name for a fix of the same version), when a
-#      package asked for one (/run/reboot-required), or when PID 1 runs
-#      replaced code.
+#      package asked for one (/run/reboot-required), when PID 1 runs
+#      replaced code, or when a setting the playbook changed takes effect
+#      only at boot (/run/restart-check/reboot/).
 #   4. One alert (host-alert): the services restarted, the ones still to
 #      restart by hand, and why a reboot is needed. While nothing changes,
 #      the same pending list is raised again every {{ update_restart_remind_days }} days,
@@ -144,6 +145,12 @@ if [ -e /run/reboot-required ]; then
     pkgs=$(sort -u /run/reboot-required.pkgs 2>/dev/null | paste -sd' ')
     reboot+=("a package asked for a reboot${pkgs:+: $pkgs}")
 fi
+# A setting the playbook changed that takes effect only at boot (/tmp in
+# memory, for one): the run leaves its reason here, in /run, which the next
+# boot empties.
+for f in /run/restart-check/reboot/*; do
+    [ -f "$f" ] && reboot+=("$(head -n1 "$f")")
+done
 if grep -q '^init\.scope ' <<<"$after"; then
     reboot+=("systemd (PID 1) runs replaced code")
 fi
@@ -170,7 +177,7 @@ report() {
     if ((${#reboot[@]})); then
         echo "A reboot is needed:"
         printf '  %s\n' "${reboot[@]}"
-        echo "Until then the update is installed but not running. Reboot at a quiet moment."
+        echo "Until then each of these is installed or set but not in effect. Reboot at a quiet moment."
         echo
     fi
     echo "Checked by restart-check (base role); run it again: sudo restart-check --dry-run"

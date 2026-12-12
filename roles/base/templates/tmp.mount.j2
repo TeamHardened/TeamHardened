@@ -1,0 +1,31 @@
+# Managed by Ansible (base role): /tmp in memory (base_tmp_in_memory).
+# Based on systemd's own tmp.mount, with the options spelled out here so
+# every distribution gets the same ones.
+{# §doc base.tmp-unit — The /tmp unit #}
+[Unit]
+Description=Temporary Directory /tmp
+Documentation=https://systemd.io/TEMPORARY_DIRECTORIES
+Documentation=man:file-hierarchy(7)
+ConditionPathIsSymbolicLink=!/tmp
+DefaultDependencies=no
+Conflicts=umount.target
+Before=local-fs.target umount.target
+After=swap.target
+
+[Mount]
+What=tmpfs
+Where=/tmp
+Type=tmpfs
+# mode=1777     every account may create files; only the owner deletes them
+#               (the sticky bit, as on a /tmp on disk)
+# strictatime   access times kept, which some cleanup tools rely on
+# nosuid        setuid and setgid programs put here run with no extra rights
+# nodev         device files put here cannot be opened
+# size          the most it may hold ({{ base_tmp_size }}; a share of memory
+#               counts against memory and swap only as far as it is used)
+# nr_inodes     the most files it may hold, so a flood of empty files cannot
+#               exhaust the kernel's memory
+Options=mode=1777,strictatime,nosuid,nodev,size={{ base_tmp_size | replace('%', '%%') }},nr_inodes=1m
+
+[Install]
+WantedBy=local-fs.target

@@ -305,6 +305,7 @@
       - sudo
       - wheel
       - docker
+      - "{{ proc_hidepid_group }}"
 
 # getent sets ansible_facts.getent_group: {name: [password, gid, "user1,user2"]}.
 # Read-only, so it also works in --check mode.
@@ -334,7 +335,12 @@
     _groups: >-
       {{ [admin_group]
          + ([users_sudo_group, projects_group, 'docker'] if _is_superuser else _project_groups)
+         + ([proc_hidepid_group] if _is_superuser and _proc_group_exists else [])
          + _preserved_groups }}
+    # The base role creates it with /proc's hidepid (proc_hidepid_enabled):
+    # its members see every process, which superusers may anyway with sudo.
+    _proc_group_exists: >-
+      {{ proc_hidepid_enabled | bool and proc_hidepid_group in ansible_facts.getent_group }}
   loop: "{{ users_active_users }}"
   loop_control:
     label: "{{ item.name }}"

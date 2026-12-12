@@ -84,6 +84,7 @@ sysctl_defaults:
   kernel.kexec_load_disabled: 1
   dev.tty.ldisc_autoload: 0
   vm.unprivileged_userfaultfd: 0
+  kernel.io_uring_disabled: 2
   fs.suid_dumpable: 0
   kernel.core_pattern: "|/bin/false"
   fs.protected_hardlinks: 1
@@ -127,6 +128,18 @@ base_unused_services_enabled: false
 # up to a USB disk; every run warns about each.
 # Learn: roles/base/README.md#kernel-modules-that-never-load
 base_kernel_modules_allowed: []
+
+# §doc base.tmp-setting — /tmp in memory
+# Whether /tmp is a file system in memory (tmpfs) with nosuid and nodev:
+# empty at every boot, and setuid programs or device files left there by
+# an attacker do not work. It counts against memory (and swap) only for
+# what is stored, up to base_tmp_size (a share of memory, or a size such as
+# 2G). Programs that write large temporary files use /var/tmp, which stays
+# on disk. A host whose /etc/fstab gives /tmp its own file system keeps it.
+# The change takes effect at the next boot; the reboot alert says so.
+# Learn: roles/base/README.md#tmp-in-memory
+base_tmp_in_memory: true
+base_tmp_size: "50%"
 
 # §doc base.mac-setting — SELinux or AppArmor enforcing
 # Whether the run stops on a host where SELinux (Rocky, AlmaLinux, openSUSE)

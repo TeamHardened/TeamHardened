@@ -31,3 +31,250 @@
     state: mounted
   # state: mounted updates /etc/fstab and remounts the filesystem if the
   # current options differ. Idempotent: a no-op if options are already correct.
+
+# =============================================================================
+# /proc — each account sees only its own processes
+#
+# /proc has a directory for every process, and by default every account can
+# read most of it: the command line (where a careless script passes a
+# password or token), the program, when it started, what it has open. So a
+# project's account, or a project-admin, can watch everything else the host
+# runs. hidepid=invisible hides other accounts' processes altogether: ps and
+# top show only one's own. Root still sees everything (it holds
+# CAP_SYS_PTRACE), and so do the members of proc_hidepid_group: the
+# superusers (the users role adds them) and the two system services that
+# must see every process yet run without that capability, systemd-logind
+# (sessions) and polkit (who is asking). A rootless engine still sees its
+# own containers: their processes belong to its user namespace.
+#
+# It is remounted in place, and
+# /etc/fstab keeps it for the next boot (systemd-remount-fs applies it).
+# Skipped in a container (Molecule), whose /proc is the container engine's.
+# =============================================================================
+
+- name: Note whether this is a container
+  ansible.builtin.set_fact:
+    base_in_container: >-
+      {{ ansible_facts.virtualization_role | default('') == 'guest'
+         and ansible_facts.virtualization_type | default('') in ['docker', 'podman', 'container', 'containerd', 'lxc'] }}
+
+# Read now, not from the gathered facts: ansible.cfg keeps those for an hour,
+# so after a reboot they describe the mounts from before it.
+- name: Read how /proc and /tmp are mounted now
+  ansible.builtin.command: findmnt --noheadings --output FSTYPE,OPTIONS --mountpoint {{ item }}
+  loop: [/proc, /tmp]
+  register: base_mounts_now
+  changed_when: false
+  failed_when: base_mounts_now.rc not in [0, 1]
+  check_mode: false
+
+- name: Note how /proc and /tmp are mounted now
+  ansible.builtin.set_fact:
+    base_proc_options_now: "{{ (base_mounts_now.results[0].stdout.split() + ['', ''])[1] }}"
+    base_tmp_now: "{{ (base_mounts_now.results[1].stdout.split() + [''])[0] }}"
+
+# §doc base.proc-hidepid — Each account sees only its own processes
+- name: Hide each account's processes from the others
+  when:
+    - proc_hidepid_enabled | bool
+    - not (base_in_container | bool)
+  block:
+    - name: Create the group that sees every process
+      ansible.builtin.group:
+        name: "{{ proc_hidepid_group }}"
+        system: true
+      register: base_proc_group
+
+    - name: Create the drop-in directories of systemd-logind and polkit
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}.service.d"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop: [systemd-logind, polkit]
+
+    # Before /proc is remounted: a service joins a group only when it starts.
+    - name: Let systemd-logind and polkit see every process
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item }}.service.d/proc-hidepid.conf"
+        content: |
+          # Managed by Ansible (base role): /proc hides other accounts'
+          # processes (hidepid); this service must see them all.
+          [Service]
+          SupplementaryGroups={{ proc_hidepid_group }}
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [systemd-logind, polkit]
+
+    # Each running one that is not yet in the group: read from the running
+    # process, so a run stopped between the drop-in and the restart still
+    # restarts it next time. polkit is not on every host, and starts when
+    # first asked, so systemd reloads to give it the drop-in then. Restarting
+    # logind keeps every session: it keeps their state in /run.
+    - name: Restart them to join the group
+      ansible.builtin.shell: |
+        set -eu
+        for unit in systemd-logind.service polkit.service; do
+          if [ "$(systemctl show -P NeedDaemonReload "$unit" 2> /dev/null)" = yes ]; then
+            systemctl daemon-reload
+            echo "reloaded for $unit"
+          fi
+          pid=$(systemctl show -P MainPID "$unit" 2> /dev/null || echo 0)
+          [ "${pid:-0}" -gt 0 ] || continue
+          if ! awk '$1 == "Groups:"' "/proc/$pid/status" | grep -qw -- "$GID"; then
+            systemctl daemon-reload
+            systemctl restart "$unit"
+            echo "restarted $unit"
+          fi
+        done
+      environment:
+        GID: "{{ base_proc_group.gid }}"
+      register: base_proc_restart
+      changed_when: base_proc_restart.stdout | length > 0
+
+    - name: Mount /proc with hidepid
+      ansible.posix.mount:
+        path: /proc
+        src: proc
+        fstype: proc
+        opts: "defaults,hidepid=invisible,gid={{ base_proc_group.gid }}"
+        state: mounted
+
+- name: Show every process to every account
+  when:
+    - not (proc_hidepid_enabled | bool)
+    - not (base_in_container | bool)
+  block:
+    - name: Remove /proc from /etc/fstab
+      ansible.posix.mount:
+        path: /proc
+        state: absent_from_fstab
+
+    - name: Remount /proc without hidepid
+      ansible.builtin.command: mount -o remount,hidepid=off /proc
+      when: "'hidepid' in base_proc_options_now"
+      changed_when: true
+
+    - name: Remove the drop-ins for systemd-logind and polkit
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}.service.d/proc-hidepid.conf"
+        state: absent
+      loop: [systemd-logind, polkit]
+
+# =============================================================================
+# /tmp in memory
+#
+# /tmp is writable by every account, so it is where an attacker drops tools
+# and where programs leave files they forgot. As a tmpfs with nosuid and
+# nodev, a setuid program or device file put there does not work, and it is
+# empty at every boot. Not noexec: package managers and installers run
+# scripts from /tmp, and an attacker who can write a file can run it with
+# an interpreter anyway. Large temporary files belong in /var/tmp, which
+# stays on disk (Podman unpacks images there).
+#
+# The unit is the playbook's own (/etc/systemd/system/tmp.mount), as Debian
+# ships one, Rocky one that is off, and Ubuntu none in use. It takes effect
+# at the next boot: mounting over a /tmp in use would hide the files that
+# running programs have open there. restart-check's reboot alert says so.
+# Skipped in a container (Molecule), whose /tmp is the container engine's.
+# =============================================================================
+
+# §doc base.tmp — /tmp in memory
+- name: Put /tmp in memory
+  when:
+    - base_tmp_in_memory | bool
+    - not (base_in_container | bool)
+  block:
+    - name: Find whether /etc/fstab gives /tmp its own file system
+      ansible.builtin.command: findmnt --fstab --noheadings --output FSTYPE,OPTIONS --mountpoint /tmp
+      register: base_tmp_fstab
+      changed_when: false
+      failed_when: base_tmp_fstab.rc not in [0, 1]
+
+    - name: Warn that /tmp from /etc/fstab lacks nosuid or nodev
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️  /etc/fstab mounts /tmp itself ({{ base_tmp_fstab.stdout | trim }}),
+          so the playbook leaves it alone, but without
+          {{ _missing | join(' and ') }}: a setuid program or device file put
+          in /tmp works. Add them to its options in /etc/fstab, or remove the
+          line to have /tmp in memory.
+      vars:
+        _missing: >-
+          {{ ['nosuid', 'nodev'] | reject('in', base_tmp_fstab.stdout.split()[-1].split(',')) | list }}
+      when:
+        - base_tmp_fstab.rc == 0
+        - _missing | length > 0
+
+    - name: Write the /tmp unit
+      ansible.builtin.template:
+        src: tmp.mount.j2
+        dest: /etc/systemd/system/tmp.mount
+        owner: root
+        group: root
+        mode: "0644"
+      when: base_tmp_fstab.rc == 1
+      register: base_tmp_unit
+
+    - name: Mount /tmp in memory at boot
+      ansible.builtin.systemd_service:
+        name: tmp.mount
+        enabled: true
+        daemon_reload: "{{ base_tmp_unit is changed }}"
+      when: base_tmp_fstab.rc == 1
+
+    - name: Apply the options to /tmp already in memory
+      ansible.builtin.command: >-
+        mount -o remount,mode=1777,strictatime,nosuid,nodev,size={{ base_tmp_size }},nr_inodes=1m /tmp
+      when:
+        - base_tmp_unit is changed
+        - base_tmp_now == 'tmpfs'
+      changed_when: true
+
+    - name: Say a reboot puts /tmp in memory
+      when:
+        - base_tmp_fstab.rc == 1
+        - base_tmp_now != 'tmpfs'
+        - not ansible_check_mode
+      block:
+        - name: Create restart-check's list of reasons to reboot
+          ansible.builtin.file:
+            path: /run/restart-check/reboot
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Add /tmp to the reasons to reboot
+          ansible.builtin.copy:
+            dest: /run/restart-check/reboot/tmp
+            content: "/tmp moves into memory (tmpfs) at the next boot\n"
+            owner: root
+            group: root
+            mode: "0644"
+
+# The distribution's own unit, if any, is left as the distribution has it.
+- name: Leave /tmp as the distribution has it
+  when: not (base_tmp_in_memory | bool)
+  block:
+    - name: Find the playbook's /tmp unit
+      ansible.builtin.stat:
+        path: /etc/systemd/system/tmp.mount
+      register: base_tmp_unit_file
+
+    - name: Stop mounting /tmp in memory at boot
+      ansible.builtin.command: systemctl disable tmp.mount
+      when: base_tmp_unit_file.stat.exists
+      changed_when: true
+
+    - name: Remove the /tmp unit
+      ansible.builtin.file:
+        path: /etc/systemd/system/tmp.mount
+        state: absent
+
+    - name: Reload systemd for the removed unit
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: base_tmp_unit_file.stat.exists

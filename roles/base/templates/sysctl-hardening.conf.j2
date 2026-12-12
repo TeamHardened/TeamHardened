@@ -201,6 +201,18 @@ net.ipv4.conf.{{ i | replace('.', '/') }}.rp_filter = 2
 # race that is hard to win into one that is won every time. Programs that
 # need it (live migration of VMs) run as root.
 {{ line('vm.unprivileged_userfaultfd') }}
+
+{# §doc base.sysctl-io-uring — io_uring off #}
+# No process may use io_uring, root's included. It is a second way into the
+# kernel for file and network I/O, beside the ordinary system calls, and
+# most seccomp filters and audit rules do not see what goes through it. It
+# has also been one of the kernel's largest sources of privilege
+# escalations: 60% of the kernel exploits sent to Google's bug bounty in
+# 2022 used it, and Google restricted it on ChromeOS, Android and its own
+# servers. Nothing on these hosts needs it: MariaDB uses it when it can and
+# otherwise ordinary I/O, PostgreSQL only when told to. 0 allows it for
+# every process (sysctl, kernel.io_uring_disabled).
+{{ line('kernel.io_uring_disabled') }}
 {% if base_userns_sysctl is defined %}
 
 {# §doc base.sysctl-userns — User namespaces for root alone #}

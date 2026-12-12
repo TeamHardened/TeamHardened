@@ -74,6 +74,17 @@
 admin_group: admins
 projects_group: projects
 
+# §doc base.proc-hidepid-setting — Each account sees only its own processes
+# Whether each account sees only its own processes in /proc (ps, top), so a
+# project's account or a project-admin cannot read the command lines of
+# other accounts' programs, where passwords and tokens sometimes are, or
+# watch what they run. Superusers, and the system services that must see
+# every process (systemd-logind, polkit), belong to proc_hidepid_group and
+# see them all; root always does. false shows every account every process.
+# Learn: roles/base/README.md#each-account-sees-its-own-processes
+proc_hidepid_enabled: true
+proc_hidepid_group: proc
+
 admin_users: # ← CHANGE THIS
   - name: admin1
     uid: 1001
