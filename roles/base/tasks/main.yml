@@ -155,6 +155,13 @@
       tags: accounts # lets `--tags` reach the included tasks too
   tags: accounts
 
+- name: Remove setuid and setgid from programs no account needs
+  ansible.builtin.include_tasks:
+    file: setuid.yml
+    apply:
+      tags: setuid # lets `--tags` reach the included tasks too
+  tags: setuid
+
 - name: Configure PAM password quality policy
   ansible.builtin.include_tasks:
     file: pam.yml

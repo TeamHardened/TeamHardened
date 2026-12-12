@@ -60,3 +60,71 @@ base_kernel_module_blocklist:
   thunderbolt: Thunderbolt, whose devices can read the host's memory (DMA)
   usb-storage: USB disks and memory sticks
   floppy: the floppy disk controller that some hypervisors still emulate
+
+# §doc base.setuid-list — Programs that lose setuid and setgid
+# Programs installed setuid or setgid that no account here needs to run with
+# extra rights: tasks/setuid.yml removes those bits (keeping root's own use
+# of each program intact) from every one present, except those named in
+# base_setuid_kept (defaults/main.yml). A setuid program runs with its
+# owner's rights, root's here, whoever starts it, so any bug in it is a way
+# from an ordinary account to root (pkexec's PwnKit, CVE-2021-4034, gave
+# root to any local user for twelve years). Root runs each of them as
+# before. Kept on purpose, so not listed: sudo, su and passwd (admins use
+# them), unix_chkpwd (checks a password for a process that is not root),
+# newuidmap and newgidmap (rootless containers), dbus-daemon-launch-helper,
+# polkit-agent-helper-1, Postfix's postdrop and postqueue (mail from
+# accounts other than root), utempter (login records for tmux), ssh-agent
+# (setgid so that other processes of its account cannot read its keys),
+# dotlockfile (mail locking) and Ubuntu's snap-confine (snaps).
+base_setuid_removed:
+  - path: /usr/bin/pkexec
+    what: polkit's own sudo; kept where the desktop (gui_enabled) uses it
+    except_gui: true
+  - path: /usr/bin/chfn
+    what: changes an account's full name; accounts are set by the playbook
+  - path: /usr/bin/chsh
+    what: changes an account's login shell; shells are set by the playbook
+  - path: /usr/bin/chage
+    what: shows an account's password ageing; admins run it with sudo
+  - path: /usr/bin/expiry
+    what: checks password expiry for an ordinary account; unused
+  - path: /usr/bin/gpasswd
+    what: manages group passwords, which nothing here uses
+  - path: /usr/bin/newgrp
+    what: joins a group with a group password, which nothing here uses
+  - path: /usr/bin/crontab
+    what: edits a crontab; only root may use cron here (cron.allow)
+  - path: /usr/bin/at
+    what: queues a job; only root may use at here (at.allow)
+  - path: /usr/bin/mount
+    what: lets ordinary accounts mount what /etc/fstab marks "user"; none
+  - path: /usr/bin/umount
+    what: unmounts those mounts
+  - path: /usr/bin/fusermount
+    what: user FUSE mounts (sshfs); containers use the kernel's overlay
+  - path: /usr/bin/fusermount3
+    what: user FUSE mounts, version 3
+  - path: /usr/sbin/mount.nfs
+    what: NFS mounts by ordinary accounts
+  - path: /usr/sbin/mount.cifs
+    what: SMB mounts by ordinary accounts
+  - path: /usr/bin/ntfs-3g
+    what: NTFS (Windows disk) mounts by ordinary accounts
+  - path: /usr/lib/cargo/bin/sudo
+    what: sudo-rs, installed beside the classic sudo the users role uses
+  - path: /usr/lib/cargo/bin/su
+    what: sudo-rs's su, beside the su in use
+  - path: /usr/bin/write
+    what: writes to another account's terminal (a forged prompt, for one)
+  - path: /usr/bin/bsd-write
+    what: the same, Debian's name for it
+  - path: /usr/bin/wall
+    what: writes to every terminal; root's own messages still go out
+  - path: /usr/sbin/grub2-set-bootflag
+    what: marks a desktop's boot as successful; servers do not use it
+  - path: /usr/sbin/pam_timestamp_check
+    what: for pam_timestamp, which no login here uses
+  - path: /usr/lib/eject/dmcrypt-get-device
+    what: helps eject find encrypted removable media; servers have none
+  - path: "{{ base_ssh_keysign_path }}"
+    what: host-based SSH login, which the ssh role turns off

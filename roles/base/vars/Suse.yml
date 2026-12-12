@@ -41,3 +41,8 @@ base_pwquality_conf: /etc/security/pwquality.conf
 # (tasks/accounts.yml).
 base_login_defs_file: /etc/login.defs.d/50-teamhardened.defs
 base_grub_cfg: /boot/grub2/grub.cfg
+
+# Setuid and setgid removal (tasks/setuid.yml): where ssh-keysign lives, and
+# how the removal survives a package update that reinstalls the program.
+base_ssh_keysign_path: /usr/libexec/ssh/ssh-keysign
+base_setuid_keeper: permissions

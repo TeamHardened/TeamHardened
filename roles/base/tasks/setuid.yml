@@ -1,0 +1,265 @@
+---
+# §doc base.setuid — Programs that run as root for anyone
+# =============================================================================
+# Setuid and setgid programs no account here needs
+#
+# A program with the setuid bit runs with its owner's rights (root's) for
+# whoever starts it; setgid, with its group's. That is how passwd may write
+# /etc/shadow for an ordinary account. Every such program is a way from an
+# ordinary account to root through any bug in it: pkexec's PwnKit
+# (CVE-2021-4034) gave root to every local user on almost every Linux system
+# for twelve years. AIDE reports a new setuid file, but not a bug in one that
+# was always there.
+#
+# This removes the bits from the programs in base_setuid_removed
+# (vars/main.yml): each lets an ordinary account do something nobody does on
+# these servers (mount a disk, change their full name, use a group password).
+# Root runs them as before. sudo, su, passwd and the others accounts need
+# keep their bits (the list says which and why).
+#
+# A package update reinstalls a program with its packaged mode, so each
+# family keeps the removal its own way (base_setuid_keeper, vars/<family>.yml):
+#   - Debian, Ubuntu: dpkg-statoverride, which dpkg applies to every later
+#     installation of the file.
+#   - openSUSE: /etc/permissions.local, which every package installation
+#     applies (chkstat), the distribution's own mechanism for file modes.
+#   - Rocky, AlmaLinux: dnf's post-transaction-actions plugin removes the
+#     bits again after each transaction that touched the program, whether
+#     dnf-automatic or an admin ran it.
+#
+# Each program's original mode is recorded first
+# (/var/lib/teamhardened/setuid-removed.json), so naming it in
+# base_setuid_kept later gives back exactly the bits it had.
+# =============================================================================
+
+# The programs /usr/bin/sudo and /usr/bin/su are, followed through their
+# links (Ubuntu's alternatives can point them at sudo-rs): never stripped,
+# whatever the list says, as that would leave no way to become root.
+- name: Find the sudo and su in use
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+  register: _base_setuid_in_use
+  loop: [/usr/bin/sudo, /usr/bin/su]
+
+- name: Choose the programs that lose setuid and setgid
+  ansible.builtin.set_fact:
+    _base_setuid_targets: >-
+      {{ (base_setuid_removed
+          | rejectattr('except_gui', 'defined') | map(attribute='path') | list
+          + ([] if gui_enabled | bool else
+              base_setuid_removed | selectattr('except_gui', 'defined') | map(attribute='path') | list))
+         | reject('in', base_setuid_kept)
+         | reject('in', _base_setuid_in_use.results | selectattr('stat.lnk_source', 'defined')
+                        | map(attribute='stat.lnk_source') | list)
+         | list }}
+
+- name: Read the modes recorded before an earlier removal
+  ansible.builtin.slurp:
+    src: /var/lib/teamhardened/setuid-removed.json
+  register: _base_setuid_record_file
+  failed_when: false
+
+- name: Look at each program on the list
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false # a link (Debian's sg) has no mode of its own
+    get_checksum: false
+  register: _base_setuid_stat
+  loop: "{{ _base_setuid_targets }}"
+
+# found: still has a bit to remove. restore: recorded, but no longer a
+# target (named in base_setuid_kept, or the desktop now uses pkexec).
+- name: Work out which programs to change
+  ansible.builtin.set_fact:
+    _base_setuid_record: "{{ _base_setuid_record_old | combine(_base_setuid_found_now) }}"
+    _base_setuid_found: "{{ _base_setuid_found_now }}"
+    _base_setuid_restore: "{{ _base_setuid_record_old | dict2items | rejectattr('key', 'in', _base_setuid_targets) | items2dict }}"
+  vars:
+    _base_setuid_record_old: >-
+      {{ (_base_setuid_record_file.content | b64decode | from_json)
+         if _base_setuid_record_file.content is defined else {} }}
+    _base_setuid_found_now: >-
+      {%- set out = {} -%}
+      {%- for r in _base_setuid_stat.results
+            if r.stat.exists and r.stat.isreg and (r.stat.isuid or r.stat.isgid) -%}
+        {%- set _ = out.update({r.item: {'mode': r.stat.mode, 'owner': r.stat.pw_name, 'group': r.stat.gr_name}}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Create the playbook's state directory
+  ansible.builtin.file:
+    path: /var/lib/teamhardened
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# Recorded before any change, so a run stopped halfway still knows the
+# original modes.
+- name: Record each program's mode before its bits are removed
+  ansible.builtin.copy:
+    content: "{{ _base_setuid_record | to_nice_json }}\n"
+    dest: /var/lib/teamhardened/setuid-removed.json
+    owner: root
+    group: root
+    mode: "0600"
+
+# The mode each program gets: its own, without the setuid and setgid bits
+# (04000 and 02000; the remainder of a division by 02000 keeps the rest).
+# ---- Debian, Ubuntu ---------------------------------------------------------
+
+- name: Look for an existing dpkg-statoverride of each program (Debian, Ubuntu)
+  ansible.builtin.command:
+    argv: [dpkg-statoverride, --list, "{{ item.key }}"]
+  register: _base_setuid_overrides
+  changed_when: false
+  failed_when: _base_setuid_overrides.rc not in [0, 1] # 1: no override
+  loop: "{{ _base_setuid_found | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: base_setuid_keeper == 'statoverride'
+
+# An override someone else added for the same file (with the bits) is
+# replaced: --add refuses to add a second one.
+- name: Remove an override that keeps the bits (Debian, Ubuntu)
+  ansible.builtin.command:
+    argv: [dpkg-statoverride, --remove, "{{ item.item.key }}"]
+  changed_when: true
+  loop: "{{ _base_setuid_overrides.results | default([]) | selectattr('rc', 'defined') | selectattr('rc', 'equalto', 0) | list }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+  when: base_setuid_keeper == 'statoverride'
+
+# --update changes the file now; dpkg gives the same mode to every later
+# installation of it.
+- name: Remove setuid and setgid with dpkg-statoverride (Debian, Ubuntu)
+  ansible.builtin.command:
+    argv:
+      - dpkg-statoverride
+      - --update
+      - --add
+      - "{{ item.value.owner }}"
+      - "{{ item.value.group }}"
+      - "{{ '%04o' % ((item.value.mode | int(base=8)) % 1024) }}"
+      - "{{ item.key }}"
+  changed_when: true
+  loop: "{{ _base_setuid_found | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: base_setuid_keeper == 'statoverride'
+
+# ---- openSUSE ----------------------------------------------------------------
+
+# /etc/permissions.local is read after the distribution's own permission
+# files, so its line wins, at every package installation too, as long as
+# PERMISSION_SECURITY names "local" (its default, "easy local").
+- name: Keep /etc/permissions.local in use (openSUSE)
+  ansible.builtin.replace:
+    path: /etc/sysconfig/security
+    regexp: '^PERMISSION_SECURITY="((?:(?!local)[^"])*)"$'
+    replace: 'PERMISSION_SECURITY="\1 local"'
+  when: base_setuid_keeper == 'permissions'
+
+- name: Record the mode without the bits in /etc/permissions.local (openSUSE)
+  ansible.builtin.lineinfile:
+    path: /etc/permissions.local
+    regexp: "^{{ item.key | regex_escape }}\\s"
+    line: "{{ item.key }} {{ item.value.owner }}:{{ item.value.group }} {{ '%04o' % ((item.value.mode | int(base=8)) % 1024) }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ _base_setuid_record | dict2items | selectattr('key', 'in', _base_setuid_targets) | list }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: _base_setuid_permissions
+  when: base_setuid_keeper == 'permissions'
+
+# ---- every family: the change itself ---------------------------------------
+
+# On Debian dpkg-statoverride --update has already done it, so this finds
+# nothing to change there.
+- name: Remove setuid and setgid from the programs on the list
+  ansible.builtin.file:
+    path: "{{ item.key }}"
+    mode: u-s,g-s
+  loop: "{{ _base_setuid_found | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+# ---- Rocky, AlmaLinux -------------------------------------------------------
+
+- name: Install dnf's post-transaction-actions plugin (Rocky, AlmaLinux)
+  ansible.builtin.dnf:
+    name: python3-dnf-plugin-post-transaction-actions
+    state: present
+  when: base_setuid_keeper == 'dnf_action'
+
+# One line per program: "<file>:in:<command>" runs the command after any
+# transaction that installs or updates the package owning the file. The
+# whole list, so a program installed later loses its bits too.
+- name: Remove the bits again after each dnf transaction (Rocky, AlmaLinux)
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (base role): removes setuid and setgid again from
+      # programs no account here needs to run with root's rights, after any
+      # package update reinstalls them.
+      # Why: roles/base/tasks/setuid.yml . To keep one, use base_setuid_kept.
+      {% for path in _base_setuid_targets | sort %}
+      {{ path }}:in:/usr/bin/chmod u-s,g-s {{ path }}
+      {% endfor %}
+    dest: /etc/dnf/plugins/post-transaction-actions.d/teamhardened-setuid.action
+    owner: root
+    group: root
+    mode: "0644"
+  when: base_setuid_keeper == 'dnf_action'
+
+# ---- giving the bits back ----------------------------------------------------
+
+- name: Remove the dpkg-statoverride of a program that keeps its bits (Debian, Ubuntu)
+  ansible.builtin.command:
+    argv: [dpkg-statoverride, --remove, "{{ item.key }}"]
+  register: _base_setuid_unoverride
+  changed_when: _base_setuid_unoverride.rc == 0
+  failed_when: _base_setuid_unoverride.rc not in [0, 2] # 2: none (dpkg's "No override present")
+  loop: "{{ _base_setuid_restore | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: base_setuid_keeper == 'statoverride'
+
+- name: Remove the /etc/permissions.local line of a program that keeps its bits (openSUSE)
+  ansible.builtin.lineinfile:
+    path: /etc/permissions.local
+    regexp: "^{{ item.key | regex_escape }}\\s"
+    state: absent
+  loop: "{{ _base_setuid_restore | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: base_setuid_keeper == 'permissions'
+
+- name: Give back the bits of a program named in base_setuid_kept
+  ansible.builtin.file:
+    path: "{{ item.key }}"
+    mode: "{{ item.value.mode }}"
+  loop: "{{ _base_setuid_restore | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  failed_when: false # a program removed since is nothing to give back
+
+- name: Forget the programs whose bits were given back
+  ansible.builtin.copy:
+    content: "{{ _base_setuid_record | dict2items | rejectattr('key', 'in', _base_setuid_restore.keys() | list) | items2dict | to_nice_json }}\n"
+    dest: /var/lib/teamhardened/setuid-removed.json
+    owner: root
+    group: root
+    mode: "0600"
+  when: _base_setuid_restore | length > 0
+
+- name: "WARNING: programs that keep root's rights for anyone (base_setuid_kept)"
+  ansible.builtin.debug:
+    msg:
+      - "WARNING: base_setuid_kept leaves these with their setuid or setgid bit on {{ inventory_hostname }}: {{ base_setuid_kept | join(', ') }}."
+      - "Each runs with root's rights for any account that starts it, so a bug in it"
+      - "is a way to root. Remove a path from base_setuid_kept when nobody needs it."
+  when: base_setuid_kept | length > 0

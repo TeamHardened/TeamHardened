@@ -128,6 +128,18 @@ base_unused_services_enabled: false
 # Learn: roles/base/README.md#kernel-modules-that-never-load
 base_kernel_modules_allowed: []
 
+# §doc base.setuid-setting — Programs that lose setuid and setgid
+# Programs from the playbook's list (vars/main.yml, base_setuid_removed)
+# that keep their setuid or setgid bit on this host. The list's programs run
+# with root's rights for any account that starts them, which no account here
+# needs, so a bug in one is a way to root; each loses the bit, and root still
+# runs it as before. Name one by its path to keep it, e.g.
+# [/usr/bin/fusermount3] for a host where an ordinary account mounts with
+# sshfs; the next run gives back the bits it had. Every run warns about each.
+# Learn: roles/base/README.md#programs-that-run-as-root-for-anyone
+base_setuid_kept: []
+
+
 # §doc base.kernel-reboot-setting — Reboot for the firewall's kernel modules
 # Whether the base role may reboot the host when the running kernel cannot
 # load the modules the firewall's rules need (tasks/kernel_modules.yml).
