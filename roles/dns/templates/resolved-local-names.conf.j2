@@ -1,0 +1,15 @@
+# Managed by Ansible (dns role) — do not edit.
+{# §doc dns.local-names — No names from the local network #}
+# systemd-resolved can also look names up by asking the whole local network
+# (LLMNR, and mDNS for names ending .local), and answer such questions about
+# this host. Both are for desktops on a home network finding each other.
+# Nothing proves who answers: any machine on the same network segment (a
+# neighbour on a provider's shared network, a device an attacker controls)
+# can answer for any name, and the host then connects to it, sending what
+# was meant for the real server, logins included. systemd-resolved sends a
+# name without a dot (db, backup) that way rather than to the DNS servers,
+# so a mistyped or short name would be enough. A server's names come from
+# DNS; this host neither asks nor answers on the local network.
+[Resolve]
+LLMNR=no
+MulticastDNS=no

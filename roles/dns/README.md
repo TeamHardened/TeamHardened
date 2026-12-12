@@ -33,6 +33,10 @@ Encryption moves the trust to the provider: it sees every name the server looks 
 
 NextDNS and Control D accounts are recognised by name, not address: the server connects to the provider's shared addresses and asks for `<device>-<profile>.dns.nextdns.io` or `<resolver>.dns.controld.com`, which picks out your account and its filters.
 
+### No names from the local network
+
+systemd-resolved can also find names by asking the whole local network (LLMNR, and mDNS for names ending in `.local`), the way computers on a home network find each other. Nothing proves who answers: any machine on the same network segment can answer for any name, and the server then connects to it, sending what was meant for the real server, logins included. systemd-resolved asks that way for a name without a dot (`db`, `backup`), so a short or mistyped name is enough. A server's names come from DNS, so the role [turns both off](templates/resolved-local-names.conf.j2#L2 "§doc dns.local-names"), whatever `dns_provider` says.
+
 ## How this project hardens it
 
 ### Security threats addressed
@@ -45,7 +49,8 @@ NextDNS and Control D accounts are recognised by name, not address: the server c
 | An attacker blocking port 853 to force plain DNS | strict mode: no lookup rather than an unencrypted one ([`dns_over_tls`](../common/defaults/main/dns.yml#L3 "§doc dns.settings")) |
 | Malware using any DNS server to reach its controller or smuggle data out | with egress filtering, [DNS only to the provider](../firewall/tasks/egress.yml#L81 "§doc firewall.dns-egress") |
 | Containers' lookups read or forged on the way (engines hand out the provider's addresses, queried in plain DNS) | [every container asks the host's resolver](#on-your-runtime); the firewall refuses any other DNS server |
-| A change that leaves the server without DNS | [a lookup checked after the change](tasks/main.yml#L241 "§doc dns.check"), the previous resolver put back if it fails |
+| A neighbour on the local network answering for a name (LLMNR poisoning) | [LLMNR and mDNS off](templates/resolved-local-names.conf.j2#L2 "§doc dns.local-names") |
+| A change that leaves the server without DNS | [a lookup checked after the change](tasks/main.yml#L269 "§doc dns.check"), the previous resolver put back if it fails |
 
 ### Security measures in detail
 
@@ -63,7 +68,7 @@ NextDNS and Control D accounts are recognised by name, not address: the server c
 
 > A server without DNS cannot update, send alerts or reach anything by name, and a run that broke it could not repair it. So after the change the run looks up [`dns_check_name`](defaults/main.yml#L8 "§doc dns.check-setting") through the new resolver, and through `/etc/resolv.conf` as programs do. If no answer comes (a network that blocks port 853, a mistyped account ID), it puts back the previous `/etc/resolv.conf` and services, and stops with the likely causes. DNS then works as before the run.
 >
-> **In the code:** [the check](tasks/main.yml#L241 "§doc dns.check").
+> **In the code:** [the check](tasks/main.yml#L269 "§doc dns.check").
 
 </details>
 
@@ -106,6 +111,14 @@ The lookups then take the host's path: over TLS to the provider, through the sam
 
    Expect an address. For NextDNS, the lookup appears in your profile's logs under the server's name; for Quad9, [on.quad9.net 🡽](https://on.quad9.net/) says "Yes" from a browser using the same resolver.
 
+4. **Nothing asked or answered on the local network:**
+
+   ```bash
+   resolvectl status | grep -m1 Protocols; sudo ss -lntup | grep -c ':5355 '
+   ```
+
+   Expect `-LLMNR -mDNS` and `0`.
+
 ## Running it
 
 ### Choosing a provider
@@ -138,7 +151,7 @@ The run fails with "No lookup worked", and DNS stays as it was. Ask for outgoing
 
 - **Settings you change:** [`dns_provider` and its accounts](../common/defaults/main/dns.yml#L3 "§doc dns.settings"); [the name looked up to check it](defaults/main.yml#L8 "§doc dns.check-setting"); [the containers' address and interfaces](../common/defaults/main/dns.yml#L58 "§doc dns.container-settings").
 - **The providers' addresses and names:** `dns_providers` in [roles/common/vars/main.yml](../common/vars/main.yml).
-- **The tasks:** [the role](tasks/main.yml#L2 "§doc dns.role") · [settings checked](tasks/main.yml#L18 "§doc dns.checks") · [the lookup check](tasks/main.yml#L241 "§doc dns.check") · [systemd-resolved's settings](templates/resolved-dns.conf.j2#L2 "§doc dns.resolved-conf") · [containers' lookups](tasks/containers.yml#L2 "§doc dns.containers")
+- **The tasks:** [the role](tasks/main.yml#L2 "§doc dns.role") · [settings checked](tasks/main.yml#L18 "§doc dns.checks") · [the lookup check](tasks/main.yml#L269 "§doc dns.check") · [systemd-resolved's settings](templates/resolved-dns.conf.j2#L2 "§doc dns.resolved-conf") · [no names from the local network](templates/resolved-local-names.conf.j2#L2 "§doc dns.local-names") · [containers' lookups](tasks/containers.yml#L2 "§doc dns.containers")
 - **Elsewhere:** [DNS only to the provider](../firewall/tasks/egress.yml#L81 "§doc firewall.dns-egress") and [containers' DNS only to the host](../firewall/tasks/container_dns.yml#L2 "§doc firewall.container-dns") (firewall role).
 
 ## Trade-offs
