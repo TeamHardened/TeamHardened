@@ -123,7 +123,8 @@
           fi
           pid=$(systemctl show -P MainPID "$unit" 2> /dev/null || echo 0)
           [ "${pid:-0}" -gt 0 ] || continue
-          if ! awk '$1 == "Groups:"' "/proc/$pid/status" | grep -qw -- "$GID"; then
+          if ! awk -v gid="$GID" '$1 == "Groups:" { for (i = 2; i <= NF; i++) if ($i == gid) found = 1 }
+                                END { exit !found }' "/proc/$pid/status"; then
             systemctl daemon-reload
             systemctl restart "$unit"
             echo "restarted $unit"
@@ -152,8 +153,10 @@
         path: /proc
         state: absent_from_fstab
 
+    # The mount module remounts with /etc/fstab's options, and /proc has no
+    # line there any more.
     - name: Remount /proc without hidepid
-      ansible.builtin.command: mount -o remount,hidepid=off /proc
+      ansible.builtin.command: mount -o remount,hidepid=off /proc # noqa: command-instead-of-module
       when: "'hidepid' in base_proc_options_now"
       changed_when: true
 
@@ -225,7 +228,9 @@
         daemon_reload: "{{ base_tmp_unit is changed }}"
       when: base_tmp_fstab.rc == 1
 
-    - name: Apply the options to /tmp already in memory
+    # The mount module remounts with /etc/fstab's options, and /tmp has no
+    # line there: its options are the unit's.
+    - name: Apply the options to /tmp already in memory # noqa: command-instead-of-module
       ansible.builtin.command: >-
         mount -o remount,mode=1777,strictatime,nosuid,nodev,size={{ base_tmp_size }},nr_inodes=1m /tmp
       when:
@@ -265,9 +270,10 @@
       register: base_tmp_unit_file
 
     - name: Stop mounting /tmp in memory at boot
-      ansible.builtin.command: systemctl disable tmp.mount
+      ansible.builtin.systemd_service:
+        name: tmp.mount
+        enabled: false
       when: base_tmp_unit_file.stat.exists
-      changed_when: true
 
     - name: Remove the /tmp unit
       ansible.builtin.file:
