@@ -1,0 +1,204 @@
+---
+# §doc base.kernel-cmdline — The kernel's boot options
+# =============================================================================
+# Some kernel hardening exists only as boot options: the kernel reads them
+# when it starts and they cannot change while it runs (the list, with what
+# each defends against: vars/main.yml, base_kernel_boot_options). They go
+# into GRUB_CMDLINE_LINUX in /etc/default/grub, beside the host's own
+# options, which stay; each distribution's tool then writes them into the
+# boot configuration (base_grub_update_command, vars/<family>.yml), and the
+# run checks they arrived. The same file on all four distributions keeps
+# them across kernel updates: every new kernel's boot entry is made from it.
+#
+# The run never reboots: the options take effect at the next boot, which
+# restart-check's reboot alert announces until then (/run/restart-check/
+# reboot/), as it does for a new kernel.
+#
+# Not set: lockdown=. It would also refuse root the debugging and tracing
+# that Falco's eBPF probe and some monitoring use, and hosts with Secure
+# Boot already run in its integrity mode. module.sig_enforce=1 below gives
+# its most important part, refusing an unsigned module, everywhere.
+#
+# Skipped in a container (Molecule): the container engine's host boots it.
+# A host booted without GRUB (systemd-boot, a provider's own kernel) is
+# told so and left alone.
+# =============================================================================
+
+- name: Find GRUB's settings
+  ansible.builtin.stat:
+    path: /etc/default/grub
+  register: base_grub_default
+
+- name: Warn that this host's boot options cannot be set
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  /etc/default/grub does not exist: this host does not boot with GRUB
+      (systemd-boot, or a kernel its provider boots), so the playbook cannot
+      set the kernel's boot options ({{ base_kernel_boot_options | join(' ') }}).
+      Add them to its boot loader's kernel command line by hand.
+  when: not base_grub_default.stat.exists
+
+# §doc base.module-signatures — Only signed modules from the next boot
+# The kernel taints itself with E (bit 13 of /proc/sys/kernel/tainted) once
+# it loads a module without a valid signature. Such a module is loaded now
+# and would be refused after the next boot, perhaps a driver the host needs
+# to start, so the run stops before it changes anything.
+- name: Check that no unsigned kernel module is loaded
+  ansible.builtin.command: cat /proc/sys/kernel/tainted
+  register: base_kernel_taint
+  changed_when: false
+  check_mode: false
+  when:
+    - base_grub_default.stat.exists
+    - base_module_signatures_required | bool
+
+- name: Stop where an unsigned module would be refused at the next boot
+  ansible.builtin.assert:
+    that: (base_kernel_taint.stdout | int // 8192) % 2 == 0
+    fail_msg: >-
+      A kernel module without a valid signature is loaded (the kernel is
+      tainted E: lsmod lists it, and modinfo -F signer shows nothing for it),
+      probably one built on this host (DKMS). With module.sig_enforce=1 the
+      kernel would refuse it from the next boot, and if the host needs it to
+      start, it would not come up. Remove the module, or sign it with a key
+      the kernel trusts, or set base_module_signatures_required: false for
+      this host (every run then warns).
+    quiet: true
+  when:
+    - base_grub_default.stat.exists
+    - base_module_signatures_required | bool
+
+- name: Warn that unsigned kernel modules are allowed
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  base_module_signatures_required is false: unless Secure Boot is on,
+      the kernel loads modules nobody signed, and a rootkit is most often
+      such a module.
+  when: not (base_module_signatures_required | bool)
+
+- name: Note which boot options this host gets
+  ansible.builtin.set_fact:
+    # Every option the playbook manages, by name: the host's own setting of
+    # one is replaced by the playbook's (audit=0 by audit=1), and one left
+    # out is removed again.
+    base_boot_managed: >-
+      {{ (base_kernel_boot_options + ['module.sig_enforce=1'])
+         | map('regex_replace', '=.*$', '') | list }}
+    base_boot_wanted: >-
+      {{ base_kernel_boot_options
+         | reject('match', '^(' ~ (base_kernel_boot_options_skipped | map('regex_escape') | join('|')) ~ ')(=|$)')
+         | list
+         + (['module.sig_enforce=1'] if base_module_signatures_required | bool else []) }}
+
+- name: Warn about each boot option left out
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  {{ item }} is left out of the kernel's boot options
+      (base_kernel_boot_options_skipped); vars/main.yml says what it defends
+      against.
+  loop: "{{ base_kernel_boot_options | reject('in', base_boot_wanted) | list }}"
+
+- name: Set the kernel's boot options
+  when: base_grub_default.stat.exists
+  block:
+    - name: Read GRUB's settings
+      ansible.builtin.slurp:
+        src: /etc/default/grub
+      register: base_grub_default_content
+
+    - name: Write the options into GRUB_CMDLINE_LINUX
+      ansible.builtin.lineinfile:
+        path: /etc/default/grub
+        regexp: '^GRUB_CMDLINE_LINUX='
+        line: 'GRUB_CMDLINE_LINUX="{{ (_own + base_boot_wanted) | join(" ") }}"'
+      vars:
+        _current: >-
+          {{ (base_grub_default_content.content | b64decode)
+             | regex_search('(?m)^GRUB_CMDLINE_LINUX="([^"]*)"', '\1') | default([''], true) | first }}
+        # The host's own options, without the ones the playbook manages.
+        _own: >-
+          {{ _current.split() | reject('match', '^(' ~ (base_boot_managed | map('regex_escape') | join('|')) ~ ')(=|$)') | list }}
+      register: base_grub_cmdline
+
+    - name: Read the default boot entry
+      ansible.builtin.shell: &base_read_boot_entry |
+        set -o pipefail
+        {% if base_grub_generated == 'grubby' %}
+        grubby --info=DEFAULT | sed -n 's/^args="\(.*\)"$/\1/p'
+        {% else %}
+        grep -m1 -E '^\s*linux(efi)?\s' {{ base_grub_generated }}
+        {% endif %}
+      register: base_grub_boot_entry
+      changed_when: false
+      check_mode: false
+
+    # Also when /etc/default/grub was already right but the entry is not (a
+    # run stopped between the two).
+    - name: Write them into the boot configuration
+      ansible.builtin.command: "{{ base_grub_update_command }}"
+      when: >-
+        base_grub_cmdline is changed
+        or base_boot_wanted | reject('in', base_grub_boot_entry.stdout.split()) | list | length > 0
+      changed_when: true
+
+    - name: Read the default boot entry again
+      ansible.builtin.shell: *base_read_boot_entry
+      register: base_grub_boot_entry
+      changed_when: false
+      check_mode: false
+
+    - name: Check that the default boot entry has the options
+      ansible.builtin.assert:
+        that: _absent | length == 0
+        fail_msg: >-
+          The default boot entry lacks {{ _absent | join(' ') }} after
+          {{ base_grub_update_command }}: something overrides
+          GRUB_CMDLINE_LINUX (a file in /etc/default/grub.d/ that sets it
+          without "$GRUB_CMDLINE_LINUX", for one). Its options now:
+          {{ base_grub_boot_entry.stdout }}
+        quiet: true
+      vars:
+        _absent: "{{ base_boot_wanted | reject('in', base_grub_boot_entry.stdout.split()) | list }}"
+      when: not ansible_check_mode
+
+    - name: Read the options the kernel booted with
+      ansible.builtin.command: cat /proc/cmdline
+      register: base_proc_cmdline
+      changed_when: false
+      check_mode: false
+
+    - name: Note whether a reboot applies them
+      vars:
+        _pending: "{{ base_boot_wanted | reject('in', base_proc_cmdline.stdout.split()) | list }}"
+        _dropped: >-
+          {{ base_proc_cmdline.stdout.split()
+             | select('match', '^(' ~ (base_boot_managed | map('regex_escape') | join('|')) ~ ')(=|$)')
+             | reject('in', base_boot_wanted) | list }}
+      block:
+        - name: Create restart-check's list of reasons to reboot
+          ansible.builtin.file:
+            path: /run/restart-check/reboot
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+          when: _pending | length > 0 or _dropped | length > 0
+
+        - name: Add the boot options to the reasons to reboot
+          ansible.builtin.copy:
+            dest: /run/restart-check/reboot/kernel-cmdline
+            content: >
+              the kernel's boot options change at the next boot
+              ({{ ((_pending | map('regex_replace', '^', '+') | list) + (_dropped | map('regex_replace', '^', '-') | list)) | join(' ') }})
+            owner: root
+            group: root
+            mode: "0644"
+          when:
+            - _pending | length > 0 or _dropped | length > 0
+            - not ansible_check_mode
+
+        - name: Remove the boot options from the reasons to reboot
+          ansible.builtin.file:
+            path: /run/restart-check/reboot/kernel-cmdline
+            state: absent
+          when: _pending | length == 0 and _dropped | length == 0

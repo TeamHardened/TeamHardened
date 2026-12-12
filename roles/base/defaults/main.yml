@@ -141,6 +141,27 @@ base_kernel_modules_allowed: []
 base_tmp_in_memory: true
 base_tmp_size: "50%"
 
+# §doc base.kernel-cmdline-setting — The kernel's boot options
+# The kernel's boot options the playbook sets (vars/main.yml,
+# base_kernel_boot_options) that this host leaves out, by name, e.g.
+# [init_on_free] for a host whose memory-heavy work cannot spare the few
+# percent it costs, or [vsyscall] for one that runs a program from before
+# 2011. Every run warns about each. The change takes effect at the next
+# boot, which the reboot alert announces.
+# Learn: roles/base/README.md#kernel-boot-options
+base_kernel_boot_options_skipped: []
+
+# §doc base.module-signatures-setting — Only signed kernel modules
+# Whether the kernel loads only modules signed by the distribution
+# (module.sig_enforce=1, from the next boot). A rootkit is most often a
+# kernel module; unsigned, it is refused. Hosts with Secure Boot already
+# enforce this. A module built on the host (DKMS: some GPU, storage or VPN
+# drivers) is unsigned and would not load: false for such a host, with a
+# warning on every run. The run stops before a host with an unsigned module
+# loaded is given it.
+# Learn: roles/base/README.md#kernel-boot-options
+base_module_signatures_required: true
+
 # §doc base.mac-setting — SELinux or AppArmor enforcing
 # Whether the run stops on a host where SELinux (Rocky, AlmaLinux, openSUSE)
 # is not enforcing, or AppArmor (Debian, Ubuntu) is not enabled. It confines

@@ -120,6 +120,16 @@
       tags: [sysctl, modules] # lets `--tags` reach the included tasks too
   tags: [sysctl, modules]
 
+# Skipped in a container (Molecule): the container engine's host boots it.
+- name: Set the kernel's boot options
+  ansible.builtin.include_tasks:
+    file: kernel_cmdline.yml
+    apply:
+      tags: kernel_cmdline # lets `--tags` reach the included tasks too
+  tags: kernel_cmdline
+  when: not (ansible_facts.virtualization_role | default('') == 'guest'
+         and ansible_facts.virtualization_type | default('') in ['docker', 'podman', 'container', 'containerd', 'lxc'])
+
 - name: Apply kernel sysctl hardening
   ansible.builtin.include_tasks:
     file: sysctl.yml

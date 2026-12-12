@@ -62,3 +62,10 @@ base_chrony_driftfile: /var/lib/chrony/drift
 # How the run checks a new chrony.conf before putting it in place: chronyd
 # parses it and exits.
 base_chrony_validate: chronyd -p -f %s
+
+# How the kernel's boot options (tasks/kernel_cmdline.yml) reach the boot
+# loader after /etc/default/grub changes, and where the run checks they did.
+# openSUSE's own wrapper (perl-Bootloader) around grub2-mkconfig, which
+# also knows its EFI and Secure Boot layout.
+base_grub_update_command: update-bootloader --refresh
+base_grub_generated: /boot/grub2/grub.cfg

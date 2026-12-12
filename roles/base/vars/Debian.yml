@@ -102,3 +102,10 @@ base_chrony_driftfile: /var/lib/chrony/chrony.drift
 # files under /etc/chrony, not the run's temporary copy, so the check runs
 # outside that profile (aa-exec); the chronyd service stays confined.
 base_chrony_validate: aa-exec -p unconfined -- chronyd -p -f %s
+
+# How the kernel's boot options (tasks/kernel_cmdline.yml) reach the boot
+# loader after /etc/default/grub changes, and where the run checks they did.
+# update-grub writes /boot/grub/grub.cfg from /etc/default/grub (and
+# /etc/default/grub.d/).
+base_grub_update_command: update-grub
+base_grub_generated: /boot/grub/grub.cfg
