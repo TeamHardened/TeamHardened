@@ -125,12 +125,40 @@
     group: "{{ item.0.account }}"
     mode: "0644"
     force: false
-  loop: "{{ projects_running | subelements('secrets') }}"
+  loop: "{{ projects_running | subelements('secrets_generated') }}"
   loop_control:
     label: "{{ item.0.name }}: {{ item.1 }}"
   no_log: true
   # Letters and digits only: any image's entrypoint, config file or
   # connection string takes them without quoting.
+
+# §doc projects.secrets-given — Secrets the deployment provides
+# A secret whose value comes from the deployment ({name, var}: a mail
+# provider's password in the vault, a password another role shares between
+# projects) is written the same way, but rewritten whenever the value
+# changes: the deployment, not the host, decides it. The variable is read
+# here alone, under no_log, so the value appears in no output. A container
+# sees a changed file only once it is recreated (a mounted file keeps the
+# old one, docs/design/monitoring-podman-plan.md §7), so the project
+# restarts (services.yml).
+- name: Write each project's secrets from the deployment
+  ansible.builtin.copy:
+    dest: "{{ projects_accounts_home }}/{{ item.0.account }}/{{ projects_secrets_subdir }}/{{ item.1.name }}"
+    content: "{{ lookup('ansible.builtin.vars', item.1.var) }}"
+    owner: "{{ item.0.account }}"
+    group: "{{ item.0.account }}"
+    mode: "0644"
+  loop: "{{ projects_running | subelements('secrets_from_vars') }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1.name }}"
+  register: _projects_secrets_given
+  no_log: true
+
+- name: Note the projects whose secrets changed
+  ansible.builtin.set_fact:
+    projects_secrets_changed: >-
+      {{ _projects_secrets_given.results | select('changed')
+         | map(attribute='item.0.name') | unique | list }}
 
 - name: Create configuration and image directories
   ansible.builtin.file:
@@ -144,6 +172,7 @@
     - { path: "{{ projects_config_dir }}/overrides", mode: "0755" }
     - { path: "{{ projects_auth_dir }}", group: "{{ projects_pull_account }}", mode: "0750" }
     - { path: /var/lib/projects, mode: "0700" }
+    - { path: "{{ projects_kept_dir }}", mode: "0700" }
     - { path: "{{ projects_images_dir }}", mode: "0755" }
     - { path: "{{ projects_images_dir }}/state", mode: "0700" }
     - { path: "{{ projects_images_dir }}/shared", owner: "{{ projects_pull_account }}", group: "{{ projects_images_group }}", mode: "02750" }

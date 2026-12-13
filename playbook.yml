@@ -191,6 +191,13 @@
           run_once: true
           become: false
 
+        # A secret's variable (projects[].secrets {name, var}) is checked
+        # before any task loops over projects: a failed loop prints its whole
+        # item, which a mistaken var: "{{ vault_x }}" fills with the value
+        # (roles/projects/tasks/secret_vars.yml).
+        - name: Check each project secret's variable without showing it
+          ansible.builtin.include_tasks: roles/projects/tasks/secret_vars.yml
+
         # Verify the target runs a supported distribution RELEASE before doing
         # anything. Checking the release (not just the distribution name)
         # matters: package names, vendor repository paths, and security

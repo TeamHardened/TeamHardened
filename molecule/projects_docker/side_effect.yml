@@ -1,7 +1,8 @@
 ---
 # =============================================================================
 # molecule/projects_docker/side_effect.yml — updates, rollback, cleanup,
-# removal: the projects_podman scenario's, with Docker as the engine
+# removal: the projects_podman scenario's, with Docker as the engine (the
+# second project's changed secret, kept data, return and purge included)
 # =============================================================================
 
 - name: Side effect — failing and successful updates
@@ -157,10 +158,105 @@
       vars:
         engine: docker
 
-- name: Side effect — remove the second project
+- name: Side effect — change second's secret from the deployment (F3)
   ansible.builtin.import_playbook: converge.yml
   vars:
+    given_value: given-two
+
+- name: Side effect — check the changed secret, then note second's data
+  hosts: all
+  become: true
+  tasks:
+    - name: Read the secret in second's container, and its data
+      ansible.builtin.shell: |
+        printf 'given-in: %s\n' "$(molecule-as ct-second docker exec second-probe-1 cat /run/secrets/given)"
+        printf 'unit: %s\n' "$(systemctl is-active project-second.service)"
+        sha256sum /var/lib/project-accounts/ct-second/project-secrets/token | cut -d' ' -f1
+      register: changed_secret
+      changed_when: false
+
+    - name: Assert the container got the new value (the project restarted)
+      ansible.builtin.assert:
+        that:
+          - "'given-in: given-two' in changed_secret.stdout"
+          - "'unit: active' in changed_secret.stdout"
+        fail_msg: "{{ changed_secret.stdout }}"
+
+    - name: Keep the token's checksum, to find it after the removal
+      ansible.builtin.set_fact:
+        token_sum: "{{ changed_secret.stdout_lines[-1] }}"
+
+- name: Side effect — remove the second project, keeping its data (F4)
+  ansible.builtin.import_playbook: converge.yml
+  vars:
+    given_value: given-two
     remove_second: true
+
+- name: Side effect — check what was kept
+  hosts: all
+  become: true
+  tasks:
+    - name: Look at what is left of the second project
+      ansible.builtin.shell: |
+        printf 'account: %s\n' "$(getent passwd ct-second > /dev/null && echo present || echo gone)"
+        printf 'groups: %s\n' "$(id -Gn ct-second)"
+        printf 'subuid: %s\n' "$(grep -c '^ct-second:' /etc/subuid)"
+        printf 'unit: %s\n' "$(test -e /etc/systemd/system/project-second.service && echo present || echo gone)"
+        printf 'linger: %s\n' "$(test -e /var/lib/systemd/linger/ct-second && echo on || echo off)"
+        printf 'manager: %s\n' "$(systemctl is-active user@$(id -u ct-second).service)"
+        printf 'checkout: %s\n' "$(test -e /srv/projects/second && echo present || echo gone)"
+        printf 'marker: %s\n' "$(test -e /var/lib/projects/kept-data/second.json && echo present || echo gone)"
+        printf 'token: %s\n' "$(sha256sum /var/lib/project-accounts/ct-second/project-secrets/token | cut -d' ' -f1)"
+        printf 'webtest: %s\n' "$(systemctl is-active project-webtest.service)"
+      register: kept
+      changed_when: false
+
+    - name: Assert the account and its home stay, and nothing of it runs
+      ansible.builtin.assert:
+        that:
+          - "'account: present' in kept.stdout"
+          - "'groups: ct-second' in kept.stdout_lines"
+          - "'subuid: 1' in kept.stdout"
+          - "'unit: gone' in kept.stdout"
+          - "'linger: off' in kept.stdout"
+          - "'manager: active' not in kept.stdout"
+          - "'checkout: gone' in kept.stdout"
+          - "'marker: present' in kept.stdout"
+          - "('token: ' ~ token_sum) in kept.stdout"
+          - "'webtest: active' in kept.stdout"
+        fail_msg: "{{ kept.stdout }}"
+
+- name: Side effect — add the second project back
+  ansible.builtin.import_playbook: converge.yml
+  vars:
+    given_value: given-two
+
+- name: Side effect — check that it found its data
+  hosts: all
+  become: true
+  tasks:
+    - name: Read second's state after it came back
+      ansible.builtin.shell: |
+        printf 'unit: %s\n' "$(systemctl is-active project-second.service)"
+        printf 'groups: %s\n' "$(id -Gn ct-second)"
+        printf 'token: %s\n' "$(molecule-as ct-second docker exec second-probe-1 cat /run/secrets/token | sha256sum | cut -d' ' -f1)"
+      register: readded
+      changed_when: false
+
+    - name: Assert it runs with the token it had
+      ansible.builtin.assert:
+        that:
+          - "'unit: active' in readded.stdout"
+          - "'ct-images' in readded.stdout"
+          - "('token: ' ~ token_sum) in readded.stdout"
+        fail_msg: "{{ readded.stdout }}"
+
+- name: Side effect — remove the second project and purge its data
+  ansible.builtin.import_playbook: converge.yml
+  vars:
+    given_value: given-two
+    remove_second: true
+    purge_second: true
 
 - name: Side effect — check the removal
   hosts: all
@@ -174,6 +270,7 @@
         printf 'unit: %s\n' "$(test -e /etc/systemd/system/project-second.service && echo present || echo gone)"
         printf 'state: %s\n' "$(test -e /var/lib/container-images/state/second.json && echo present || echo gone)"
         printf 'home: %s\n' "$(test -e /var/lib/project-accounts/ct-second && echo present || echo gone)"
+        printf 'marker: %s\n' "$(test -e /var/lib/projects/kept-data/second.json && echo present || echo gone)"
         printf 'chains: %s\n' "$(grep -c 'ct-second' /etc/ufw/before.rules)"
         printf 'webtest: %s\n' "$(systemctl is-active project-webtest.service)"
         printf 'served: %s\n' "$(curl -s -m 5 http://127.0.0.1:20001/ || echo FAIL)"
@@ -189,6 +286,7 @@
           - "'unit: gone' in removed.stdout"
           - "'state: gone' in removed.stdout"
           - "'home: gone' in removed.stdout"
+          - "'marker: gone' in removed.stdout"
           - "'chains: 0' in removed.stdout"
           - "'webtest: active' in removed.stdout"
           - "'served: webtest-ok' in removed.stdout"

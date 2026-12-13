@@ -91,8 +91,13 @@
         - { port: "22", proto: tcp, comment: "SSH" }
         - { port: "4443", proto: tcp, comment: "test: egress target (allowed for webtest)" }
         - { port: "4444", proto: tcp, comment: "test: egress target (not allowed)" }
+      # second's secret from the deployment (F3); side_effect.yml changes
+      # it with given_value. Its variable stands in for a vault value.
+      molecule_second_given: "{{ given_value | default('given-one') }}"
       # side_effect.yml re-runs this playbook with remove_second: true to
-      # test the removal of a project.
+      # test the removal of a project (its data kept, then purged with
+      # purge_second: true).
+      projects_purge_kept_data: "{{ ['second'] if purge_second | default(false) | bool else [] }}"
       projects: >-
         {{ [_webtest] + ([] if remove_second | default(false) | bool else [_second]) }}
     _webtest:
@@ -121,6 +126,12 @@
       repo: "file:///srv/second"
       branch: main
       update_enabled: true
+      # One generated secret and one from the deployment (F3); its data is
+      # kept when it is removed (F4).
+      secrets:
+        - token
+        - { name: given, var: molecule_second_given }
+      keep_data_on_removal: true
 
   # What playbook.yml's pre_tasks derive for cross-host firewall rules
   # (projects[].peer_ports): each host's address for its peers.

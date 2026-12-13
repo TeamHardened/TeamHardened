@@ -139,7 +139,8 @@
   ansible.builtin.systemd:
     name: "project-{{ item.name }}.service"
     state: >-
-      {{ 'restarted' if item.name in (projects_dockerd_restarted | default([]) + projects_samples_changed | default([]))
+      {{ 'restarted' if item.name in (projects_dockerd_restarted | default([]) + projects_samples_changed | default([])
+                                      + projects_secrets_changed | default([]))
          else 'started' }}
     enabled: true
   loop: "{{ projects_running }}"
@@ -149,7 +150,8 @@
   # Docker engine: a project whose daemon was restarted (its configuration
   # changed, dockerd.yml) lost its containers with it; restarting the unit
   # runs `projectctl start`, which brings them back. A sample project whose
-  # files changed (project_repos.yml) restarts to read them.
+  # files changed (project_repos.yml) restarts to read them, and one whose
+  # secret from the deployment changed (accounts.yml) to be given it.
 
 # `state: started` also accepts a unit that is "activating" — a start still
 # in progress, or a failed start waiting for its automatic retry

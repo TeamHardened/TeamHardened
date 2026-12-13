@@ -4,6 +4,10 @@
 # projects role — configuration checks that need no host state
 # =============================================================================
 
+# Before any task here loops over projects (secret_vars.yml says why).
+- name: Check each secret's variable without showing it
+  ansible.builtin.include_tasks: secret_vars.yml
+
 - name: Require a Compose host
   ansible.builtin.assert:
     that: container_platform in ['podman', 'docker']
@@ -171,22 +175,96 @@
 
 # §doc projects.secrets-check — Secret names
 # A secret's name is its file name on the host and its name in the Compose
-# file, so it is kept simple; listing one twice would hide a typo.
-- name: Validate each project's secret names
+# file, so it is kept simple; listing one twice would hide a typo. A secret
+# the deployment provides names the variable that holds its value ({name,
+# var}), never the value itself: a failed loop prints its whole item, and the
+# value must reach nothing but the task that writes it (accounts.yml).
+- name: Validate each project's secrets
   ansible.builtin.assert:
     that:
-      - item.secrets | default([]) is sequence and item.secrets | default([]) is not string
-      - item.secrets | default([]) | reject('match', '^[a-z][a-z0-9_]{0,62}$') | list | length == 0
-      - item.secrets | default([]) | unique | length == item.secrets | default([]) | length
+      - _secrets is sequence and _secrets is not string and _secrets is not mapping
+      - _secrets | reject('string') | reject('mapping') | list | length == 0
+      - _secrets | select('mapping') | rejectattr('var', 'defined') | list | length == 0
+      - _secrets | select('mapping') | map('list') | flatten | difference(['name', 'var']) | length == 0
+      - _names | reject('match', '^[a-z][a-z0-9_]{0,62}$') | list | length == 0
+      - _names | unique | length == _names | length
+      - _secrets | select('mapping') | map(attribute='var') | map('string')
+        | reject('match', '^[A-Za-z_][A-Za-z0-9_]*$') | list | length == 0
     fail_msg: >-
-      projects entry '{{ item.name }}': secrets is a list of names, each
-      starting with a lowercase letter and made of a-z, 0-9 and "_" (at most
-      63 characters), each listed once, e.g. [db_password]. Got:
-      {{ item.secrets | default([]) | to_json }}
+      projects entry '{{ item.name }}': secrets is a list in which each entry
+      is a name, for a secret made on the host (e.g. db_password), or
+      {name: <name>, var: <variable>}, for a secret whose value the
+      deployment provides in that variable (e.g. {name: smtp_password, var:
+      vault_mattermost_smtp_password}). A name starts with a lowercase letter
+      and is made of a-z, 0-9 and "_" (at most 63 characters), and each is
+      listed once. Got the names {{ _names | to_json }}.
     quiet: true
+  vars:
+    _secrets: "{{ item.secrets | default([]) }}"
+    _names: >-
+      {{ (_secrets | select('string') | list)
+         + (_secrets | select('mapping') | map(attribute='name', default='') | map('string') | list)
+         if _secrets is sequence and _secrets is not string and _secrets is not mapping else [] }}
   loop: "{{ host_projects }}"
   loop_control:
     label: "{{ item.name }}"
+
+# §doc projects.keep-data-check — Kept data checked
+# keep_data_on_removal keeps a removed project's account and home (volumes,
+# secrets). Kept data belongs to the engine that wrote it: a project added
+# back on the other engine would start on empty volumes, so that is refused.
+# Purging (projects_purge_kept_data) is for removed projects only.
+- name: Validate keep_data_on_removal and projects_purge_kept_data
+  ansible.builtin.assert:
+    that:
+      - host_projects | rejectattr('keep_data_on_removal', 'undefined')
+        | map(attribute='keep_data_on_removal') | reject('boolean') | list | length == 0
+      - projects_purge_kept_data is sequence and projects_purge_kept_data is not string
+      - projects_purge_kept_data | intersect(host_projects | map(attribute='name')) | length == 0
+    fail_msg: >-
+      keep_data_on_removal must be true or false, and projects_purge_kept_data
+      a list of removed projects' names: a project still in projects cannot
+      have its data purged (remove its entry first, or in the same run).
+      Purge list: {{ projects_purge_kept_data | to_json }}.
+    quiet: true
+
+- name: Check for kept data of removed projects
+  ansible.builtin.stat:
+    path: "{{ projects_kept_dir }}"
+  register: _projects_kept_dir_stat
+
+- name: Read the kept data of removed projects
+  ansible.builtin.find:
+    paths: "{{ projects_kept_dir }}"
+    patterns: ["*.json"]
+  register: _projects_kept_markers
+  when: _projects_kept_dir_stat.stat.isdir | default(false)
+
+- name: Read the kept data of projects added back
+  ansible.builtin.slurp:
+    src: "{{ projects_kept_dir }}/{{ item }}.json"
+  register: _projects_kept_readd
+  loop: >-
+    {{ _projects_kept_markers.files | default([]) | map(attribute='path') | map('basename')
+       | map('regex_replace', '\.json$', '') | select('in', host_projects | map(attribute='name') | list) | list }}
+
+- name: Refuse to add a project back on another engine than its kept data
+  ansible.builtin.assert:
+    that: _kept.engine | default(projects_engine) == projects_engine
+    fail_msg: >-
+      Project '{{ item.item }}' has data kept from its removal, made on
+      {{ _kept.engine | default('') }}, but this host now runs
+      {{ projects_engine }}: the project would start on empty volumes. Set
+      container_platform back, or move the data (start the project on
+      {{ _kept.engine | default('') }}, back it up the application's own
+      way), or delete it with projects_purge_kept_data: [{{ item.item }}]
+      before adding the project back.
+    quiet: true
+  vars:
+    _kept: "{{ item.content | b64decode | from_json }}"
+  loop: "{{ _projects_kept_readd.results }}"
+  loop_control:
+    label: "{{ item.item }}"
 
 # compose_file: one file, or a list merged by Compose in order (a file shared
 # with other hosts, then this host's additions). Paths stay inside the

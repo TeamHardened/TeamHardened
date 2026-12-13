@@ -101,6 +101,9 @@ projects_images_dir: /var/lib/container-images
 projects_git_dir: /var/lib/projects-git
 projects_auth_dir: /etc/projects/registry-auth
 projects_helper: /usr/local/sbin/projectctl
+# One file per project whose data outlives its removal
+# (keep_data_on_removal): the account, and the engine that wrote the data.
+projects_kept_dir: /var/lib/projects/kept-data
 projects_log_file: /var/log/project-updates.log
 
 # Shared accounts

@@ -27,6 +27,12 @@ projects_subid_base: 1000000000
 # target until N+2 succeeds.
 projects_rollback_generations: 1
 
+# Removed projects whose kept data to delete now (keep_data_on_removal,
+# README "Removing a project"): their account, home (volumes, secrets) and
+# subordinate ID entries. A project still in projects is refused here.
+# Names that have nothing kept are ignored, so a name may stay listed.
+projects_purge_kept_data: []
+
 # The longest a project's first start may take, in minutes (the unit's
 # TimeoutStartSec). The first start pulls (or builds) every image, which on a
 # slow link, or a small server unpacking large images, can take long; a start

@@ -7,8 +7,45 @@
 # considered, so an account this role did not create is never touched.
 # A removed project's account is deleted WITH its home: its image store,
 # named volumes and podman secrets. Back up volumes you want to keep before
-# removing a project from projects (roles/projects/README.md).
+# removing a project from projects (roles/projects/README.md), or set its
+# keep_data_on_removal (below).
 # =============================================================================
+
+# §doc projects.keep-data — Keeping data when a project is removed
+# Once an entry is gone from projects, nothing says how it was set, so the
+# host records it while the project runs: a file per project with
+# keep_data_on_removal, naming the engine that writes its data. A project
+# removed with that file keeps its account, locked as it always is, with its
+# home (volumes, secrets, images) and its subordinate ID range, so a project
+# added back under the same name finds its data with the same owners. Its
+# service, checkout and builder account still go, and its user manager stops,
+# so nothing of it runs. The nightly backup keeps saving the kept volumes
+# (the backup role's paths cover every account's home).
+# projects_purge_kept_data: [<name>] deletes them.
+- name: Record which projects keep their data when removed
+  ansible.builtin.copy:
+    dest: "{{ projects_kept_dir }}/{{ item.name }}.json"
+    content: "{{ {'account': item.account, 'engine': projects_engine} | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ projects_running | selectattr('keep_data_on_removal') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Forget the projects that no longer keep their data
+  ansible.builtin.file:
+    path: "{{ projects_kept_dir }}/{{ item.name }}.json"
+    state: absent
+  loop: "{{ projects_running | rejectattr('keep_data_on_removal') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Find the projects whose data is kept
+  ansible.builtin.find:
+    paths: "{{ projects_kept_dir }}"
+    patterns: ["*.json"]
+  register: _projects_kept_files
 
 - name: Find accounts created by this role
   ansible.builtin.set_fact:
@@ -18,6 +55,21 @@
          | map(attribute='key')
          | reject('in', projects_accounts | map(attribute='name') | list)
          | list }}
+    _projects_kept_removed: "{{ _kept | reject('in', projects_purge_kept_data) | list }}"
+    _projects_kept_purged: "{{ _kept | select('in', projects_purge_kept_data) | list }}"
+  vars:
+    _kept: >-
+      {{ _projects_kept_files.files | map(attribute='path') | map('basename')
+         | map('regex_replace', '\.json$', '')
+         | reject('in', projects_running | map(attribute='name') | list) | list }}
+
+# The accounts deleted with their homes: every stale one but those of
+# projects whose data is kept.
+- name: Select the accounts to delete
+  ansible.builtin.set_fact:
+    _projects_deleted_accounts: >-
+      {{ _projects_stale_accounts
+         | reject('in', _projects_kept_removed | map('regex_replace', '^', 'ct-') | list) | list }}
 
 - name: Find project units of removed projects
   ansible.builtin.find:
@@ -87,19 +139,34 @@
   loop: "{{ _projects_stale_accounts }}"
   failed_when: false
 
+# A kept account leaves ct-images: it reads no shared images while nothing
+# of it runs. Added back, the project's run puts it there again.
+- name: Take the kept accounts out of the image group
+  ansible.builtin.user:
+    name: "ct-{{ item }}"
+    groups: []
+    append: false
+  loop: "{{ _projects_kept_removed | select('in', _projects_stale_accounts | map('regex_replace', '^ct-', '') | list) | list }}"
+
 - name: Delete removed accounts with their homes
   ansible.builtin.user:
     name: "{{ item }}"
     state: absent
     remove: true
     force: true
-  loop: "{{ _projects_stale_accounts }}"
+  loop: "{{ _projects_deleted_accounts }}"
 
 - name: Delete the private groups of removed accounts
   ansible.builtin.group:
     name: "{{ item }}"
     state: absent
-  loop: "{{ _projects_stale_accounts }}"
+  loop: "{{ _projects_deleted_accounts }}"
+
+- name: Forget the kept data that was purged
+  ansible.builtin.file:
+    path: "{{ projects_kept_dir }}/{{ item }}.json"
+    state: absent
+  loop: "{{ _projects_kept_purged }}"
 
 # userdel normally removes these too; making sure. The range itself is never
 # handed out again (high-water mark), because files owned by its IDs can
@@ -109,7 +176,7 @@
     path: "{{ item.1 }}"
     regexp: "^{{ item.0 }}:"
     state: absent
-  loop: "{{ _projects_stale_accounts | product(['/etc/subuid', '/etc/subgid']) | list }}"
+  loop: "{{ _projects_deleted_accounts | product(['/etc/subuid', '/etc/subgid']) | list }}"
   loop_control:
     label: "{{ item.0 }} ({{ item.1 }})"
 
@@ -119,7 +186,7 @@
   ansible.builtin.command:
     argv: ["{{ projects_helper }}", gc]
   changed_when: true
-  when: _projects_stale_accounts | length > 0 or _projects_stale_units | length > 0
+  when: _projects_deleted_accounts | length > 0 or _projects_stale_units | length > 0
 
 # A removed project's checkout (projects_dir/<name>) and its git data
 # (projects_git_dir/<name>, project_repos.yml) go too. Left behind, they

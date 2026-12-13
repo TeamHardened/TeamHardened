@@ -114,7 +114,13 @@ projects: []
 #                                      # host and given to the containers as the Compose
 #                                      # secret of that name (/run/secrets/db_password),
 #                                      # never typed or committed. See roles/projects/README.md
-#                                      # ("Generated secrets").
+#                                      # ("Generated secrets"). A value of your own comes from
+#                                      # the vault: {name: smtp_password, var: vault_<project>_smtp_password},
+#                                      # the variable's NAME, never "{{ ... }}" ("Secrets from the vault").
+#   keep_data_on_removal: false        # true: removing this entry keeps the project's account
+#                                      # and its home (volumes, secrets), so adding it back finds
+#                                      # them; projects_purge_kept_data deletes them
+#                                      # (roles/projects/README.md, "Removing a project").
 #   exposed_to_attackers: false        # true for a honeypot: warned when it shares a host
 #   crowdsec: cowrie                   # a honeypot's events feed CrowdSec bans
 #   log_alerts: {mode: immediate, source_field: src_host}   # alerts from its JSON events

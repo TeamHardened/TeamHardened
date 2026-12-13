@@ -109,7 +109,11 @@
           'waf_upstreams': r.item.waf_upstreams | default([]),
           'host_loopback': r.item.host_loopback | default([]),
           'egress_dns': r.item.egress_dns | default(true) | bool,
-          'secrets': r.item.secrets | default([]),
+          'secrets': (r.item.secrets | default([]) | select('string') | list)
+                     + (r.item.secrets | default([]) | select('mapping') | map(attribute='name') | list),
+          'secrets_generated': r.item.secrets | default([]) | select('string') | list,
+          'secrets_from_vars': r.item.secrets | default([]) | select('mapping') | list,
+          'keep_data_on_removal': r.item.keep_data_on_removal | default(false) | bool,
           'exposed_to_attackers': r.item.exposed_to_attackers | default(false) | bool,
           'crowdsec': r.item.crowdsec | default(''),
           'log_alerts': r.item.log_alerts | default({})

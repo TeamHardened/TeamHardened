@@ -122,6 +122,30 @@
           - "'pull-runs-nothing: 0 build-runs-nothing: 0' in run.stdout"
         fail_msg: "{{ run.stdout }}"
 
+    # ---- secrets made on the host and from the deployment (F3) --------------
+    - name: Read second's secrets on the host and in its container
+      ansible.builtin.shell: |
+        d=/var/lib/project-accounts/ct-second/project-secrets
+        printf 'files: %s\n' "$(stat -c '%n %U %a' $d/token $d/given | sed 's|.*/||' | tr '\n' ' ')"
+        printf 'token-len: %s\n' "$(tr -d '\n' < $d/token | wc -c)"
+        printf 'given-in: %s\n' "$(molecule-as ct-second podman exec second-probe-1 cat /run/secrets/given)"
+        printf 'token-same: %s\n' "$(molecule-as ct-second podman exec second-probe-1 cat /run/secrets/token | cmp -s - $d/token && echo yes || echo no)"
+        printf 'marker: %s\n' "$(cat /var/lib/projects/kept-data/second.json | tr -d ' \n')"
+        printf 'no-marker-webtest: %s\n' "$(test -e /var/lib/projects/kept-data/webtest.json && echo present || echo absent)"
+      register: secrets_run
+      changed_when: false
+
+    - name: Assert both secrets reach the container, and second's data is to be kept
+      ansible.builtin.assert:
+        that:
+          - "'files: token ct-second 644 given ct-second 644' in secrets_run.stdout"
+          - "'token-len: 40' in secrets_run.stdout"
+          - "'given-in: given-one' in secrets_run.stdout"
+          - "'token-same: yes' in secrets_run.stdout"
+          - "'marker: {\"account\":\"ct-second\",\"engine\":\"podman\"}' in secrets_run.stdout"
+          - "'no-marker-webtest: absent' in secrets_run.stdout"
+        fail_msg: "{{ secrets_run.stdout }}"
+
     # The unit's ExecStartPost records each start, for the playbook's limit
     # (projects_start_timeout_minutes: auto).
     - name: Read the recorded project starts

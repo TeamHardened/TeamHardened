@@ -91,8 +91,13 @@
         - { port: "22", proto: tcp, comment: "SSH" }
         - { port: "4443", proto: tcp, comment: "test: egress target (allowed for webtest)" }
         - { port: "4444", proto: tcp, comment: "test: egress target (not allowed)" }
+      # second's secret from the deployment (F3); side_effect.yml changes
+      # it with given_value. Its variable stands in for a vault value.
+      molecule_second_given: "{{ given_value | default('given-one') }}"
       # side_effect.yml re-runs this playbook with remove_second: true to
-      # test the removal of a project.
+      # test the removal of a project (its data kept, then purged with
+      # purge_second: true).
+      projects_purge_kept_data: "{{ ['second'] if purge_second | default(false) | bool else [] }}"
       projects: >-
         {{ [_webtest, _plain] + ([] if remove_second | default(false) | bool else [_second])
            + ([_extdb] if inventory_hostname == 'podman-rockylinux10' else []) }}
@@ -139,6 +144,12 @@
       repo: "file:///srv/second"
       branch: main
       update_enabled: true
+      # One generated secret and one from the deployment (F3); its data is
+      # kept when it is removed (F4).
+      secrets:
+        - token
+        - { name: given, var: molecule_second_given }
+      keep_data_on_removal: true
     # A second site behind the WAF whose Compose file never mentions
     # BunkerWeb: only the inventory's settings below (its template's under
     # them) and the host's defaults apply to it, and webtest's labels never
