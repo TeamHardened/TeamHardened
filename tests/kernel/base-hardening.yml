@@ -4,7 +4,7 @@
 #
 # WHY A TEST OUTSIDE MOLECULE:
 #   A container shares its host's kernel: it cannot boot with the role's
-#   kernel options, load or refuse a module, or mount /proc and /tmp its own
+#   kernel options, load or refuse a module, or mount /proc, /tmp and /var/tmp its own
 #   way. This test runs on a VM that playbook.yml provisioned and that has
 #   rebooted since (the boot options and /tmp take effect at boot), and
 #   checks what the kernel does, not what the role wrote:
@@ -15,8 +15,8 @@
 #        distribution signed once its signature is cut off;
 #     3. an ordinary account sees only its own processes in /proc, a member
 #        of the proc group sees them all;
-#     4. a setuid program in /tmp gives no rights, a device file there does
-#        not open;
+#     4. a setuid program in /tmp or /var/tmp gives no rights, a device file
+#        there does not open, and a program in /var/tmp does not run;
 #     5. io_uring is refused;
 #     6. the clock follows a time server it authenticated with NTS;
 #     7. SELinux or AppArmor enforces.
@@ -219,6 +219,22 @@
       register: _tmp
       changed_when: false
 
+    - name: Try a setuid program, a device file and a program in /var/tmp
+      ansible.builtin.shell: |
+        set -u
+        findmnt -no OPTIONS --mountpoint /var/tmp || echo "no mount of its own"
+        cp /usr/bin/id /var/tmp/kernel-test-id && chmod 4755 /var/tmp/kernel-test-id
+        echo "euid $({{ _nobody }} /var/tmp/kernel-test-id -u)"
+        mknod /var/tmp/kernel-test-null c 1 3
+        if echo x > /var/tmp/kernel-test-null 2>/dev/null; then echo "device opened"; else echo "device refused"; fi
+        cp /usr/bin/true /var/tmp/kernel-test-true
+        if /var/tmp/kernel-test-true 2>/dev/null; then echo "program ran"; else echo "program refused"; fi
+        rm -f /var/tmp/kernel-test-id /var/tmp/kernel-test-null /var/tmp/kernel-test-true
+      args:
+        executable: /bin/bash
+      register: _var_tmp
+      changed_when: false
+
     # ---- 5. io_uring -------------------------------------------------------
     - name: Set up an io_uring, as an ordinary account
       ansible.builtin.command: "{{ _nobody }} python3 -I {{ _probe }} io_uring"
@@ -273,6 +289,8 @@
         _sig_required: "{{ base_module_signatures_required | default(true) | bool }}"
         _unsigned_refused: "{{ _unsigned.stdout is search('^refused .*(Key was rejected|Required key not available)') }}"
         _tmp_lines: "{{ _tmp.stdout_lines }}"
+        _var_tmp_lines: "{{ _var_tmp.stdout_lines }}"
+        _var_tmp_wanted: "{{ base_var_tmp_options | default(['nodev', 'nosuid', 'noexec']) }}"
         _chrony_parts: "{{ _chrony.stdout.split('---') }}"
         _selected: >-
           {{ (_chrony_parts[0] | trim).splitlines() | map('split', ',')
@@ -310,6 +328,12 @@
                    and not (_tmp_lines[0] is search('^tmpfs ') and _tmp_lines[0] is search('nosuid') and _tmp_lines[0] is search('nodev')) else [])
              + (['a setuid program in /tmp ran as root'] if 'euid 0' in _tmp_lines else [])
              + (['a device file in /tmp opened'] if 'device opened' in _tmp_lines else [])
+             + (['a setuid program in /var/tmp ran as root']
+                if 'nosuid' in _var_tmp_wanted and 'euid 0' in _var_tmp_lines else [])
+             + (['a device file in /var/tmp opened']
+                if 'nodev' in _var_tmp_wanted and 'device opened' in _var_tmp_lines else [])
+             + (['a program in /var/tmp ran']
+                if 'noexec' in _var_tmp_wanted and 'program ran' in _var_tmp_lines else [])
              + ([('io_uring was not refused: ' ~ (_io_uring.stdout | from_json).io_uring)]
                 if (_io_uring.stdout | from_json).io_uring != 'EPERM' else [])
              + (['chrony has no selected source'] if _selected | length == 0 else [])
@@ -325,5 +349,5 @@
           OK: {{ _have_file | length }} refused modules stayed out (sockets: {{ _sockets.stdout }});
           boot options present, unsigned module {{ _unsigned.stdout.split(':')[0] }};
           {{ _proc_summary }};
-          /tmp {{ _tmp_lines[0] }}; io_uring refused; clock on {{ _selected | join(', ') }} (NTS);
+          /tmp {{ _tmp_lines[0] }}; /var/tmp {{ _var_tmp_lines[0] }}; io_uring refused; clock on {{ _selected | join(', ') }} (NTS);
           {{ _mac_line }}

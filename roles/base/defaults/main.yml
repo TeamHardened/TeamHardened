@@ -143,6 +143,18 @@ base_kernel_modules_allowed: []
 base_tmp_in_memory: true
 base_tmp_size: "50%"
 
+# §doc base.var-tmp-setting — /var/tmp without setuid, devices or programs
+# The options /var/tmp is mounted with, onto itself (a bind mount: the same
+# folder, on the same disk): any of nodev (device files there cannot be
+# opened), nosuid (setuid programs and file capabilities there give no
+# rights) and noexec (programs there cannot be run directly). A program
+# that must run something from /var/tmp fails with "Permission denied":
+# take noexec out of the list. An empty list leaves /var/tmp as the
+# distribution has it. A host whose /etc/fstab gives /var/tmp its own file
+# system keeps it, and a run warns about each option it lacks.
+# Learn: roles/base/README.md#vartmp-without-setuid-devices-or-programs
+base_var_tmp_options: [nodev, nosuid, noexec]
+
 # §doc base.kernel-cmdline-setting — The kernel's boot options
 # The kernel's boot options the playbook sets (vars/main.yml,
 # base_kernel_boot_options) that this host leaves out, by name, e.g.

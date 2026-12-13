@@ -60,9 +60,9 @@
 
 # Read now, not from the gathered facts: ansible.cfg keeps those for an hour,
 # so after a reboot they describe the mounts from before it.
-- name: Read how /proc and /tmp are mounted now
+- name: Read how /proc, /tmp and /var/tmp are mounted now
   ansible.builtin.command: findmnt --noheadings --output FSTYPE,OPTIONS --mountpoint {{ item }}
-  loop: [/proc, /tmp]
+  loop: [/proc, /tmp, /var/tmp]
   register: base_mounts_now
   changed_when: false
   failed_when: base_mounts_now.rc not in [0, 1]
@@ -72,6 +72,8 @@
   ansible.builtin.set_fact:
     base_proc_options_now: "{{ (base_mounts_now.results[0].stdout.split() + ['', ''])[1] }}"
     base_tmp_now: "{{ (base_mounts_now.results[1].stdout.split() + [''])[0] }}"
+    # Empty when /var/tmp is no mount of its own (a folder of /).
+    base_var_tmp_options_now: "{{ (base_mounts_now.results[2].stdout.split() + ['', ''])[1].split(',') | select | list }}"
 
 # Where the distribution's rootless runtime cannot start a container under
 # hidepid (base_proc_hidepid_on_compose_hosts: false, openSUSE Leap), a
@@ -309,3 +311,130 @@
       ansible.builtin.systemd_service:
         daemon_reload: true
       when: base_tmp_unit_file.stat.exists
+
+# =============================================================================
+# /var/tmp without setuid programs, device files or programs
+#
+# /var/tmp is the other folder every account can write to, and unlike /tmp
+# it stays on disk, so what an attacker leaves there survives a reboot. It
+# is mounted onto itself (a bind mount: the same folder, on the same disk,
+# with the same files) with the options of base_var_tmp_options:
+#   nodev   device files put here cannot be opened
+#   nosuid  setuid and setgid bits, and file capabilities, give no rights
+#   noexec  a program put here cannot be run directly
+# The options belong to the mount, not the disk, so no partition is needed.
+# noexec here but not on /tmp: installers run their scripts from /tmp,
+# while /var/tmp holds large files kept across reboots (Podman's image
+# copies). It still lets anyone run a script through an interpreter
+# (sh file), but a dropped program no longer runs as it is.
+#
+# It takes effect at once: under the mount is the same folder, so programs
+# with files open there keep them. /etc/fstab keeps it for the next boot.
+# A host whose /etc/fstab gives /var/tmp its own file system keeps it.
+# Skipped in a container (Molecule), whose mounts are the container engine's.
+# =============================================================================
+
+- name: Refuse unknown options for /var/tmp
+  ansible.builtin.assert:
+    that: base_var_tmp_options | difference(['nodev', 'nosuid', 'noexec']) | length == 0
+    fail_msg: >-
+      base_var_tmp_options takes only nodev, nosuid and noexec, not
+      {{ base_var_tmp_options | difference(['nodev', 'nosuid', 'noexec']) | join(', ') }}.
+    quiet: true
+
+# §doc base.var-tmp — /var/tmp without setuid, devices or programs
+- name: Mount /var/tmp onto itself without setuid, devices or programs
+  when: not (base_in_container | bool)
+  block:
+    # The playbook's own line is "/var/tmp /var/tmp none bind,..."; any other
+    # line is a file system of its own, set up by the installer or an admin.
+    - name: Find how /etc/fstab mounts /var/tmp
+      ansible.builtin.command: findmnt --fstab --noheadings --output SOURCE,FSTYPE,OPTIONS --mountpoint /var/tmp
+      register: base_var_tmp_fstab
+      changed_when: false
+      failed_when: base_var_tmp_fstab.rc not in [0, 1]
+      check_mode: false
+
+    - name: Note whether /var/tmp is the playbook's bind mount
+      ansible.builtin.set_fact:
+        base_var_tmp_ours: >-
+          {{ base_var_tmp_fstab.rc == 0
+             and base_var_tmp_fstab.stdout.split()[0] == '/var/tmp'
+             and 'bind' in base_var_tmp_fstab.stdout.split()[-1].split(',') }}
+
+    - name: Warn that /var/tmp from /etc/fstab lacks options
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️  /etc/fstab mounts /var/tmp itself ({{ base_var_tmp_fstab.stdout | trim }}),
+          so the playbook leaves it alone, but without {{ _missing | join(' and ') }}.
+          Add them to its options in /etc/fstab.
+      vars:
+        _missing: "{{ base_var_tmp_options | reject('in', base_var_tmp_fstab.stdout.split()[-1].split(',')) | list }}"
+      when:
+        - base_var_tmp_fstab.rc == 0
+        - not (base_var_tmp_ours | bool)
+        - _missing | length > 0
+
+    - name: Keep the bind mount of /var/tmp in /etc/fstab
+      ansible.posix.mount:
+        path: /var/tmp
+        src: /var/tmp
+        fstype: none
+        opts: "bind,{{ base_var_tmp_options | join(',') }}"
+        state: present
+      register: base_var_tmp_line
+      when:
+        - base_var_tmp_options | length > 0
+        - base_var_tmp_fstab.rc == 1 or (base_var_tmp_ours | bool)
+
+    # systemd makes its mount units from /etc/fstab, and warns until it
+    # reads the file again.
+    - name: Reload systemd for the changed /etc/fstab
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: base_var_tmp_line is changed
+
+    - name: Mount /var/tmp onto itself now
+      ansible.builtin.command: mount /var/tmp # noqa: command-instead-of-module
+      when:
+        - base_var_tmp_line is not skipped
+        - base_var_tmp_options_now | length == 0
+      changed_when: true
+
+    # A remount changes only the options it names, so each one is given
+    # either way (noexec or exec): leaving noexec out would not take it off.
+    - name: Apply the options to /var/tmp already mounted # noqa: command-instead-of-module
+      ansible.builtin.command: "mount -o remount,bind,{{ _flags | join(',') }} /var/tmp"
+      vars:
+        _flags:
+          - "{{ 'nodev' if 'nodev' in base_var_tmp_options else 'dev' }}"
+          - "{{ 'nosuid' if 'nosuid' in base_var_tmp_options else 'suid' }}"
+          - "{{ 'noexec' if 'noexec' in base_var_tmp_options else 'exec' }}"
+      when:
+        - base_var_tmp_options | length > 0
+        - base_var_tmp_ours | bool
+        - base_var_tmp_options_now | length > 0
+        - (['nodev', 'nosuid', 'noexec'] | select('in', base_var_tmp_options_now) | sort)
+          != (base_var_tmp_options | sort)
+      changed_when: true
+
+    - name: Remove the bind mount of /var/tmp
+      when:
+        - base_var_tmp_options | length == 0
+        - base_var_tmp_ours | bool
+      block:
+        - name: Remove the bind mount of /var/tmp from /etc/fstab
+          ansible.posix.mount:
+            path: /var/tmp
+            state: absent_from_fstab
+
+        - name: Reload systemd for the changed /etc/fstab
+          ansible.builtin.systemd_service:
+            daemon_reload: true
+
+        # Lazily: a program with files open there keeps them, and the folder
+        # under the mount is the same one.
+        - name: Unmount the bind mount of /var/tmp # noqa: command-instead-of-module
+          ansible.builtin.command: umount --lazy /var/tmp
+          when: base_var_tmp_options_now | length > 0
+          changed_when: true

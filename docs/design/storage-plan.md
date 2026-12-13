@@ -1,6 +1,6 @@
 # Storage: separate volumes for what can fill the disk
 
-**Status:** proposed (2026-12-13), not built. Decided so far: three layouts are offered as one setting, separate volumes are the default, and `/var/log/audit` gets a volume of its own in that default. `nosuid` on container storage is the admins' choice, off by default. The [open questions](#open-questions) need answers before building.
+**Status:** proposed (2026-12-13); step 1 built (the `/var/tmp` bind mount, as `base_var_tmp_options`). Decided so far: three layouts are offered as one setting, separate volumes are the default, and `/var/log/audit` gets a volume of its own in that default. `nosuid` on container storage is the admins' choice, off by default. The [open questions](#open-questions) need answers before building.
 
 ## The problem
 
@@ -39,7 +39,7 @@ A host that cannot have the layout asked for (no free space, a provider image no
 |---|---|---|
 | `/tmp` | tmpfs, `nodev,nosuid` (as built) | `noexec`: installers run scripts from it, and a file there runs through an interpreter anyway |
 | `/dev/shm` | `nodev,nosuid,noexec` (as built) | |
-| `/var/tmp` | `nodev,nosuid,noexec` | to test: Podman copies image layers through it, which needs no exec |
+| `/var/tmp` | `nodev,nosuid,noexec` (built) | to test: a builder's `RUN` step that runs a script from its build context, which Podman 6 lays over `/var/tmp` |
 | `/var/log`, `/var/log/audit` | `nodev,nosuid,noexec` | |
 | `/home` | `nodev,nosuid` | `noexec`: admins run their own scripts |
 | `/var` | `nodev,nosuid` | `noexec`: `/var/lib` holds programs that run (container layers, package scripts) |
@@ -159,7 +159,7 @@ The `cis` sizes, and whether `storage_root_gb` means the same there (where `/var
 
 ## Building it, in order
 
-1. `single`: the `/var/tmp` (and, under `cis`'s options, `/var/log`, `/home`) bind mounts in the base role's [mounts.yml](../../roles/base/tasks/mounts.yml). Useful on its own, and every other layout builds on it.
+1. `single`: the `/var/tmp` bind mount in the base role's [mounts.yml](../../roles/base/tasks/mounts.yml) (built, 2026-12-13: `base_var_tmp_options`, which `storage_layout` will set). The `/var/log` and `/home` bind mounts follow with `cis`. Useful on its own, and every other layout builds on it.
 2. The volumes in the base role, sources 1 to 3, with the audit move, `restorecon`, the growth rules and the alerts; tested in the Hyper-V lab with a template that leaves free space.
 3. The four installer recipes, then the launch role (Linode disks, Proxmox and vSphere disk growth), then Hetzner after open question 1.
 4. The `storage_containers_nosuid` option and its Molecule check, then `cis`, then the compliance results and waivers.
