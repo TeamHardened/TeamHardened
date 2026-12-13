@@ -25,6 +25,8 @@ base_essential_packages:
   - jq
   - bash-completion
   - libpwquality # PAM password quality library (provides pam_pwquality.so on RHEL 10)
+  - passwd # sets a password through PAM (renewals, and set-first-password: this
+  # family's chpasswd bypasses PAM and its history check); minimal images lack it
   - acl
 
 base_disable_services:

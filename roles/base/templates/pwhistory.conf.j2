@@ -12,6 +12,6 @@
 # How many earlier passwords are refused.
 remember = {{ password_policy_effective.history | int }}
 
-# Also when root sets the password (chpasswd in set-first-password), not only
-# when an admin changes their own.
+# Also when root sets the password (set-first-password), not only when an
+# admin changes their own.
 enforce_for_root

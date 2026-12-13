@@ -116,7 +116,8 @@
 
 # §doc base.pam-policy — Earlier passwords refused, lockout after wrong ones
 # Two modules join the password prompts' PAM stacks (sudo, the console, su,
-# passwd and chpasswd), each with its settings in its own file:
+# passwd, and chpasswd where it uses PAM: not on Rocky and AlmaLinux), each
+# with its settings in its own file:
 #   pam_pwhistory  a new password may not be an earlier one
 #                  (/etc/security/pwhistory.conf, templates/pwhistory.conf.j2)
 #   pam_faillock   wrong passwords lock the password for a while
