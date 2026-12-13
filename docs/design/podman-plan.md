@@ -176,7 +176,7 @@ Ported in Phase 3. Each needs a per-account view, because there's no single daem
 | `sbom_scan` | `docker ps` / Trivy on images | loop over project accounts; Trivy's `--image-src podman` per account |
 | `backup` | restarts `docker-project-*` | stop/start the account's units; back up named volumes with `podman volume export` |
 | `crowdsec` | reads container logs | journald per unit (Quadlet) or Podman's `k8s-file` logs under each home |
-| `monitoring_server` | own Compose stack on Docker | own account `ct-monitoring`; its self-scrape and egress rules move to owner match |
+| `monitoring_server` | own Compose stack on Docker | three projects, one account each, linked on loopback ([monitoring-podman-plan.md](monitoring-podman-plan.md)); its self-scrape and egress rules move to owner match |
 | `docker` update/rollback | `docker-update-rollback.sh` | `podman auto-update` (P2-b) or the existing script run per account (P2-a) |
 | `container_mode: kubernetes` | Docker CE's containerd | unchanged: keeps containerd; Podman not involved |
 
