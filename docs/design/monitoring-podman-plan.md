@@ -1,6 +1,6 @@
 # Plan: the monitoring server as rootless projects
 
-**Status:** proposed (2026-12-13), lab checks done the same day ([§7](#7-lab-checks-2026-12-13)). Not built. It carries out the `monitoring_server` row of [the Podman plan's Phase 3](podman-plan.md#48-everything-else-that-touches-docker), and replaces the Docker parts of [the monitoring plan](monitoring-plan.md) (M1–M5 still hold).
+**Status:** proposed (2026-12-13), lab checks done the same day ([§7](#7-lab-checks-2026-12-13)); placement on several hosts or a NAS, and the heartbeat, added the same day ([§3.7](#37-placement-several-hosts-or-a-nas), [§3.8](#38-the-heartbeat)). Not built. It carries out the `monitoring_server` row of [the Podman plan's Phase 3](podman-plan.md#48-everything-else-that-touches-docker), and replaces the Docker parts of [the monitoring plan](monitoring-plan.md) (M1–M5 still hold).
 
 ## 1. Why
 
@@ -28,6 +28,8 @@ The aim is to run the stack the way every other workload runs here: **as project
 | Images | pinned by digest in role vars; pulled by root | pinned by digest in the samples' Compose files; pulled by `ct-pull`, ID-checked, loaded into each account |
 | Updates and rollback | the role's handlers, on playbook runs | the projects updater (checks, backup, health-gated rollback) |
 | Web access | SSH tunnel to `127.0.0.1:3000` and `:9090` | the same; optionally Grafana behind the WAF, from its template (§3.5) |
+| Placement | all three on each `[monitoring_server]` host | each service on any monitoring host, or at an outside site such as a home NAS; on loopback wherever two share a host (§3.7) |
+| Is alerting alive? | nothing outside notices if it stops | a heartbeat to an outside check service, on by default (§3.8) |
 
 ## 3. Design
 
@@ -94,7 +96,7 @@ configs:
 - **Reaching it.** The override gives the consumer's services the host name `host-loopback`, so configuration is the same on both engines:
   - **Podman:** the service runs on `pasta` with one `-T` forward per linked port, as the WAF does, and `host-loopback` is `127.0.0.1`.
   - **Rootless Docker:** the account's daemon maps the host's loopback, as it does for the WAF, and `host-loopback` is `10.0.2.2`.
-- **What the playbook refuses:** a consumer service that has a Compose network of its own (pasta mode cannot join one), a linked port the consumer itself listens on, and a link to a project not on this host.
+- **What the playbook refuses:** a consumer service that has a Compose network of its own (pasta mode cannot join one), a linked port the consumer itself listens on, and a link to a project on another host that doesn't name that host (F6).
 - **A refused connection looks like a timeout** to the client inside the container: pasta accepts it there, and only its connection on the host is refused. `project-help` and the troubleshooting text must say so, or a missing `connects_to` looks like a slow service.
 
 **F3. Secrets from the inventory** (`secrets: [{name, value}]`). A secret whose value the deployment provides (from the vault), next to the generated ones. It is written by root with `no_log`, and rewritten when the value changes, unlike a generated secret. That's needed for Grafana's admin password (`vault_monitoring_grafana_admin_password`) and the scrape password. It also suits the samples that take an outside credential (Mattermost's SMTP password, for example) without `put-secret` by hand. **Extends:** [generated secrets](../../roles/projects/tasks/accounts.yml#L96 "§doc projects.secrets").
@@ -103,9 +105,24 @@ configs:
 
 **F5. Admins through an SSH tunnel** (`admin_ports: [3000]`). A loopback port that superusers may reach, as well as the linked accounts. An SSH tunnel's connection is made by the admin's own session process, so the guard admits the superusers' group (`-m owner --gid-owner <group> --suppl-groups`), and project-admins of the project when it has some. Without it, a guarded port would refuse the tunnel. Unguarded loopback ports (the default for a project that is not linked) are unchanged.
 
+**F6. Links to another host, over the VPN** (`connects_to: [{project, port, host}]`). F2 across hosts, for a provider project that runs on another inventory host.
+
+```yaml
+- name: monitoring-grafana
+  connects_to:
+    - { project: monitoring-prometheus, port: 9090, host: mon-cloud }
+```
+
+- **Loopback first.** A link whose provider runs on the same host is always F2, with or without `host:`. F6 is only for a provider elsewhere.
+- **Only over the VPN.** Both hosts must use the same VPN mode (WireGuard or Tailscale), and the link uses their VPN addresses. Without one the playbook refuses the link: the services' own passwords would be the only thing between the port and the internet, and they would travel in plain HTTP.
+- **The provider** publishes the port on its VPN address as well as on loopback. The firewall admits each linked consumer host's VPN address to it, and nothing else. This is `peer_ports` narrowed to the hosts that link to it.
+- **The consumer's** account gets the port in its `egress_ports`, with `dest:` set to the provider's VPN address. Rootless traffic to other hosts leaves as the account, as Prometheus' scrapes do.
+- **One name for both.** Each link adds the provider project's name as a host name in the consumer's services (Compose `extra_hosts`). It resolves to `host-loopback` for F2 and to the provider's VPN address for F6, so a configuration says `http://monitoring-prometheus:9090` wherever the provider runs, and moving it changes no file.
+- **The links follow the inventory.** A provider that moves away loses its VPN port and its rules on the next full run, as other rules do ([rule pruning](../../roles/firewall/README.md#rules-that-follow-the-configuration)).
+
 ### 3.3 What the monitoring_server role becomes
 
-It adds the three projects as **internal projects**, the way the bunkerweb role adds the WAF ([projects/tasks/waf.yml](../../roles/projects/tasks/waf.yml#L17 "§doc bw.project")). It keeps what only it knows: the targets, rules, passwords and the bridge. Nothing in the deployment's `projects` list is needed; `monitoring_enabled` and the `[monitoring_server]` group stay the only switches.
+It adds the three projects as **internal projects**, the way the bunkerweb role adds the WAF ([projects/tasks/waf.yml](../../roles/projects/tasks/waf.yml#L17 "§doc bw.project")). It keeps what only it knows: the targets, rules, passwords and the bridge. Nothing in the deployment's `projects` list is needed; `monitoring_enabled`, the `[monitoring_server]` group and where each service runs (§3.7) are the only switches. The table shows all three on one host. Split across hosts, a `connects_to` entry gains the provider's `host:` (F6).
 
 | Project | From | `configs` (F1) | `secrets` | `connects_to` (F2) | egress | published |
 |---|---|---|---|---|---|---|
@@ -155,6 +172,61 @@ Off by default, and every run warns while it's on: it puts the fleet's map behin
 
 Turning monitoring off removes the three internal projects, with data kept (F4), the bridge, its guard and the exporter's loopback guard. `monitoring_server_data_purge_enabled: true` names the three in `projects_purge_kept_data`.
 
+### 3.7 Placement: several hosts, or a NAS
+
+Each of the three services may run where it costs least: on any monitoring host, or at an **outside site**, a machine the playbook doesn't provision, such as a home NAS (Synology, QNAP) with its own container app. The rule throughout: **services in one place link on loopback**, and only a link between places crosses the VPN.
+
+**On provisioned hosts.** A `[monitoring_server]` host runs the services in its `monitoring_services` (host_vars; default `[prometheus, alertmanager, grafana]`, today's single server).
+
+- **Counts, checked across the deployment:** Prometheus at least once (two make the redundant pair the exporter role already allows), Alertmanager exactly once (two without clustering would send every alert twice), Grafana at most once.
+- **Links:** on the same host, F2 on loopback; on another host, F6 over the VPN. The role writes the `connects_to` entries from where each service runs. Placing services on different hosts without a VPN is refused.
+- **The alert bridge** runs beside Alertmanager and stays on loopback there (§3.4). The heartbeat (§3.8) runs beside the bridge.
+- **Who may scrape:** the exporters admit the hosts that run Prometheus, not every host in the group, plus outside sites that run it. That's narrower than today's rule.
+- **Moving a service:** change `monitoring_services` and run. The old host removes its project with data kept (F4), and the new one starts empty. To bring its history along, restore the account's volumes there first (the [backup role](../../roles/backup/README.md)'s restore, or the engine's volume export).
+
+**At an outside site.** A deployment lists the sites it has:
+
+```yaml
+monitoring_outside_sites:
+  - name: home-nas
+    vpn_address: 100.101.102.103     # the NAS on the tailnet, or a WireGuard peer
+    services: [prometheus, grafana]  # any of the three
+    alert_bridge_host: mon1          # a provisioned host, if Alertmanager runs here
+```
+
+- **The bundle.** For each site the role writes a bundle on the control node, in the deployment directory under `.monitoring-sites/<site>/`, git-ignored and 0700. It holds one Compose project that `include:`s the chosen samples, the rendered configuration (each file checked as F1 checks it, in the verified image with no network, on a provisioned monitoring host: the control node may have no engine), the secrets as files, and a `README.txt` with the steps below. The run reports that the bundle changed and that it holds plaintext secrets for the NAS only.
+- **Loopback on the NAS too.** Services in one bundle share a Compose network with `internal: true`, so they reach each other with no route out and nothing open on the LAN. Only a port another place needs is published, on the NAS's VPN address.
+- **Alerts.** Alertmanager at a site sends to the alert bridge on `alert_bridge_host` over the VPN. That bridge then also listens on its VPN address and admits the site's address only, and the token stays. Alerts still leave through `host-alert`, and the NAS holds no mail credentials.
+- **The network.** The site needs a VPN address: the vendors' Tailscale packages join the tailnet, or the WireGuard role adds the site as an outside peer, as it does `wireguard_admin_peers`. TLS mode is refused for a site: a home address changes, and the exporters' rules name addresses.
+- **What carries over:** the samples' container hardening (read-only root, `cap_drop: [ALL]`, no new privileges, a non-root user, limits, health checks) and the pinned digests. **What doesn't:** an account and ID range per service, owner rules, the updater's health-gated rollback, and every host measure, since the NAS runs a root Docker daemon on firmware the playbook doesn't harden. The NAS holds the scrape password for every host (when it runs Prometheus) and the fleet map. The example tells people to keep its admin interface off the internet, to apply firmware updates promptly, and to prefer the hardened VM when the NAS can run one.
+
+**A hardened VM on the NAS** is a provisioned host like any other (Synology VMM and QNAP Virtualization Station run them on most x86 models), with the full design on it. That is the recommended form; the bundle is for NAS models without VM support or the memory for one.
+
+**Upgrade and recovery, by placement:**
+
+| | Provisioned host (cloud, or a VM on the NAS) | Outside site (the NAS's containers) |
+|---|---|---|
+| Image upgrade | a playbook update changes a digest; the updater applies it, checks health and rolls back on failure | the next run renders a new bundle and keeps the last one as `<site>.previous`; copy it to the NAS, then `docker compose pull && docker compose up -d --wait` |
+| Rollback | automatic (the updater) | `docker compose up -d --wait` in the previous bundle |
+| Configuration change | applied on the run, checked first (F1) | a new bundle, checked before it is written |
+| Losing the machine | rebuild it (`launch.yml`, or the VM from a golden image), run the playbook, restore the data volumes from restic | render the bundle again on any NAS or Docker machine; restore the volumes from the NAS's own backup |
+| Losing the data | Prometheus' history starts again; dashboards and data sources come back provisioned; hand-made dashboards and silences come from the backup | the same |
+
+**Restic storage on the NAS** (`samples/rest-server-backup`) runs in either form: a project in the hardened VM, or the plain Compose sample on the NAS. Append-only holds either way. Two things change with it at home:
+
+- **One box, two jobs.** With monitoring beside it, one taken-over or dead NAS hits both. In the VM form the two run as separate accounts; two VMs separate them further, if the NAS has the memory.
+- **A second copy.** The NAS's read-only snapshots of the repository share protect against the pruner's key, which can delete what it opens. A copy away from home (the NAS's cloud sync of the repository share, which holds only ciphertext, or `restic copy`) protects against losing the house. The example walks through restoring a cloud host from that copy with the NAS gone, using the restic password kept in the vault.
+
+### 3.8 The heartbeat
+
+Alerting can't report its own failure: a dead monitoring host, a NAS that's offline, a stuck mail queue and a broken bridge all look like silence. **An outside check service** notices silence: the deployment pings it every few minutes, and it tells you on its own channel (its email, an app, a text) when the pings stop. It's **on by default, wherever monitoring runs** (D6).
+
+- **What a ping proves.** Each Prometheus fires the always-on `Watchdog` alert, and Alertmanager routes it to the bridge every 5 minutes. The bridge raises no alert for it: it records the time of the last Watchdog per Prometheus. A timer beside the bridge (`monitoring-heartbeat.timer`, every 5 minutes) pings only when every Prometheus' Watchdog is under 10 minutes old and the mail relay holds no alert deferred for over an hour. So one ping covers Prometheus, the rules, Alertmanager, the bridge and the mail queue, and with an outside site, the VPN between them.
+- **The URL is a secret** (`vault_monitoring_heartbeat_url`): anyone holding it can send pings that hide an outage. With monitoring on, the first-run prompts ask for it; a later run without it fails, saying where to get one and how to turn the heartbeat off. `monitoring_heartbeat_enabled: false` turns it off, with a warning on every run.
+- **The way out.** The ping runs as its own system account. Its egress rule comes from the URL, as the webhook targets' rules do ([webhook egress](../../roles/firewall/tasks/egress.yml#L430 "§doc firewall.egress-webhook")). It sends a bare request: no fleet data leaves.
+- **Where the check runs.** It must not depend on anything it watches: not on a monitored host, not on the NAS, and its notices must not go through our mail relay. A hosted service such as [Healthchecks.io 🡽](https://healthchecks.io/) (open source, with a free tier) fits, or a self-hosted one at a different provider. The README tells people to set its period to 5 minutes and its grace time to 10.
+- **What it replaces:** the monitoring README's trade-off "Alert delivery cannot report its own failure", and the note in the stack's rules ([stack.yml.j2](../../roles/monitoring_server/templates/rules/stack.yml.j2)).
+
 ## 4. What it removes
 
 - **The root Docker daemon** on monitoring servers, and with it the root socket, Docker's iptables rules and the `DOCKER-USER` block there. It leaves only Kubernetes nodes and `docker_root` hosts.
@@ -172,6 +244,9 @@ Turning monitoring off removes the three internal projects, with data kept (F4),
 | A local account reading metrics or silencing alerts | needs the web password (container addresses are reachable by everyone) | needs the password **and** to be a linked account, root or a superuser (F5) |
 | A local account faking an alert | needs the token; the bridge admits Alertmanager's address only | needs the token; the bridge admits Alertmanager's account only |
 | A bad update or configuration | configuration validated; images change only with the playbook | the same, plus the updater's health-gated rollback |
+| Alerting stops silently (a dead host, a stuck mail queue, a NAS offline) | nothing notices | the outside check service misses the heartbeat and tells you on its own channel (§3.8) |
+| A service on another host is reached | — | only over the VPN, from the linked hosts' VPN addresses, and with the web password (F6) |
+| The NAS (an outside site) is taken over | — | its services and their secrets, the scrape password included (§3.7); never the alert bridge or mail credentials |
 
 ## 6. Decisions to make
 
@@ -179,6 +254,8 @@ Turning monitoring off removes the three internal projects, with data kept (F4),
 - **D2. Grafana behind the WAF: allowed, and from where?** Proposed: allowed, off by default, with a warning on every run. A monitoring server usually serves no public site, so the WAF would open 80/443 to the internet for Grafana alone. **A generic WAF option would narrow that:** `bunkerweb_interfaces: [tailscale0]`, the WAF's public ports opened on those interfaces only, like `public_ports[].interfaces`. That puts Grafana on the VPN, behind the WAF, and suits any internal site. Without it, Grafana's login page faces the internet, with the WAF's rate limit and Grafana's password in front.
 - **D3. Generated secrets shared between projects?** F3 handles `web_password` as an inventory secret the role generates. A generic "shared secret" between projects would be neater, but nothing else needs it yet. Proposed: not now.
 - **D4. Keep data on removal (F4) for every project?** Proposed: off by default, as now. The README already tells people to export first, and a kept home keeps a locked account and its ID range.
+- **D5. Split across hosts, per service or as a whole stack?** Decided (2026-12-13): **per service**, so a deployment can put each one where it's cheapest, a home NAS included. Services that share a host or a NAS still link on loopback or a network with no route out; only a link between places uses the VPN (F6, §3.7).
+- **D6. The heartbeat: a setting, or on by default?** Decided (2026-12-13): **on by default, wherever monitoring runs**. Only an outside check notices that alerting has stopped, and a single monitoring host has the same blind spot as a NAS (§3.8).
 
 ## 7. Lab checks (2026-12-13)
 
@@ -224,12 +301,22 @@ Also seen: a `restorecon -R` over a project account's home relabels Podman's ima
 ## 8. Phases
 
 0. ~~**First, the hidepid blocker** (§7)~~ Done 2026-12-13: crun for rootless Docker, `/proc` open on Leap Compose hosts until runc can do without it.
-1. **Generic features, F1–F5,** in the projects role, each with a Molecule assertion in the `podman` scenario and the rootless Docker one. Each is a plain project feature with its own CHANGELOG entry and a section in the projects README.
+1. **Generic features, F1–F6,** in the projects role, each with a Molecule assertion in the `podman` scenario and the rootless Docker one. Each is a plain project feature with its own CHANGELOG entry and a section in the projects README. F6 needs two hosts on a VPN, so Molecule checks only its rules and refusals; the link itself is checked in the lab (phase 4).
 2. **The three samples,** with READMEs and templates, run as ordinary projects in a Molecule scenario (like `first_site`).
-3. **The monitoring_server role as a provider of internal projects,** the bridge and self-scrape on loopback, and `docker_rootful` without its monitoring clause. The `monitoring_server` Molecule scenario moves from Docker-in-Docker to the Podman scenario's systemd containers and keeps its checks: healthy services, every target scraped, an alert to email and chat, removal with data kept.
-4. **Lab runs** of the built roles on the four distributions, then the docs:
-   - The monitoring_server README rewritten. Its "Docker, not Podman" trade-off goes.
+3. **The monitoring_server role as a provider of internal projects,** the bridge and self-scrape on loopback, and `docker_rootful` without its monitoring clause. The `monitoring_server` Molecule scenario moves from Docker-in-Docker to the Podman scenario's systemd containers and keeps its checks: healthy services, every target scraped, an alert to email and chat, removal with data kept. Then, in the same role:
+   - Placement per service and the count checks (§3.7), with Molecule assertions for the refusals.
+   - The outside-site bundle, rendered and checked in Molecule, and run there with `docker compose`.
+   - The heartbeat (§3.8): the Watchdog route, the bridge's record, the timer and its egress rule, the first-run prompt. Molecule pings a local stand-in.
+4. **Lab runs** of the built roles on the four distributions:
+   - All three services on one host, on each distribution.
+   - Split across two lab VMs over the VPN: Grafana on one, Prometheus and Alertmanager on the other.
+   - An outside site: a lab VM the playbook doesn't provision, with Docker CE and Tailscale, standing in for the NAS. The bundle's upgrade and rollback steps, and a restore of its volumes.
+   - The heartbeat against a real check service: a ping every 5 minutes, then silence when Prometheus stops, the bridge stops, and the mail queue sticks.
+   - Before the example calls itself tested, one run on a real Synology or QNAP (the user's, if they have one).
+5. **The docs:**
+   - The monitoring_server README rewritten. Its "Docker, not Podman" and "Alert delivery cannot report its own failure" trade-offs go.
    - The projects README: the new fields, and the monitoring server line under Trade-offs removed.
+   - **A worked example, `docs/examples/home-nas.md`:** monitoring and restic storage on a home NAS, in both forms (a hardened VM, or the NAS's containers). It covers the VPN, the bundle, the heartbeat, NAS snapshots and the copy away from home, and the upgrade and recovery steps of §3.7, including restoring a cloud host with the NAS gone.
    - CLAUDE.md's docker role line, without the monitoring server.
    - A CHANGELOG entry, and [podman-plan.md](podman-plan.md) §4.8 marked done.
 
@@ -239,4 +326,7 @@ Also seen: a `restorecon -R` over a project account's home relabels Podman's ima
 - **Host networking for the three.** Each would see every loopback service on the host, which the projects role refuses for good reason.
 - **Prometheus scraping the exporters of other hosts through `host-loopback`.** Its traffic to other hosts already leaves as its account, which the egress rule can name. Only this host's exporter needs loopback.
 - **Translating the stack to Quadlet units.** The projects role runs Compose files on both engines, and the samples should run with `docker compose` elsewhere.
+- **Links between hosts without a VPN** (TLS and the web password only). The VPN already carries the scrapes on a VPN deployment, and an outside site usually sits behind NAT with a changing address that a firewall rule can't name.
+- **Alertmanager mailing from an outside site itself** (its own `email_configs`). That would be a second mail path with mail credentials on the NAS, and alerts that skip `host-alert`'s record. Alerts from an outside site go through a bridge on a provisioned host.
+- **The playbook managing the NAS over SSH.** DSM and QTS are not supported targets: neither promises the Python Ansible needs, and firmware updates replace what a role would change. The bundle needs only Compose on the NAS.
 - **Leaving the role's own Compose stack and only switching its engine.** It would keep the role's second copy of the projects machinery (images, updates, accounts, health), which is what makes it the odd one out.
