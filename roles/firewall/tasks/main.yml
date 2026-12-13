@@ -163,6 +163,36 @@
     state: present
   when: ansible_facts.os_family == 'Suse'
 
+# §doc firewall.sysctl — Kernel settings left to the base role
+# UFW applies a file of kernel settings of its own (IPT_SYSCTL in
+# /etc/default/ufw, /etc/ufw/sysctl.conf) every time it starts or
+# reloads: at boot after systemd has applied the base role's
+# /etc/sysctl.d/99-hardening.conf, and at every `ufw reload` of a run. The
+# file the packages ship turns SYN cookies off (tcp_syncookies=0: a flood of
+# half-open connections then fills the queue and new connections, SSH
+# included, are refused) and stops the logging of impossible source
+# addresses (log_martians=0), silently undoing those two settings of the
+# base role. Emptying IPT_SYSCTL leaves every kernel setting to the base
+# role, the one place they are set and explained. The packages keep the
+# edited file across updates (a configuration file: a new version arrives
+# beside it as .dpkg-dist or .rpmnew).
+- name: Stop UFW from changing kernel settings
+  ansible.builtin.lineinfile:
+    path: /etc/default/ufw
+    regexp: '^\s*#?\s*IPT_SYSCTL='
+    line: "IPT_SYSCTL="
+    owner: root
+    group: root
+    mode: "0644"
+  register: firewall_ufw_sysctl
+
+# Puts back what UFW's file changed in the running kernel, now rather than
+# at the next boot.
+- name: Apply the base role's kernel settings again
+  ansible.builtin.command: sysctl --system
+  changed_when: true
+  when: firewall_ufw_sysctl is changed
+
 # The base role made sure the running kernel can load UFW's rules (on Rocky
 # and AlmaLinux cloud images it may reboot for it); checked again here for a
 # run without the base role.
