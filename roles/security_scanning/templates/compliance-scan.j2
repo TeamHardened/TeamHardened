@@ -12,7 +12,10 @@
 #                     run: every failing check, once);
 #   lynis:            the hardening index is lower than last time, or a
 #                     warning appears that was not there;
-#   any scan:         the scanner cannot run or ends with an error.
+#   any scan:         the scanner cannot run, ends with an error, or checks
+#                     nothing (content for another system, a profile or
+#                     waivers that leave no check: a clean result would
+#                     mean nothing).
 # A check that keeps failing is not raised again each month: it was raised
 # once, and the report lists it every time. A check that passes again is
 # named in the scan's log line.
@@ -90,8 +93,9 @@ def alert(subject, advice, lines, report_path, severity='warning'):
 def fail_to_run(scan, why, report_path=None):
     log(f'{scan}: could not run: {why}')
     alert(f'Compliance scan "{scan}" could not run on {HOST}',
-          f'The monthly {scan} compliance scan on {HOST} did not finish, so '
-          'nothing was measured this month. Run it by hand to see why:\n'
+          f'The monthly {scan} compliance scan on {HOST} measured nothing this '
+          'month: it did not finish, or found nothing to check. Run it by hand '
+          'to see why:\n'
           f'  sudo systemctl start security-scan-{scan}.service\n'
           '  sudo tail -50 /var/log/compliance-scan.log',
           [why], report_path, severity='err')
@@ -132,6 +136,12 @@ def save_state(scan, state):
 def compare_failures(scan, label, failed, total, reports, advice):
     """failed: {check id: title}. Alert on the ones that did not fail last
     time; remember this run's."""
+    # Every check skipped or not applicable is no measurement: say so,
+    # rather than log a clean result.
+    if total == 0:
+        fail_to_run(scan, f'{label} checked nothing: every check was skipped or '
+                    'did not apply to this host (content for another system, or '
+                    'waivers that switch every check off).', reports[0])
     previous = load_state(scan)
     before = set((previous or {}).get('failed', []))
     new = sorted(set(failed) - before)
