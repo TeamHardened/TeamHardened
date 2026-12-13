@@ -121,6 +121,45 @@
   changed_when: true
   when: _projects_stale_accounts | length > 0 or _projects_stale_units | length > 0
 
+# A removed project's checkout (projects_dir/<name>) and its git data
+# (projects_git_dir/<name>, project_repos.yml) go too. Left behind, they
+# would keep a copy of its files (and of any secret ever committed) on the
+# host, and adding a project of that name again would fail: git refuses to
+# clone into a directory that exists. Only directories this role made are
+# considered: one whose project service it removed this run, or one with
+# git data in projects_git_dir, which nothing else writes.
+- name: Find the project directories and git data on the host
+  ansible.builtin.find:
+    paths: ["{{ projects_dir }}", "{{ projects_git_dir }}"]
+    file_type: directory
+    recurse: false
+  register: _projects_dirs
+
+- name: Remove the checkouts and git data of removed projects
+  # The locked files (lock.yml) are immutable, which stops even root from
+  # deleting them, so their flag is cleared first. --one-file-system: a
+  # mount inside the checkout is never followed.
+  ansible.builtin.shell: |
+    set -eu
+    d={{ item | quote }}
+    find "$d" -xdev -type f -exec chattr -i -- {} + 2>/dev/null || true
+    rm -rf --one-file-system -- "$d"
+  args:
+    chdir: /
+  changed_when: true
+  loop: >-
+    {{ _projects_dirs.files | map(attribute='path')
+       | select('regex', '^(' ~ _parents ~ ')/(' ~ _names ~ ')$') | list }}
+  vars:
+    _parents: "{{ projects_dir | regex_escape }}|{{ projects_git_dir | regex_escape }}"
+    _names: "{{ _removed | map('regex_escape') | join('|') if _removed else '$^' }}"
+    _configured: "{{ (host_projects + projects_running) | map(attribute='name') | list }}"
+    _removed: >-
+      {{ (_projects_stale_units | map('regex_replace', '^project-(.*)\.service$', '\1') | list
+          + _projects_dirs.files | map(attribute='path')
+            | select('match', (projects_git_dir | regex_escape) ~ '/') | map('basename') | list)
+         | unique | reject('in', _configured) | list }}
+
 # The WAF's rendered settings and secrets (bunkerweb role) once the WAF is
 # switched off, or has no site left to serve. Its account, volumes and unit
 # go with the steps above.

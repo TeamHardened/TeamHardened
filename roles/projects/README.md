@@ -356,7 +356,7 @@ Put a registry credentials file (the format `podman login --authfile` and `docke
 
 ### Removing a project
 
-Removing an entry from `projects` and running the playbook stops the project and deletes its accounts **with their homes**: image store, named volumes and secrets. Export what you want to keep first: on Podman `sudo -u ct-<project> podman volume export <volume> > backup.tar`; on either engine, the application's own backup (a database dump), or the [backup](../backup/README.md) role's snapshots.
+Removing an entry from `projects` and running the playbook stops the project and deletes its accounts **with their homes** (image store, named volumes and secrets), and its checkout and git data. Export what you want to keep first: on Podman `sudo -u ct-<project> podman volume export <volume> > backup.tar`; on either engine, the application's own backup (a database dump), or the [backup](../backup/README.md) role's snapshots.
 
 ### Changing a host's engine
 
