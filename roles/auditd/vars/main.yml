@@ -26,14 +26,23 @@ auditd_conf_weakening_keys:
 # The size in MiB of the filesystem that holds /var/log/audit, as df
 # reported it (tasks/configure.yml; 0 when unknown).
 auditd_log_fs_mib: >-
-  {{ ((_auditd_log_fs.stdout_lines | default([]) | last | default('')) | trim) | int }}
+  {{ ((_auditd_log_fs.stdout_lines | default([]) | last | default('0')).split() + ['0'])[0] | int }}
 
-# How many files of max_log_file MiB fit in auditd_disk_share_percent of it
+# Whether /var/log/audit is a file system of its own (df's mount point).
+auditd_log_fs_own: >-
+  {{ ((_auditd_log_fs.stdout_lines | default([]) | last | default('')).split() or [''])[-1] == '/var/log/audit' }}
+
+# auditd_disk_share_percent, with auto worked out.
+auditd_disk_share_effective: >-
+  {{ auditd_disk_share_percent | int if auditd_disk_share_percent != 'auto'
+     else (80 if auditd_log_fs_own | bool else 20) }}
+
+# How many files of max_log_file MiB fit in auditd_disk_share_effective of it
 # (at least 2, auditd's minimum; 999 when the size is unknown).
 auditd_num_logs_fit: >-
   {%- set max_log_file = (auditd_conf_defaults | combine(auditd_conf | default({}))).max_log_file | int -%}
   {{ 999 if auditd_log_fs_mib | int == 0 else
-     [(auditd_log_fs_mib | int * auditd_disk_share_percent | float / 100 / max_log_file) | int, 2] | max }}
+     [(auditd_log_fs_mib | int * auditd_disk_share_effective | float / 100 / max_log_file) | int, 2] | max }}
 
 # The values written to auditd.conf: the playbook's defaults, num_logs
 # lowered to what fits the disk, with the deployment's auditd_conf over them.

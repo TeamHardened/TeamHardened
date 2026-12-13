@@ -1,6 +1,6 @@
 # Storage: separate volumes for what can fill the disk
 
-**Status:** proposed (2026-12-13); step 1 built (the `/var/tmp` bind mount, as `base_var_tmp_options`). Decided so far: three layouts are offered as one setting, separate volumes are the default, and `/var/log/audit` gets a volume of its own in that default. `nosuid` on container storage is the admins' choice, off by default. The [open questions](#open-questions) need answers before building.
+**Status:** proposed (2026-12-13); steps 1 and 2 built (the `/var/tmp` bind mount; the volumes in the base role, tested on loop devices, not yet on the lab's VMs). Decided so far: three layouts are offered as one setting, separate volumes are the default, and `/var/log/audit` gets a volume of its own in that default. `nosuid` on container storage is the admins' choice, off by default. The [open questions](#open-questions) need answers before building.
 
 ## The problem
 
@@ -77,31 +77,31 @@ The base role creates the volumes, so they exist before the auditd and projects 
 | Volume | Mounted at | Size (default) | Why this size |
 |---|---|---|---|
 | `audit` | `/var/log/audit` | 5 GiB | auditd's default history is 3.7 GiB (75 files of 50 MiB); the rest leaves room above `space_left` and `admin_space_left` |
-| `containers` | Compose hosts: `/var/lib/project-accounts`; `docker_root` and the monitoring server: `/var/lib/docker`; Kubernetes nodes: `/var/lib/containerd` | 80% of what is free after `audit` | the rest is the reserve (below) |
+| `containers` | Compose hosts: `/var/lib/project-accounts`; `docker_root`: `/var/lib/docker`; Kubernetes nodes: `/var/lib/containerd`. The monitoring server's root Docker daemon keeps `/var/lib/docker` on `/`. | `auto`: what is left after `audit` and the reserve | grows by itself on the next run once the disk is larger |
 
-Sizes are settings, in `storage_volumes`, in LVM's own units (`5G`, `80%FREE`). The volumes are ext4 on every distribution: ext4 can still shrink unmounted if a size was badly chosen, XFS never.
+Sizes are settings, `storage_audit_size` and `storage_containers_size`, in binary units (`5G`; `auto` for the containers). The volumes are ext4 on every distribution: ext4 can still shrink unmounted if a size was badly chosen, XFS never.
 
 **The reserve.** `storage_reserve_percent` (default 20) of the volume group stays unallocated. It is what a volume grows into without new hardware, and what the audit volume can always take, whatever the others have used.
 
 **Too little space.** If the free space is smaller than the audit volume plus `storage_containers_min_gb` (default 10), the container storage stays on root and only the audit volume is made. If it is smaller than the audit volume alone, the host runs `single`. Each case warns on every run.
 
-**When the audit history has its own volume,** `auditd_disk_share_percent` no longer needs to leave room for everything else on the disk. Its default becomes 80% when `/var/log/audit` is its own file system, and stays 20% otherwise.
+**When the audit history has its own volume,** `auditd_disk_share_percent` no longer needs to leave room for everything else on the disk. Its default is `auto`: 80% when `/var/log/audit` is its own file system, 20% otherwise.
 
 **SELinux.** A new mount point starts without the labels the old folder had: the role runs `restorecon -R` on each one after mounting it (`/var/log/audit` must be `auditd_log_t`, or auditd cannot write).
 
 ### Moving what is already there
 
-The first run after the image was built finds data in `/var/log/audit` (the build's own records). The role stops auditd (through `auditctl --signal stop` or `service auditd stop`, because on Rocky systemd refuses to stop it), copies the files to the new volume with their owners, modes and labels, mounts it, and starts auditd again. The time auditd is stopped is itself recorded in the journal.
+The first run after the image was built finds data in `/var/log/audit` (the build's own records). The role stops auditd (through `auditctl --signal stop`, because systemd refuses to stop it), copies the files to the new volume with their owners, modes and labels, mounts it, and starts auditd again. The time auditd is stopped is itself recorded in the journal.
 
-The container storage is empty on a first run: base runs before projects. A host whose layout changes later, with projects running, is not migrated by the role. It refuses, and the message gives the steps (stop the projects, move the folder, run again): moving a running project's storage is not something to do unattended.
+The container storage is empty on a first run: base runs before projects. A host where the container folder already holds data on `/` (its layout changed later, or it gained free space after its projects started) is not migrated by the role. It keeps the folder on `/` and warns on every run with the steps (stop the projects, move the folder aside, run again, copy the data back): moving a running project's storage is not something to do unattended, and a warning, unlike a refusal, does not stop the rest of the run.
 
 ### Growing a volume
 
 Every volume can grow while mounted: `community.general.lvol` with `resizefs: true` grows ext4 in place.
 
-- **By a setting.** An admin raises the size in `storage_volumes` and runs the playbook. A size smaller than the volume is refused with the volume's current size: the role never shrinks.
-- **By the alert.** `alert_disk_paths` gains every volume's mount point. When one passes `alert_disk_threshold_percent`, the email names the setting to raise and how much of the reserve is left.
-- **By the host itself, if chosen.** `storage_autogrow: false` by default. When true, a timer grows a volume that passes the threshold by 10%, never past its `max` in `storage_volumes`, and never into the part of the reserve kept for the audit volume (the audit volume's own size again). Each growth raises an alert. Off by default because a project that grows its volume without limit is what separate volumes exist to prevent.
+- **By a setting** (built). An admin raises `storage_audit_size` or `storage_containers_size` and runs the playbook. A size smaller than the volume stops the run with the volume's current size: the role never shrinks. At `auto`, the container volume grows on the next run once the volume group has more space.
+- **By the alert** (built). The disk space alert watches the container folder as well as `alert_disk_paths`. When a volume passes `alert_disk_threshold_percent`, the email names the setting to raise and how much the volume group has free.
+- **By the host itself, if chosen** (not built). `storage_autogrow: false` by default. When true, a timer grows a volume that passes the threshold by 10%, never past a maximum per volume, and never into the part of the reserve kept for the audit volume (the audit volume's own size again). Each growth raises an alert. Off by default because a project that grows its volume without limit is what separate volumes exist to prevent.
 - **When the reserve is gone,** the disk itself grows on the provider's side (a larger Hetzner Volume or virtual disk while the host runs; a larger Linode disk while it is powered off). The next run's `pvresize` (`community.general.lvg` with `pvresize: true`) makes the new space usable, while mounted.
 
 ### Container storage and nosuid
@@ -124,18 +124,24 @@ Which CIS 1.1 partition checks each layout meets is to be measured with the Open
 
 ## Settings
 
+Built, in [roles/common/defaults/main/storage.yml](../../roles/common/defaults/main/storage.yml):
+
 ```yaml
-storage_layout: volumes          # single | volumes | cis
-storage_root_gb: 20              # root's size wherever the playbook sets it
-storage_disk: ""                 # a whole disk for the volumes (the launch role fills it)
-storage_reserve_percent: 20      # of the volume group, left unallocated
+storage_layout: volumes          # single | volumes (cis to come)
+storage_disk: ""                 # a whole disk for the volumes (the launch role will fill it)
+storage_audit_size: 5G           # grows when raised, never shrinks
+storage_containers_size: auto    # what is left after audit and the reserve, or a size
+storage_reserve_percent: 20      # of the volumes' space, left unallocated
 storage_containers_min_gb: 10    # smaller than this, container storage stays on root
-storage_autogrow: false
-storage_containers_nosuid: false  # only after checking your own images
-storage_volumes:                 # grow only; sizes in LVM units
-  audit: { size: 5G, max: 20G }
-  containers: { size: 80%FREE, max: "" }
-  # cis adds: var, var_tmp, var_log, home
+```
+
+To come:
+
+```yaml
+storage_root_gb: 20              # root's size wherever the playbook sets it
+storage_autogrow: false          # with a maximum per volume
+storage_containers_nosuid: false # only after checking your own images
+# cis: sizes for var, var_tmp, var_log, home
 ```
 
 The `cis` sizes, and whether `storage_root_gb` means the same there (where `/var` leaves root much smaller), are open question 3.
@@ -155,12 +161,12 @@ The `cis` sizes, and whether `storage_root_gb` means the same there (where `/var
 2. **Linode.** Does `linode.cloud.instance` create the instance with an explicit list of disks and a configuration profile, or does the launch role need separate calls for the disks?
 3. **`cis` sizes.** Fixed sizes per volume, or shares of the disk? The second suits every disk size but makes a template's layout depend on the disk it was built on.
 4. **Debian's `guided_size` and Ubuntu's sizing policy.** Do they leave the free space in the volume group as described? To verify on the Hyper-V lab before writing the recipes around them.
-5. **Changing layout later.** Is refusing with the steps enough, or should a run with the projects stopped by hand move the container storage itself?
+5. ~~**Changing layout later.**~~ Decided: the run warns with the steps and keeps the folder on `/` ([Moving what is already there](#moving-what-is-already-there)).
 
 ## Building it, in order
 
 1. `single`: the `/var/tmp` bind mount in the base role's [mounts.yml](../../roles/base/tasks/mounts.yml) (built, 2026-12-13: `base_var_tmp_options`, which `storage_layout` will set). The `/var/log` and `/home` bind mounts follow with `cis`. Useful on its own, and every other layout builds on it.
-2. The volumes in the base role, sources 1 to 3, with the audit move, `restorecon`, the growth rules and the alerts; tested in the Hyper-V lab with a template that leaves free space.
+2. The volumes in the base role ([storage.yml](../../roles/base/tasks/storage.yml), planned by [storage-probe.py](../../roles/base/files/storage-probe.py)), sources 1 to 3, with the audit move, `restorecon`, growth by setting and the alerts (built, 2026-12-13). Tested on loop devices in a privileged container: an LVM root with free extents, the same disk grown by 10 GB (GPT backup moved, a partition added, the container volume grown while mounted), a root not on LVM, and a named disk refused while it held a file system; each second run changed nothing. Still to test in the Hyper-V lab, with a template that leaves free space, and with SELinux enforcing.
 3. The four installer recipes, then the launch role (Linode disks, Proxmox and vSphere disk growth), then Hetzner after open question 1.
 4. The `storage_containers_nosuid` option and its Molecule check, then `cis`, then the compliance results and waivers.
 5. The base role's README: what each layout protects against and what it costs, linked to the code section by section.

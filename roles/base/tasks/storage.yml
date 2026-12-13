@@ -1,0 +1,132 @@
+---
+# =============================================================================
+# Separate volumes for what can fill the disk (storage_layout: volumes)
+#
+# One file system for everything means one full disk stops everything: a
+# project that fills its storage, or a flood of audit records, leaves
+# syslog-ng, auditd and Postfix nowhere to write, and an attacker who can
+# fill the disk can stop auditd from recording what they do next. So the
+# audit history (/var/log/audit) and the container storage each get an LVM
+# volume of their own, ext4 (which, unlike XFS, can still shrink while
+# unmounted, if a size was badly chosen), mounted with:
+#   audit       nodev,nosuid,noexec   nothing there is a program or a device
+#   containers  nodev                 every container's programs run from it
+#
+# storage-probe.py (files/) reads the disks and decides; these tasks only
+# carry out its plan. The space comes from what the host was built with,
+# never from shrinking a file system (XFS cannot shrink, and ext4 only
+# unmounted). A volume grows while mounted when its setting is raised, or
+# (containers: auto) when the disk grows; it never shrinks. A host without
+# free space keeps one file system and warns on every run, never stops.
+# Skipped in a container (Molecule), which has no disks of its own.
+# =============================================================================
+
+- name: Refuse an unknown storage layout
+  ansible.builtin.assert:
+    that:
+      - storage_layout in ['single', 'volumes']
+      - storage_reserve_percent | int >= 0 and storage_reserve_percent | int < 100
+    fail_msg: >-
+      storage_layout is single or volumes, not {{ storage_layout }};
+      storage_reserve_percent is 0 to 99, not {{ storage_reserve_percent }}.
+    quiet: true
+
+# §doc base.storage — Separate volumes for what can fill the disk
+- name: Make separate volumes for what can fill the disk
+  when:
+    - storage_layout == 'volumes'
+    - not (base_in_container | bool)
+  vars:
+    _probe: >-
+      storage-probe.py
+      --audit-size {{ storage_audit_size | quote }}
+      --containers-size {{ storage_containers_size | quote }}
+      --containers-path {{ base_storage_containers_path | trim | quote }}
+      --reserve-percent {{ storage_reserve_percent | int }}
+      --containers-min-gb {{ storage_containers_min_gb | int }}
+      {{ ('--disk ' ~ storage_disk | quote) if storage_disk else '' }}
+      --root {{ _base_storage_root | default('/') | quote }}
+  block:
+    - name: Install the LVM tools
+      ansible.builtin.package:
+        name: lvm2
+        state: present
+
+    - name: Read the disks and plan the volumes
+      ansible.builtin.script: "{{ _probe }}"
+      args:
+        executable: python3
+      register: base_storage_probe
+      changed_when: false
+      check_mode: false
+
+    # Space after the root disk's last partition (a clone grown larger than
+    # its template, an installer told to leave it) becomes a partition of
+    # LVM's type. A GPT disk keeps a backup of its table at its very end,
+    # which stays where it was when the disk grew: it is moved to the new
+    # end first. The kernel is told of the one new partition (partx), as it
+    # cannot reread the table of a disk in use.
+    - name: Add a partition for the free space at the end of the root disk
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ "$LABEL" = gpt ]; then sfdisk --relocate gpt-bak-std "$DISK"; fi
+        echo ',,V' | sfdisk --append --no-reread --no-tell-kernel "$DISK" > /dev/null
+        node=$(sfdisk --json "$DISK" | python3 -c '
+        import json, sys
+        parts = json.load(sys.stdin)["partitiontable"]["partitions"]
+        print(max(parts, key=lambda p: p["start"])["node"])')
+        partx --add --nr "${node##*[!0-9]}" "$DISK"
+        udevadm settle
+        echo "$node"
+      args:
+        executable: /bin/bash
+      environment:
+        DISK: "{{ _facts.new_partition_disk }}"
+        LABEL: "{{ _facts.new_partition_label }}"
+      vars:
+        _facts: "{{ (base_storage_probe.stdout | from_json).facts }}"
+      register: base_storage_partition
+      when: (_facts.new_partition_disk or "") | length > 0
+      changed_when: true
+
+    - name: Add the space to the volume group
+      community.general.lvg:
+        vg: "{{ _facts.vg }}"
+        pvs: "{{ _facts.pvs + ([base_storage_partition.stdout_lines | last] if base_storage_partition is changed else []) }}"
+        remove_extra_pvs: false # never take a disk out of a volume group
+        pvresize: true # a disk the provider made larger
+      vars:
+        _facts: "{{ (base_storage_probe.stdout | from_json).facts }}"
+      register: base_storage_vg
+      when:
+        - (_facts.vg or "") | length > 0
+        - _facts.pvs | length > 0 or base_storage_partition is changed
+
+    - name: Plan the volumes again with the new space
+      ansible.builtin.script: "{{ _probe }}"
+      args:
+        executable: python3
+      register: base_storage_probe_again
+      changed_when: false
+      when: base_storage_vg is changed
+
+    - name: Note the plan
+      ansible.builtin.set_fact:
+        base_storage_plan: "{{ ((base_storage_probe_again if base_storage_probe_again is not skipped else base_storage_probe).stdout | from_json) }}"
+
+    - name: Stop on a storage setting that cannot be met
+      ansible.builtin.fail:
+        msg: "{{ base_storage_plan.errors | join(' ') }}"
+      when: base_storage_plan.errors | length > 0
+
+    - name: Warn about what stays on the root file system
+      ansible.builtin.debug:
+        msg: "⚠️  Storage on {{ inventory_hostname }}: {{ item }}"
+      loop: "{{ base_storage_plan.warnings }}"
+
+    - name: Make or grow each volume
+      ansible.builtin.include_tasks: storage_volume.yml
+      loop: "{{ base_storage_plan.volumes | dict2items }}"
+      loop_control:
+        loop_var: base_storage_volume
+        label: "{{ base_storage_volume.key }} {{ base_storage_volume.value.size_mib }} MiB at {{ base_storage_volume.value.path }}"

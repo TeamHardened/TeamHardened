@@ -1,0 +1,46 @@
+---
+# =============================================================================
+# Storage — separate volumes for what can fill the disk
+#
+# Read by the base role (tasks/storage.yml), which makes the volumes, and by
+# the auditd role, which sizes the audit history to its volume. The design,
+# and what is still to come (the installers leaving free space, the launch
+# role's disks, the cis layout): docs/design/storage-plan.md
+# =============================================================================
+
+# §doc storage.settings — Separate volumes for what can fill the disk
+# single  — one file system holds everything, as the distribution installs it.
+# volumes — LVM volumes of their own for the audit history (/var/log/audit)
+#           and the container storage, so a project that fills its storage,
+#           or a flood of audit records, cannot fill the disk that logging,
+#           auditing and mail need. They are made from free space the host
+#           was built with (free space in the root's LVM volume group, space
+#           after the root disk's last partition, or storage_disk); a host
+#           with none runs as single, and every run says why.
+# Learn: roles/base/README.md#separate-volumes-for-what-can-fill-the-disk
+storage_layout: volumes # single | volumes
+
+# A whole disk for the volumes (e.g. /dev/sdb), used only while it is empty
+# (no partition table, file system or other signature) or already holds
+# the playbook's volume group "storage". The root disk is then left alone.
+# Empty: free space on the root disk.
+storage_disk: ""
+
+# The audit history's volume (M, G or T: binary units). auditd keeps about
+# 3.7 GiB by default (roles/auditd/defaults/main.yml); the rest is room above
+# its low-space warnings. Grows when raised; never shrinks.
+storage_audit_size: 5G
+
+# The container storage's volume: the project accounts' homes on Compose
+# hosts, /var/lib/docker under docker_root, /var/lib/containerd on
+# Kubernetes nodes. auto: what is left after the audit volume and the
+# reserve, which grows by itself on the next run once the disk is larger.
+# A size (e.g. 100G) grows when raised; never shrinks.
+storage_containers_size: auto
+
+# The share of the volumes' space left unallocated: what a volume grows into
+# without a larger disk, and what the audit volume can always take.
+storage_reserve_percent: 20
+
+# Less room than this for the container storage, and it stays on /.
+storage_containers_min_gb: 10

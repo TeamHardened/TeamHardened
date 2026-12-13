@@ -24,7 +24,7 @@
 # below). df, not the gathered mount facts, which
 # some hosts do not report. The package created the directory.
 - name: Read the size of the filesystem holding /var/log/audit
-  ansible.builtin.command: df --output=size --block-size=1M /var/log/audit
+  ansible.builtin.command: df --output=size,target --block-size=1M /var/log/audit
   register: _auditd_log_fs
   changed_when: false
   failed_when: false
@@ -68,7 +68,7 @@
       {{ auditd_conf_effective.max_log_file }} MiB
       ({{ auditd_conf_effective.num_logs | int * auditd_conf_effective.max_log_file | int }} MiB),
       fewer than the playbook's {{ auditd_conf_defaults.num_logs }}: that is
-      auditd_disk_share_percent ({{ auditd_disk_share_percent }}%) of the
+      auditd_disk_share_percent ({{ auditd_disk_share_effective }}%) of the
       {{ auditd_log_fs_mib }} MiB filesystem holding /var/log/audit. Less
       than a year may fit; the remote copy (logging role) keeps the rest.
   when:
@@ -81,7 +81,7 @@
       ⚠️ auditd_conf sets num_logs {{ auditd_conf.num_logs }}: up to
       {{ auditd_conf.num_logs | int * auditd_conf_effective.max_log_file | int }} MiB
       of audit history on a {{ auditd_log_fs_mib }} MiB filesystem, more than
-      auditd_disk_share_percent ({{ auditd_disk_share_percent }}%, {{ auditd_num_logs_fit }}
+      auditd_disk_share_percent ({{ auditd_disk_share_effective }}%, {{ auditd_num_logs_fit }}
       files). When that filesystem fills up, auditd stops writing records,
       and every process that triggers a record waits for it. Lower num_logs,
       or raise auditd_disk_share_percent if the disk is set aside for logs.

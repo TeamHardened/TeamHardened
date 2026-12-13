@@ -167,3 +167,13 @@ base_kernel_boot_options:
   # addresses, and some of them let root change the running kernel.
   # Nothing on these hosts reads them.
   - debugfs=off
+
+# Where this host keeps its containers' images and data, which gets a volume
+# of its own (storage_layout: volumes, tasks/storage.yml); empty on a host
+# that runs no containers. The monitoring server's root Docker daemon
+# (docker_rootful) keeps /var/lib/docker on /.
+base_storage_containers_path: >-
+  {{ projects_accounts_home if projects_engine != 'none'
+     else '/var/lib/docker' if container_platform == 'docker_root'
+     else '/var/lib/containerd' if container_platform == 'kubernetes'
+     else '' }}

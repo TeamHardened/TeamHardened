@@ -303,7 +303,7 @@ auditd_conf:
   num_logs: 150
 ```
 
-Raising `num_logs` never deletes anything; lowering it deletes the oldest files at the next rotation. auditd does not compress, so reserve the whole total on `/var`. On a small disk the default keeps fewer files, at most `auditd_disk_share_percent` (20%) of the filesystem that holds `/var/log/audit` ([sized to the disk](tasks/configure.yml#L63 "§doc auditd.disk-share")), and the run says how much that is; a `num_logs` you set is kept, with a warning on every run while it is larger. If the disk cannot hold a year, keep a shorter local window and rely on the [remote copy](../logging/README.md#remote-syslog-over-tls).
+Raising `num_logs` never deletes anything; lowering it deletes the oldest files at the next rotation. auditd does not compress, so reserve the whole total on `/var`. On a small disk the default keeps fewer files, at most `auditd_disk_share_percent` of the filesystem that holds `/var/log/audit` (20%, or 80% when it is a volume of its own: [separate volumes](../base/README.md#separate-volumes-for-what-can-fill-the-disk)) ([sized to the disk](tasks/configure.yml#L63 "§doc auditd.disk-share")), and the run says how much that is; a `num_logs` you set is kept, with a warning on every run while it is larger. If the disk cannot hold a year, keep a shorter local window and rely on the [remote copy](../logging/README.md#remote-syslog-over-tls).
 
 ### When logging was suspended
 

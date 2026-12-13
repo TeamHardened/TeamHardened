@@ -204,6 +204,15 @@
       tags: mounts # lets `--tags` reach the included tasks too
   tags: mounts
 
+# After mounts.yml (base_in_container), before the auditd and projects roles
+# put anything where the volumes go.
+- name: Make separate volumes for what can fill the disk
+  ansible.builtin.include_tasks:
+    file: storage.yml
+    apply:
+      tags: storage # lets `--tags` reach the included tasks too
+  tags: storage
+
 # Before the users role, which creates the admins' homes with HOME_MODE.
 - name: Set account defaults, cron and at access, and secret files' modes
   ansible.builtin.include_tasks:

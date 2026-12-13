@@ -1,0 +1,112 @@
+---
+# One volume of tasks/storage.yml: base_storage_volume is
+# {key: audit|containers, value: {path, size_mib, action, options}}.
+
+# shrink: false whatever the size says: storage-probe.py never plans a
+# smaller size, and this makes sure no other path can. resizefs grows ext4
+# while it is mounted.
+- name: Make or grow the volume for {{ base_storage_volume.key }}
+  community.general.lvol:
+    vg: "{{ base_storage_plan.vg }}"
+    lv: "{{ base_storage_volume.key }}"
+    size: "{{ base_storage_volume.value.size_mib }}m"
+    shrink: false
+    resizefs: true
+  when: base_storage_volume.value.action != 'keep'
+
+# Formats only a volume that holds no file system yet.
+- name: Put a file system on the volume for {{ base_storage_volume.key }}
+  community.general.filesystem:
+    dev: "{{ _dev }}"
+    fstype: ext4
+  vars:
+    _dev: "/dev/{{ base_storage_plan.vg }}/{{ base_storage_volume.key }}"
+
+- name: Find whether a volume is mounted at {{ base_storage_volume.value.path }}
+  ansible.builtin.command: findmnt --noheadings --output SOURCE --mountpoint {{ base_storage_volume.value.path | quote }}
+  register: base_storage_mounted
+  changed_when: false
+  failed_when: base_storage_mounted.rc not in [0, 1]
+  check_mode: false
+
+- name: Read the folder before the volume covers it, {{ base_storage_volume.value.path }}
+  ansible.builtin.stat:
+    path: "{{ base_storage_volume.value.path }}"
+  register: base_storage_before
+  when: base_storage_mounted.rc == 1
+
+# What /var/log/audit already holds (on a first run, the records since the
+# host was built) moves onto the volume, with owners, modes and SELinux
+# labels (cp -a), while auditd is stopped: it would otherwise keep writing
+# to the file the mount hides. systemd refuses to stop auditd itself
+# (RefuseManualStop, so that no one can stop auditing quietly); auditctl
+# asks it to stop, and the gap shows in the journal. The old copies are
+# then deleted from /, and auditd starts again whatever happens. Container
+# storage is never moved: storage-probe.py leaves a folder with data where
+# it is.
+- name: Move what the folder holds onto the volume, {{ base_storage_volume.value.path }}
+  ansible.builtin.shell: |
+    set -euo pipefail
+    [ -n "$(find "$DIR" -mindepth 1 -maxdepth 1 -print -quit)" ] || { echo "empty"; exit 0; }
+    stopped=no
+    if systemctl is-active --quiet auditd; then
+      auditctl --signal stop > /dev/null
+      timeout 60 sh -c 'while systemctl is-active --quiet auditd; do sleep 1; done'
+      stopped=yes
+    fi
+    trap '[ "$stopped" = no ] || systemctl start auditd' EXIT
+    tmp=$(mktemp -d /run/storage-move.XXXXXX)
+    mount "$DEV" "$tmp"
+    cp -a "$DIR"/. "$tmp"/
+    chown --reference="$DIR" "$tmp"
+    chmod --reference="$DIR" "$tmp"
+    if command -v selinuxenabled > /dev/null && selinuxenabled; then chcon --reference="$DIR" "$tmp"; fi
+    umount "$tmp"
+    rmdir "$tmp"
+    find "$DIR" -mindepth 1 -delete
+    mount -o "$OPTS" "$DEV" "$DIR"
+    echo "moved"
+  args:
+    executable: /bin/bash
+  environment:
+    DIR: "{{ base_storage_volume.value.path }}"
+    DEV: "/dev/{{ base_storage_plan.vg }}/{{ base_storage_volume.key }}"
+    OPTS: "{{ base_storage_volume.value.options }}"
+  register: base_storage_move
+  changed_when: base_storage_move.stdout == 'moved'
+  when:
+    - base_storage_mounted.rc == 1
+    - base_storage_volume.key == 'audit'
+    - base_storage_before.stat.isdir | default(false)
+
+- name: Mount the volume at {{ base_storage_volume.value.path }}
+  ansible.posix.mount:
+    path: "{{ base_storage_volume.value.path }}"
+    src: "/dev/{{ base_storage_plan.vg }}/{{ base_storage_volume.key }}"
+    fstype: ext4
+    opts: "{{ base_storage_volume.value.options }}"
+    state: mounted
+
+# The new file system's top folder starts as root's, mode 0755: it takes
+# the folder's owner and mode from before, or root-only for a new
+# /var/log/audit (its files hold every command root ran).
+- name: Give the top of the volume the folder's owner and mode
+  ansible.builtin.file:
+    path: "{{ base_storage_volume.value.path }}"
+    state: directory
+    owner: "{{ base_storage_before.stat.pw_name if _existed else 'root' }}"
+    group: "{{ base_storage_before.stat.gr_name if _existed else 'root' }}"
+    mode: "{{ base_storage_before.stat.mode if _existed else ('0700' if base_storage_volume.key == 'audit' else '0755') }}"
+  vars:
+    _existed: "{{ base_storage_before.stat.isdir | default(false) }}"
+  when: base_storage_mounted.rc == 1
+
+# A new file system carries no SELinux labels: restorecon gives each file
+# the policy's (auditd writes only where the label is auditd_log_t).
+- name: Label the volume's files for SELinux
+  ansible.builtin.command: restorecon -R -v {{ base_storage_volume.value.path | quote }}
+  register: base_storage_restorecon
+  changed_when: base_storage_restorecon.stdout | length > 0
+  when:
+    - base_storage_mounted.rc == 1
+    - (ansible_facts.selinux.status | default('disabled')) == 'enabled'

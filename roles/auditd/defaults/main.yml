@@ -46,8 +46,10 @@ auditd_conf: {}
 # history may take by default. auditd stops writing records when that
 # filesystem is nearly full, so a total sized for a large disk would, on a
 # small one, end in a gap in the record instead of older history. The journal
-# keeps itself to 10% (systemd's own default).
-auditd_disk_share_percent: 20
+# keeps itself to 10% (systemd's own default). auto: 80 when /var/log/audit
+# is a file system of its own (storage_layout: volumes), where nothing else
+# needs the room; 20 when it shares the disk with everything else.
+auditd_disk_share_percent: auto
 
 # The playbook's own values. Change them through auditd_conf above, not here.
 auditd_conf_defaults:

@@ -33,7 +33,7 @@ THRESHOLD=${1:-{{ alert_disk_threshold_percent | int }}}
 REPEAT_SECONDS=$(( {{ alert_disk_repeat_hours | int }} * 3600 ))
 STATE_DIR=/var/lib/host-alert/disk
 HOST_FQDN={{ server_hostname | quote }}
-PATHS=({% for p in alert_disk_paths %}{{ p | quote }} {% endfor %})
+PATHS=({% for p in alert_disk_paths + ([base_storage_containers_path | trim] if base_storage_containers_path | trim else []) %}{{ p | quote }} {% endfor %})
 
 case "$THRESHOLD" in ''|*[!0-9]*) echo "usage: $0 [threshold-percent]" >&2; exit 2 ;; esac
 mkdir -p "$STATE_DIR" 2>/dev/null
@@ -63,6 +63,18 @@ for path in "${PATHS[@]}"; do
             df -h -- "$mount"
             df -h -i -- "$mount"
             printf '\nLargest directories: sudo du -xh --max-depth=2 %s | sort -h | tail\n' "$mount"
+            # A storage volume (base role, storage_layout: volumes) grows
+            # while mounted: say which setting and how much room is left.
+            src=$(findmnt --noheadings --output SOURCE --mountpoint "$mount" 2>/dev/null || true)
+            if [ -n "$src" ] && read -r vg lv vfree < <(lvs --noheadings --units g --options vg_name,lv_name,vg_free "$src" 2>/dev/null); then
+                case "$lv" in
+                    audit) setting=storage_audit_size ;;
+                    containers) setting="storage_containers_size (auto: give the disk more space)" ;;
+                    *) setting="" ;;
+                esac
+                [ -z "$setting" ] || printf '\nIt is the %s volume: raise %s in settings.yml and run the playbook; it grows while mounted. Volume group %s has %s free.\n' \
+                    "$lv" "$setting" "$vg" "$vfree"
+            fi
         } | host-alert --direct --tag disk-space --severity crit \
                 --subject "Disk $mount ${used}% full on $HOST_FQDN" \
             && touch "$state"
