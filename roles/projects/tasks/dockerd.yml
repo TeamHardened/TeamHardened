@@ -18,6 +18,22 @@
 # projectctl uses them.
 # =============================================================================
 
+# Each daemon keeps containers on its default bridge from reaching each other
+# (icc false, dockerd-daemon.json.j2) with iptables rules in the account's
+# network namespace. Traffic between two containers on one bridge never
+# passes iptables unless the kernel's br_netfilter module is loaded, so
+# dockerd refuses to start without it. Docker's root daemon would load it
+# itself; that daemon is masked here (install.yml), and an account's daemon
+# cannot load modules. Loaded now and at every boot (/etc/modules-load.d/).
+# In a container (Molecule) the kernel is the host's, and so is the module.
+- name: Load the bridge firewall module the daemons need (br_netfilter)
+  community.general.modprobe:
+    name: br_netfilter
+    state: present
+    persistent: present
+  when: not (ansible_facts.virtualization_role | default('') == 'guest'
+         and ansible_facts.virtualization_type | default('') in ['docker', 'podman', 'container', 'containerd', 'lxc'])
+
 # ~/.docker itself belongs to the account: the CLI keeps its builder's state
 # there (buildx). The context it reads stays root-owned inside.
 - name: Give each account its own CLI directory
