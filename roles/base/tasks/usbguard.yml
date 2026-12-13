@@ -213,12 +213,22 @@
         path: /etc/systemd/system/usbguard-alert.service
       register: base_usbguard_alert_unit_found
 
-    - name: Stop USBGuard and its alert
+    - name: List the services, to find USBGuard's D-Bus service
+      ansible.builtin.service_facts:
+      when: base_usbguard_alert_unit_found.stat.exists
+
+    # The D-Bus service (Debian and Ubuntu enable it with the package; Rocky
+    # ships it apart) requires the daemon: left enabled, it would start
+    # USBGuard again at the next boot, blocking new devices on a host where it
+    # was switched off.
+    - name: Stop USBGuard, its D-Bus service and its alert
       ansible.builtin.systemd_service:
         name: "{{ item }}"
         state: stopped
         enabled: false
-      loop: [usbguard-alert.service, usbguard.service]
+      loop: >-
+        {{ ['usbguard-alert.service', 'usbguard-dbus.service', 'usbguard.service']
+           | select('in', ansible_facts.services) | list }}
       when: base_usbguard_alert_unit_found.stat.exists
 
     # USBGuard leaves the controllers authorizing no new device, and the
