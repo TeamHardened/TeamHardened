@@ -91,6 +91,10 @@ base_usbguard_packages: [usbguard, usbguard-tools]
 # /proc (`busctl --user status`, OwnerUID), hidepid hides that manager from
 # there, and runc then takes itself for root and asks the system's systemd
 # for the container's cgroup, which refuses it. Other hosts keep hidepid.
+# runc 1.6.0 (cgroups v0.1.2) avoids the lookup for rootless Docker only
+# ($ROOTLESSKIT_PARENT_EUID); for Podman's own variable it is proposed in
+# https://github.com/opencontainers/cgroups/issues/110 . Set this to true
+# once Leap's runc carries both.
 # Every run warns while it is enabled but off for this reason
 # (roles/base/tasks/mounts.yml).
 base_proc_hidepid_on_compose_hosts: false
