@@ -57,8 +57,12 @@ projects:
 {{ (projects if _website_prompted | default(false) | bool else _saved_raw.projects)
    | to_nice_yaml(indent=2, width=4096) | indent(2, first=True) -}}
 {% endif %}
-{% if container_platform is defined %}
+{# Like the host name above: only the answer, never the run's first host's
+   own value (a host may set container_platform in hosts.yml). #}
+{% if container_platform_input.user_input is defined %}
 container_platform: "{{ container_platform }}"
+{% elif 'container_platform' in _saved %}
+container_platform: {{ _saved.container_platform | to_json }}
 {% endif %}
 {% set _active = admin_users | rejectattr('suspended', 'string') | list %}
 {% if _active | rejectattr('name', 'match', '^(admin\d+|former-admin)$') | list | length > 0

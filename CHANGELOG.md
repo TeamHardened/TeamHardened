@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-12-13
 
+- **Fixed: the first-run answers file saved one host's `container_platform` for every host.** A host given its own `container_platform` in `hosts.yml` had it written into `prompted.yml` when it was the run's first host, as the earlier fix below did for the sender and the host name. Now only the answer to the prompt is saved, and what was saved before is kept.
 - **Fixed: moving a host's projects between Podman and rootless Docker failed, and a Docker host's runs had faults.** The next run on such a host applies it:
   - **Back to Podman:** Docker's files in the accounts' homes (the root-owned `~/.config` of `ct-pull` made Podman refuse to run) are removed, and on Debian and Ubuntu Docker's Compose plugin is removed before the distribution's `docker-compose` is installed (both own the same file). Docker's packages stay, with the root daemon masked. On a monitoring server, which keeps Docker's root daemon, the projects use Docker's Compose plugin instead.
   - **On Docker:** the root daemon's iptables chains and rules, left from its one start when the package was installed, are all removed in one run, IPv6 included; before, each run removed one more layer of them and reported a change. A host that is not the monitoring server no longer fails at the monitoring role's removal step because its root daemon is masked. The project's service is described as a Docker project, not a Podman one.
