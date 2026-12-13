@@ -73,10 +73,35 @@
     base_proc_options_now: "{{ (base_mounts_now.results[0].stdout.split() + ['', ''])[1] }}"
     base_tmp_now: "{{ (base_mounts_now.results[1].stdout.split() + [''])[0] }}"
 
+# Where the distribution's rootless runtime cannot start a container under
+# hidepid (base_proc_hidepid_on_compose_hosts: false, openSUSE Leap), a
+# Compose host keeps /proc without it, or no project could run.
+- name: Decide whether /proc hides processes on this host
+  ansible.builtin.set_fact:
+    base_proc_hidepid_active: >-
+      {{ (proc_hidepid_enabled | bool)
+         and (projects_engine == 'none' or (base_proc_hidepid_on_compose_hosts | bool)) }}
+
+- name: Warn that /proc shows every process on this Compose host
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WARNING: proc_hidepid_enabled is true, but /proc on {{ inventory_hostname }}
+      shows every account every process: on {{ ansible_facts.distribution }}
+      {{ ansible_facts.distribution_version }} the only rootless container
+      runtime is runc, which cannot start a container under hidepid. A
+      project's account or a project-admin can read other accounts' command
+      lines here (ps). Keep passwords and tokens out of command lines, in
+      files or the environment. It changes once the distribution ships crun
+      or runc no longer needs /proc for this.
+  when:
+    - proc_hidepid_enabled | bool
+    - not (base_proc_hidepid_active | bool)
+    - not (base_in_container | bool)
+
 # §doc base.proc-hidepid — Each account sees only its own processes
 - name: Hide each account's processes from the others
   when:
-    - proc_hidepid_enabled | bool
+    - base_proc_hidepid_active | bool
     - not (base_in_container | bool)
   block:
     - name: Create the group that sees every process
@@ -145,7 +170,7 @@
 
 - name: Show every process to every account
   when:
-    - not (proc_hidepid_enabled | bool)
+    - not (base_proc_hidepid_active | bool)
     - not (base_in_container | bool)
   block:
     - name: Remove /proc from /etc/fstab

@@ -83,3 +83,14 @@ base_grub_mkconfig: grub2-mkconfig
 # USBGuard (tasks/usbguard.yml): the daemon, and its command (usbguard), which
 # openSUSE packages apart.
 base_usbguard_packages: [usbguard, usbguard-tools]
+
+# /proc hidepid (proc_hidepid_enabled) is NOT applied on Compose hosts
+# (container_platform podman or docker): Leap 16.1 ships runc only, no crun,
+# and a rootless runc cannot start any container under hidepid. Inside the
+# account's user namespace it looks up its systemd user manager through
+# /proc (`busctl --user status`, OwnerUID), hidepid hides that manager from
+# there, and runc then takes itself for root and asks the system's systemd
+# for the container's cgroup, which refuses it. Other hosts keep hidepid.
+# Every run warns while it is enabled but off for this reason
+# (roles/base/tasks/mounts.yml).
+base_proc_hidepid_on_compose_hosts: false

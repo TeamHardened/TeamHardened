@@ -38,3 +38,10 @@ docker_old_packages:
 # dockerd-rootless.sh, which run one unprivileged daemon per project account.
 docker_rootless_packages:
   - docker-rootless-extras
+
+# The OCI runtime each rootless dockerd runs its containers with: runc, the
+# only one openSUSE Leap 16.1 ships. Run as a project account, runc finds
+# the account's systemd user manager through /proc, so the base role leaves
+# /proc without hidepid on Leap Compose hosts (roles/base/vars/Suse.yml).
+docker_rootless_runtime: runc
+docker_rootless_runtime_path: ""

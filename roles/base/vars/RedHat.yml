@@ -99,3 +99,8 @@ base_crypto_policy_modules:
   NO-SSHWEAKCIPHERS: "cipher@SSH = -3DES-CBC -AES-128-CBC -AES-192-CBC -AES-256-CBC"
   NO-SSHWEAKMACS: "mac@SSH = -HMAC-MD5* -UMAC-64* -UMAC-128* -HMAC-SHA1*"
   NO-WEAKMAC: "mac = -*-128*"
+
+# /proc hidepid (proc_hidepid_enabled) also on Compose hosts: this
+# distribution's rootless runtime, crun (Podman, and the rootless Docker
+# daemons: docker_rootless_runtime), starts containers under it.
+base_proc_hidepid_on_compose_hosts: true

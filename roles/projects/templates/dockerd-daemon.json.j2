@@ -18,6 +18,12 @@
       bip, pools            projects_docker_bridge / _address_pool: ranges no
                             host network uses (roles/projects/defaults/main.yml)
       registry-mirrors      projects_docker_registry_mirrors, if any
+      default-runtime       crun, from the distribution, where it ships one
+      runtimes              (docker_rootless_runtime, the docker role's vars):
+                            Docker's own runc finds the account's systemd
+                            user manager through /proc, which hidepid (base
+                            role) hides from inside the account's user
+                            namespace, and then no container starts
       dns                   the host's own resolver (dns_container_address,
                             the dns role), which sends lookups on over TLS
                             to dns_provider; Docker's embedded DNS on a
@@ -38,4 +44,6 @@
 } | combine({'dns': [dns_container_address]} if dns_containers_via_host | bool else {})
   | combine({'registry-mirrors': projects_docker_registry_mirrors}
              if projects_docker_registry_mirrors | default([]) | length > 0 else {})
+  | combine({'runtimes': {'crun': {'path': docker_rootless_runtime_path}}, 'default-runtime': 'crun'}
+             if docker_rootless_runtime | default('runc') == 'crun' else {})
   | to_nice_json(indent=2) }}

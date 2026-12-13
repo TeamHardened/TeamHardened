@@ -384,6 +384,8 @@ A fresh host with the other engine, with the data restored there, works the same
 
 On Leap the role restores the CPU and memory controls SUSE withholds from user managers, for either engine.
 
+Containers start with **crun** on Debian, Ubuntu and Rocky, on either engine: each Docker daemon is told to use the distribution's crun instead of Docker's own runc. Leap ships only **runc**. Rootless runc looks for the account's systemd user manager through `/proc`, so it starts no container while `/proc` hides other accounts' processes, and on a Leap host with projects the [base role](../base/README.md#each-account-sees-its-own-processes) leaves `/proc` open.
+
 ## Trade-offs
 
 - **On Podman, clients' addresses are hidden behind Compose networks**: a container sees Podman's gateway unless it uses `pasta` networking.

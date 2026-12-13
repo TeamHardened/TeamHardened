@@ -25,10 +25,13 @@ projects_packages:
   # Docker itself (with its rootless extras: RootlessKit, dockerd-rootless.sh)
   # comes from the docker role's verified repository; these are the rest.
   # passt provides pasta, the network stack that keeps clients' addresses
-  # (docs/design/rootless-docker-plan.md, phase 0).
+  # (docs/design/rootless-docker-plan.md, phase 0). crun is the daemons'
+  # runtime where the distribution ships it (docker_rootless_runtime, the
+  # docker role's vars): Docker CE's own runc cannot start a rootless
+  # container under /proc hidepid.
   docker:
-    Debian: [passt, uidmap, acl, e2fsprogs, git, dbus-user-session]
-    RedHat: [passt, shadow-utils, acl, e2fsprogs, git]
+    Debian: [passt, uidmap, acl, e2fsprogs, git, dbus-user-session, crun]
+    RedHat: [passt, shadow-utils, acl, e2fsprogs, git, crun]
     Suse: [passt, shadow, acl, e2fsprogs, git]
 
 # Per engine: the CLI projectctl drives, and each account's API socket

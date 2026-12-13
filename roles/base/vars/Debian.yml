@@ -122,3 +122,8 @@ base_grub_mkconfig: grub-mkconfig
 
 # USBGuard (tasks/usbguard.yml): the daemon and its command, usbguard.
 base_usbguard_packages: [usbguard]
+
+# /proc hidepid (proc_hidepid_enabled) also on Compose hosts: this
+# distribution's rootless runtime, crun (Podman, and the rootless Docker
+# daemons: docker_rootless_runtime), starts containers under it.
+base_proc_hidepid_on_compose_hosts: true

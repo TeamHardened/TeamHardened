@@ -55,3 +55,12 @@ docker_gpg_path: /etc/pki/rpm-gpg/RPM-GPG-KEY-docker-ce
 # dockerd-rootless.sh, which run one unprivileged daemon per project account.
 docker_rootless_packages:
   - docker-ce-rootless-extras
+
+# The OCI runtime each rootless dockerd runs its containers with. crun, from
+# the distribution (Docker CE ships runc): run as a project account, runc
+# finds the account's systemd user manager through /proc, which the base
+# role's hidepid hides from inside the account's user namespace, so runc
+# takes itself for root and every container fails to start. crun asks the
+# user manager over D-Bus and is not affected. Podman uses crun here too.
+docker_rootless_runtime: crun
+docker_rootless_runtime_path: /usr/bin/crun

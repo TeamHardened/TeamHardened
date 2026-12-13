@@ -282,6 +282,16 @@
              | selectattr(1, 'equalto', 'NTS') | map(attribute=0) | list }}
         _nts_wanted: "{{ time_nts_enabled | default(true) | bool }}"
         _mac_line: "{{ _mac.stdout | trim }}"
+        # As the base role decides it (roles/base/tasks/mounts.yml): Leap's
+        # Compose hosts keep /proc without hidepid, because runc, its only
+        # rootless runtime, cannot start a container under it.
+        _hidepid_expected: >-
+          {{ (proc_hidepid_enabled | default(true) | bool)
+             and not (ansible_facts.os_family == 'Suse'
+                      and container_platform | default('podman') in ['podman', 'docker']) }}
+        _proc_summary: >-
+          {{ ('/proc hides ' ~ (_procs_group.stdout | default('{"others": 0}') | from_json).others ~ ' processes from an ordinary account')
+             if _hidepid_expected | bool else '/proc without hidepid (a Leap Compose host, or turned off)' }}
         _problems: >-
           {{ ([('refused modules loaded by the test: ' ~ _loaded_by_test | join(', '))] if _loaded_by_test else [])
              + ([('of those, in use until the next boot: ' ~ _left | join(', '))] if _left else [])
@@ -292,9 +302,9 @@
              + (['the kernel does not enforce module signatures'] if _sig_required and _sig_enforce != 'Y' else [])
              + ([('a module without its signature was not refused: ' ~ _unsigned.stdout)] if _sig_required and not _unsigned_refused else [])
              + ([('an ordinary account sees ' ~ (_procs_nobody.stdout | from_json).others ~ ' processes of other accounts')]
-                if (proc_hidepid_enabled | default(true) | bool) and (_procs_nobody.stdout | from_json).others > 0 else [])
+                if (_hidepid_expected | bool) and (_procs_nobody.stdout | from_json).others > 0 else [])
              + (['a member of the proc group sees no other account\'s processes']
-                if (proc_hidepid_enabled | default(true) | bool) and (_procs_group.stdout | default('{"others": 0}') | from_json).others == 0 else [])
+                if (_hidepid_expected | bool) and (_procs_group.stdout | default('{"others": 0}') | from_json).others == 0 else [])
              + ([('/tmp is not tmpfs with nosuid,nodev: ' ~ _tmp_lines[0])]
                 if (base_tmp_in_memory | default(true) | bool)
                    and not (_tmp_lines[0] is search('^tmpfs ') and _tmp_lines[0] is search('nosuid') and _tmp_lines[0] is search('nodev')) else [])
@@ -314,6 +324,6 @@
         success_msg: >-
           OK: {{ _have_file | length }} refused modules stayed out (sockets: {{ _sockets.stdout }});
           boot options present, unsigned module {{ _unsigned.stdout.split(':')[0] }};
-          /proc hides {{ (_procs_group.stdout | default('{"others": 0}') | from_json).others }} processes from an ordinary account;
+          {{ _proc_summary }};
           /tmp {{ _tmp_lines[0] }}; io_uring refused; clock on {{ _selected | join(', ') }} (NTS);
           {{ _mac_line }}
