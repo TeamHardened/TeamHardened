@@ -130,6 +130,16 @@
   when: not (ansible_facts.virtualization_role | default('') == 'guest'
          and ansible_facts.virtualization_type | default('') in ['docker', 'podman', 'container', 'containerd', 'lxc'])
 
+# After the boot options: both write GRUB's menu. Skipped in a container.
+- name: Protect GRUB's menu with a password
+  ansible.builtin.include_tasks:
+    file: grub_password.yml
+    apply:
+      tags: grub_password # lets `--tags` reach the included tasks too
+  tags: grub_password
+  when: not (ansible_facts.virtualization_role | default('') == 'guest'
+         and ansible_facts.virtualization_type | default('') in ['docker', 'podman', 'container', 'containerd', 'lxc'])
+
 - name: Apply kernel sysctl hardening
   ansible.builtin.include_tasks:
     file: sysctl.yml
@@ -160,6 +170,17 @@
     apply:
       tags: alerts # lets `--tags` reach the included tasks too
   tags: alerts
+
+# After the alert helper: each blocked device raises an alert. Skipped in a
+# container, whose USB devices are the host's.
+- name: Block USB devices the server did not have
+  ansible.builtin.include_tasks:
+    file: usbguard.yml
+    apply:
+      tags: usbguard # lets `--tags` reach the included tasks too
+  tags: usbguard
+  when: not (ansible_facts.virtualization_role | default('') == 'guest'
+         and ansible_facts.virtualization_type | default('') in ['docker', 'podman', 'container', 'containerd', 'lxc'])
 
 - name: Disable unused services
   ansible.builtin.include_tasks:

@@ -77,3 +77,12 @@ base_chrony_validate: chronyd -p -f %s
 # kernel's installation read; grub.cfg alone would leave them out.
 base_grub_update_command: grub2-mkconfig -o /boot/grub2/grub.cfg --update-bls-cmdline
 base_grub_generated: grubby
+
+# GRUB's password (tasks/grub_password.yml): menu entries are BLS files in
+# /boot/loader/entries, which already carry --unrestricted, and GRUB reads
+# the password from user.cfg beside grub.cfg (what grub2-setpassword writes).
+base_grub_menu: bls
+base_grub_user_cfg: /boot/grub2/user.cfg
+
+# USBGuard (tasks/usbguard.yml): the daemon and its command, usbguard.
+base_usbguard_packages: [usbguard]

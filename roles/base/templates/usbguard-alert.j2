@@ -1,0 +1,47 @@
+#!/bin/bash
+# Managed by Ansible — do not edit manually.
+# Role: base | Template: usbguard-alert.j2
+# Deployed to: /usr/local/sbin/usbguard-alert
+#
+{# §doc base.usbguard-alert — An alert for each blocked device #}
+# Raises an alert (host-alert) when USBGuard blocks a USB device. On a
+# server, a device nobody planned for means someone at the machine, and
+# blocked or not, they were there.
+#
+#   usbguard-alert            run by `usbguard watch --exec`
+#                             (usbguard-alert.service) for each USBGuard
+#                             event, which it reads from USBGUARD_* variables
+#   usbguard-alert --present  alert about every device blocked now; run when
+#                             the service starts, so a device plugged in while
+#                             the server was off is reported too
+#
+# Testing: HOST_ALERT_DRY_RUN=1 prints the email instead of raising it.
+
+set -uo pipefail
+
+alert() { # $1 = the blocked devices, one USBGuard rule per line
+    {
+        echo "USBGuard blocked a USB device plugged into {{ server_hostname }}. If nobody you know plugged it in, someone has been at the server: find out who before anything else. If it is yours, allow it: sudo usbguard list-devices --blocked, then sudo usbguard allow-device -p <its number>."
+        echo
+        echo "The device, as USBGuard describes it (id is vendor:product, with-interface"
+        echo "what it claims to be: 03:01:01 is a keyboard, 02:06 or e0:01:03 a network adapter):"
+        echo
+        printf '%s\n' "$1" | sed 's/^/  /'
+        echo
+        echo "Each decision is also in the audit log: sudo ausearch -m USER_DEVICE -i"
+    } | /usr/local/sbin/host-alert --tag usbguard-alert --severity crit \
+        --subject "A USB device was plugged into {{ server_hostname }} and blocked"
+}
+
+if [ "${1:-}" = --present ]; then
+    blocked=$(/usr/bin/usbguard list-devices --blocked 2>/dev/null) || exit 0
+    [ -n "$blocked" ] && alert "$blocked"
+    exit 0
+fi
+
+# The decision USBGuard took for a device that was plugged in.
+[ "${USBGUARD_IPC_SIGNAL:-}" = Device.PolicyApplied ] || exit 0
+case "${USBGUARD_DEVICE_TARGET_NEW:-${USBGUARD_DEVICE_TARGET:-}}" in
+    block|reject) alert "${USBGUARD_DEVICE_ID:-?}: ${USBGUARD_DEVICE_RULE:-(no description)}" ;;
+esac
+exit 0

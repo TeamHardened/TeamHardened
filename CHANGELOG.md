@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-13
+
+- **Two measures for physical servers, off by default: a password for GRUB's boot menu, and USBGuard.** `grub_password_enabled: true`, with the password's hash in `vault_grub_password_hash`, makes GRUB ask for it before anyone at the console edits a boot entry or opens GRUB's command line, where adding `init=/bin/sh` gave a root shell with no login. Every Linux entry still boots without it, and recovery entries leave the menu ([the base role](roles/base/README.md#a-password-for-the-boot-menu)). `usbguard_enabled: true` allows the USB devices the server has at the run that switches it on, blocks every other one (a "memory stick" that is really a keyboard, for one), and raises an alert describing it; `sudo usbguard allow-device -p <number>` allows a device for good ([USBGuard](roles/base/README.md#usb-devices-nobody-planned-for)). A host that leaves both off is unchanged.
+
 ## 2026-12-12
 
 - **Fixed: after some boots, projects' published low ports (80, 443) got no connections and `ufw.service` was failed.** At boot, the first use of the nat table sometimes failed or lost a jump that `/etc/ufw/before.init` had just added; the firewall rules were all loaded, but the redirect to the projects' unprivileged ports was not. The hook now checks that both jumps are in place, tries again up to five times, and notes a retry in ufw's journal. The next run applies it.

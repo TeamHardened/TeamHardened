@@ -69,3 +69,15 @@ base_chrony_validate: chronyd -p -f %s
 # also knows its EFI and Secure Boot layout.
 base_grub_update_command: update-bootloader --refresh
 base_grub_generated: /boot/grub2/grub.cfg
+
+# GRUB's password (tasks/grub_password.yml): menu entries come from the
+# scripts in /etc/grub.d, so a script of the playbook's sets the password
+# and the ones writing Linux entries get --unrestricted.
+base_grub_menu: grub_d
+# Prints the menu the scripts write, without writing it: the run checks it
+# before update-bootloader writes it.
+base_grub_mkconfig: grub2-mkconfig
+
+# USBGuard (tasks/usbguard.yml): the daemon, and its command (usbguard), which
+# openSUSE packages apart.
+base_usbguard_packages: [usbguard, usbguard-tools]

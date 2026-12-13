@@ -1,0 +1,249 @@
+---
+# §doc base.usbguard — USB devices nobody planned for
+# =============================================================================
+# The kernel trusts every USB device for what it claims to be. A memory
+# stick or a cable that is really a keyboard types commands into an open
+# console faster than anyone can watch (BadUSB); one that claims to be a
+# network card can become the host's route. USBGuard decides instead: the
+# devices the server had when it was switched on are allowed, and every
+# other one is blocked, its driver never started (memory sticks are refused
+# anyway: tasks/modprobe.yml).
+#
+# The playbook writes those devices to /etc/usbguard/rules.conf once, and
+# notes that it did (/etc/usbguard/teamhardened-policy-generated); a
+# rules.conf that already has rules (one written by hand, or by Debian's
+# package) is kept. usbguard_rules adds rules of your own
+# (rules.d/50-teamhardened.conf). `usbguard allow-device -p` writes a device
+# it allows into the last file of rules.d/, rules.d/90-allowed.conf, which
+# the playbook creates once and never writes again.
+#
+# Each blocked device raises an alert (usbguard-alert.service,
+# templates/usbguard-alert.j2), and so does one found blocked at boot.
+#
+# Off by default (usbguard_enabled): a VM has no USB port anyone can reach,
+# and on a physical server a keyboard plugged in later, for work at the
+# console, is blocked too. Switched off again, USBGuard and its alert stop and
+# the kernel takes every device again; the package and the rules stay.
+#
+# A host with no USB controller at all (most VMs) is told so and left alone.
+# Skipped in a container (Molecule): its USB devices are the host's.
+# =============================================================================
+
+- name: Find the host's USB devices
+  ansible.builtin.stat:
+    path: /sys/bus/usb/devices
+  register: base_usbguard_usb_bus
+  when: usbguard_enabled | bool
+
+- name: Note that this host has no USB to guard
+  ansible.builtin.debug:
+    msg: >-
+      usbguard_enabled is true, but this host has no USB controller (no
+      /sys/bus/usb): nothing to guard, so USBGuard is not set up. The first
+      run after one appears sets it up, with the devices present then.
+  when:
+    - usbguard_enabled | bool
+    - not base_usbguard_usb_bus.stat.exists
+
+- name: Block USB devices the server did not have
+  when:
+    - usbguard_enabled | bool
+    - base_usbguard_usb_bus.stat.exists
+  block:
+    - name: Install USBGuard
+      ansible.builtin.package:
+        name: "{{ base_usbguard_packages }}"
+        state: present
+
+    - name: Find whether the playbook wrote the device rules
+      ansible.builtin.stat:
+        path: /etc/usbguard/teamhardened-policy-generated
+      register: base_usbguard_generated
+
+    - name: Read the device rules
+      ansible.builtin.command:
+        argv: [grep, -cvE, '^\s*(#|$)', /etc/usbguard/rules.conf]
+      register: base_usbguard_rule_count
+      changed_when: false
+      failed_when: false # no file counts as no rules
+      check_mode: false
+      when: not base_usbguard_generated.stat.exists
+
+    - name: List the USB devices the server has now
+      ansible.builtin.command: usbguard generate-policy
+      register: base_usbguard_policy
+      changed_when: false
+      check_mode: false
+      when:
+        - not base_usbguard_generated.stat.exists
+        - base_usbguard_rule_count.stdout | int == 0
+
+    - name: Allow the USB devices the server has now
+      ansible.builtin.copy:
+        dest: /etc/usbguard/rules.conf
+        content: "{{ base_usbguard_policy.stdout }}\n"
+        owner: root
+        group: root
+        mode: "0600"
+      when:
+        - not base_usbguard_generated.stat.exists
+        - base_usbguard_rule_count.stdout | int == 0
+      register: base_usbguard_rules_written
+
+    # Even with no device to allow (a VM), so a device that appears later is
+    # never allowed by a later run.
+    - name: Note that the device rules were written
+      ansible.builtin.copy:
+        dest: /etc/usbguard/teamhardened-policy-generated
+        content: |
+          # Managed by Ansible (base role, tasks/usbguard.yml).
+          # /etc/usbguard/rules.conf was set up on {{ now(utc=true, fmt='%Y-%m-%d') }}
+          # ({{ 'from the devices present then' if base_usbguard_rules_written is changed else 'kept as it was' }}).
+          # The playbook does not write it again while this file exists.
+        owner: root
+        group: root
+        mode: "0600"
+      when: not base_usbguard_generated.stat.exists
+
+    - name: Create the folder for rules of your own
+      ansible.builtin.file:
+        path: /etc/usbguard/rules.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Write your own rules (usbguard_rules)
+      ansible.builtin.copy:
+        dest: /etc/usbguard/rules.d/50-teamhardened.conf
+        content: |
+          # Managed by Ansible (base role, usbguard_rules) — do not edit manually.
+          {% for rule in usbguard_rules %}
+          {{ rule }}
+          {% endfor %}
+        owner: root
+        group: root
+        mode: "0600"
+      register: base_usbguard_own_rules
+
+    # Last in rules.d/, so `usbguard allow-device -p` writes there, not into
+    # 50-teamhardened.conf, which the next run would write over.
+    - name: Create the file for devices allowed by hand
+      ansible.builtin.copy:
+        dest: /etc/usbguard/rules.d/90-allowed.conf
+        content: |
+          # Devices allowed with: sudo usbguard allow-device -p <number>
+          # (USBGuard writes them here; the playbook never does.)
+        owner: root
+        group: root
+        mode: "0600"
+        force: false
+      register: base_usbguard_allowed_file
+
+    - name: Configure USBGuard
+      ansible.builtin.template:
+        src: usbguard-daemon.conf.j2
+        dest: /etc/usbguard/usbguard-daemon.conf
+        owner: root
+        group: root
+        mode: "0600"
+      register: base_usbguard_conf
+
+    - name: Start USBGuard now and at boot, with its current rules and settings
+      ansible.builtin.systemd_service:
+        name: usbguard.service
+        state: >-
+          {{ 'restarted' if (base_usbguard_rules_written is changed
+                             or base_usbguard_own_rules is changed
+                             or base_usbguard_allowed_file is changed
+                             or base_usbguard_conf is changed) else 'started' }}
+        enabled: true
+
+    - name: Install the alert for blocked devices
+      ansible.builtin.template:
+        src: usbguard-alert.j2
+        dest: /usr/local/sbin/usbguard-alert
+        owner: root
+        group: root
+        mode: "0750"
+      register: base_usbguard_alert_script
+
+    - name: Install the alert's service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/usbguard-alert.service
+        content: |
+          # Managed by Ansible (base role, tasks/usbguard.yml)
+          [Unit]
+          Description=Alert when USBGuard blocks a USB device
+          After=usbguard.service
+
+          [Service]
+          # --wait: (re)connects whenever USBGuard (re)starts.
+          ExecStart=/usr/bin/usbguard watch --wait --exec /usr/local/sbin/usbguard-alert
+          # A device found blocked at boot, plugged in while the server was off.
+          ExecStartPost=/usr/local/sbin/usbguard-alert --present
+          Restart=always
+          RestartSec=10
+
+          [Install]
+          WantedBy=multi-user.target
+        owner: root
+        group: root
+        mode: "0644"
+      register: base_usbguard_alert_unit
+
+    # usbguard watch opens the script once, when it starts, and runs that copy
+    # for every event: a new script needs a new watcher.
+    - name: Start the alert now and at boot
+      ansible.builtin.systemd_service:
+        name: usbguard-alert.service
+        state: >-
+          {{ 'restarted' if (base_usbguard_alert_unit is changed
+                             or base_usbguard_alert_script is changed) else 'started' }}
+        enabled: true
+        daemon_reload: "{{ base_usbguard_alert_unit is changed }}"
+
+- name: Let the kernel take every USB device again
+  when: not (usbguard_enabled | bool)
+  block:
+    # The alert's service is the sign the playbook switched USBGuard on; one
+    # set up by hand is left alone.
+    - name: Find whether the playbook switched USBGuard on
+      ansible.builtin.stat:
+        path: /etc/systemd/system/usbguard-alert.service
+      register: base_usbguard_alert_unit_found
+
+    - name: Stop USBGuard and its alert
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop: [usbguard-alert.service, usbguard.service]
+      when: base_usbguard_alert_unit_found.stat.exists
+
+    # USBGuard leaves the controllers authorizing no new device, and the
+    # devices it blocked blocked.
+    - name: Let the kernel authorize every USB device
+      ansible.builtin.shell: |
+        set -o pipefail
+        for f in /sys/bus/usb/devices/*/authorized_default; do
+          [ -e "$f" ] && echo 1 > "$f"
+        done
+        for f in /sys/bus/usb/devices/*/authorized; do
+          [ -e "$f" ] && [ "$(cat "$f")" = 0 ] && echo 1 > "$f"
+        done
+        exit 0
+      changed_when: true
+      when: base_usbguard_alert_unit_found.stat.exists
+
+    - name: Remove the alert
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: [/etc/systemd/system/usbguard-alert.service, /usr/local/sbin/usbguard-alert]
+      when: base_usbguard_alert_unit_found.stat.exists
+
+    - name: Forget the alert's service
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: base_usbguard_alert_unit_found.stat.exists

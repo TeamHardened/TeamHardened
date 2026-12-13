@@ -162,6 +162,34 @@ base_kernel_boot_options_skipped: []
 # Learn: roles/base/README.md#kernel-boot-options
 base_module_signatures_required: true
 
+# §doc base.grub-password-setting — A password for the boot menu
+# Whether GRUB asks for a password before anyone at the console can edit a
+# menu entry or open its command line, where adding init=/bin/sh to the
+# kernel's options starts a root shell with no login. Every Linux entry
+# still boots without it, so the host restarts unattended. For physical
+# servers: on a VM, whoever has the console can read the disk from another
+# machine anyway. Needs the password's hash in the vault,
+# vault_grub_password_hash: make it on any of the servers with
+# grub-mkpasswd-pbkdf2 (Debian, Ubuntu) or grub2-mkpasswd-pbkdf2 (Rocky,
+# AlmaLinux, openSUSE), and keep the password in your password manager.
+# GRUB asks for the user root with it.
+# Learn: roles/base/README.md#a-password-for-the-boot-menu
+grub_password_enabled: false
+
+# §doc base.usbguard-setting — USB devices nobody planned for
+# Whether USBGuard blocks every USB device the server did not have when it
+# was switched on, and alerts about each. A device posing as a keyboard
+# types commands into the console faster than anyone can watch. For
+# physical servers: a VM has no USB port anyone can reach. Plug in the
+# keyboard you would use at the console before the run that switches it
+# on: one plugged in later is blocked too (the README says how to allow it).
+# Learn: roles/base/README.md#usb-devices-nobody-planned-for
+usbguard_enabled: false
+# Rules of your own beside the generated ones, one per entry, in USBGuard's
+# rule language (man usbguard-rules.conf), e.g. a model of keyboard on any
+# port: 'allow id 046d:c31c with-interface equals { 03:01:01 03:00:00 }'
+usbguard_rules: []
+
 # §doc base.mac-setting — SELinux or AppArmor enforcing
 # Whether the run stops on a host where SELinux (Rocky, AlmaLinux, openSUSE)
 # is not enforcing, or AppArmor (Debian, Ubuntu) is not enabled. It confines

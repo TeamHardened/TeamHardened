@@ -1,0 +1,53 @@
+# Managed by Ansible — do not edit manually.
+# Role: base | Template: usbguard-daemon.conf.j2
+# Deployed to: /etc/usbguard/usbguard-daemon.conf
+#
+{# §doc base.usbguard-conf — How USBGuard decides #}
+# What USBGuard does with each USB device (man usbguard-daemon.conf). Which
+# devices it allows is in the rules: rules.conf and rules.d/ beside this file.
+
+# The devices the server had when USBGuard was switched on, written once by
+# the playbook.
+RuleFile=/etc/usbguard/rules.conf
+# usbguard_rules from the playbook's settings (50-teamhardened.conf), and the
+# devices allowed since: `usbguard allow-device -p` writes them into the last
+# file here, 90-allowed.conf.
+RuleFolder=/etc/usbguard/rules.d/
+
+# A device no rule allows is blocked: it stays connected, but the kernel
+# never lets a driver use it, so a "keyboard" types nothing and a "network
+# card" carries nothing.
+ImplicitPolicyTarget=block
+
+# At each start, the devices already plugged in go through the rules too, so
+# one plugged in while the server was off, or while USBGuard was stopped, is
+# blocked as well.
+PresentDevicePolicy=apply-policy
+# USB controllers and their root hubs stay as they are: blocking one would
+# cut off every device behind it, the allowed keyboard included.
+PresentControllerPolicy=keep
+# A device plugged in later goes through the rules.
+InsertedDevicePolicy=apply-policy
+# The kernel lets no new device's driver start by itself: USBGuard decides
+# first.
+AuthorizedDefault=none
+# When USBGuard stops, devices stay as it left them: blocked ones stay
+# blocked.
+RestoreControllerDeviceState=false
+
+DeviceManagerBackend=uevent
+
+# Only root may use its commands (usbguard list-devices, allow-device).
+IPCAllowedUsers=root
+IPCAllowedGroups=
+IPCAccessControlFiles=/etc/usbguard/IPCAccessControl.d/
+
+# A rule added with `usbguard allow-device -p` allows the device in any port,
+# not only the one it was in.
+DeviceRulesWithPort=false
+
+# Each decision goes to the audit log, with the rest of the host's audit
+# trail (sudo ausearch -m USER_DEVICE -i).
+AuditBackend=LinuxAudit
+AuditFilePath=/var/log/usbguard/usbguard-audit.log
+HidePII=false
