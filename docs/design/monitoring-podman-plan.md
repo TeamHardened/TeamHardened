@@ -1,6 +1,6 @@
 # Plan: the monitoring server as rootless projects
 
-**Status:** proposed (2026-12-13). Not built. It carries out the `monitoring_server` row of [the Podman plan's Phase 3](podman-plan.md#48-everything-else-that-touches-docker), and replaces the Docker parts of [the monitoring plan](monitoring-plan.md) (M1–M5 still hold).
+**Status:** proposed (2026-12-13), lab checks done the same day ([§7](#7-lab-checks-2026-12-13)). Not built. It carries out the `monitoring_server` row of [the Podman plan's Phase 3](podman-plan.md#48-everything-else-that-touches-docker), and replaces the Docker parts of [the monitoring plan](monitoring-plan.md) (M1–M5 still hold).
 
 ## 1. Why
 
@@ -50,7 +50,7 @@ samples/monitoring/
     template.json
 ```
 
-One directory per service, not one stack, so that each runs as its own project and account. Each follows [Writing Compose files for a rootless host](../../roles/projects/README.md#writing-compose-files-for-a-rootless-host). It keeps today's container hardening (read-only root, `cap_drop: [ALL]`, no new privileges, CPU, memory and process limits, a health check, a tmpfs `/tmp`), with one service and no Compose network. Configuration and passwords are Compose `configs:` and `secrets:` whose `file:` points at the `.example` files, so `docker compose up` works on any machine as it stands. On this host the projects override replaces those sources with the files the host provides (F1, F3), as it does for generated secrets today. Like every sample, each one is also a BunkerWeb template (§3.5).
+One directory per service, not one stack, so that each runs as its own project and account. Each follows [Writing Compose files for a rootless host](../../roles/projects/README.md#writing-compose-files-for-a-rootless-host). It keeps today's container hardening (read-only root, `cap_drop: [ALL]`, no new privileges, CPU, memory and process limits, a health check, a tmpfs `/tmp`), with one service and no Compose network. Configuration is a directory of the sample (`./config/`, holding the `.example` files) mounted read-only where the service reads it, and passwords are Compose `secrets:` with `.example` files, so `docker compose up` works on any machine as it stands. On this host the projects override replaces those sources with what the host provides (F1, F3), as it does for generated secrets today. Like every sample, each one is also a BunkerWeb template (§3.5).
 
 The samples alone are a working monitoring stack for someone running Compose elsewhere. On a host this playbook provisions, the `monitoring_server` role supplies what only the inventory knows (§3.3).
 
@@ -60,20 +60,24 @@ The samples alone are a working monitoring stack for someone running Compose els
 
 Every feature below is a `projects` entry field, so any project can use it. The monitoring role sets the fields on its own entries (§3.3). Each line names the code it extends.
 
-**F1. Configuration files from the host** (`configs`). The host renders a file and validates it before the live copy is replaced. The project reads it as a Compose config, and is reloaded or restarted when it changes.
+**F1. Configuration files from the host** (`configs`). The host renders a service's configuration files, validates each before the live copy is replaced, and mounts their directory into the service, which is reloaded or restarted when one changes.
 
 ```yaml
 configs:
-  - name: prometheus.yml            # the Compose config of that name, in the project's file
-    content: "{{ … }}"              # or src: <path in the inventory directory>, rendered as a template
-    service: prometheus             # which service reads it: for the check and the reload
-    check: [promtool, check, config, /check/file]   # run in that service's verified image
+  - service: prometheus             # which service reads them: for the mount, the check and the reload
+    mount: /etc/prometheus          # replaces the sample's own ./config mount at that path
+    files:
+      prometheus.yml:
+        content: "{{ … }}"          # or src: <path in the inventory directory>, rendered as a template
+        check: [promtool, check, config, --syntax-only, /check/file]   # run in that service's verified image
+      rules/node.yml: {content: "{{ … }}", check: [promtool, check, rules, /check/file]}
     on_change: reload               # reload (SIGHUP) | restart | none
 ```
 
-- **Where it lives.** It is written root-owned beside the generated secrets in the account's private home (`project-configs/`), labelled for containers on SELinux hosts (as `project-secrets/` is). It is readable inside the container the way generated secrets are, never writable by the account.
+- **Where it lives.** One root-owned directory per service in the account's private home (`project-configs/<service>/`), labelled for containers on SELinux hosts (as `project-secrets/` is). The files are 0644: the service's own user inside the container (a subordinate ID) reads them, and neither the account nor the container's root can change them (checked on all four distributions, §7).
+- **A directory, never single files.** A file is replaced by renaming a checked copy over it, so a reader never sees half a file. A single-file bind mount (what Compose's own `configs:` and `secrets:` are, outside Swarm) keeps showing the old file after such a rename, until the container is recreated; a mounted directory shows the new one (§7).
 - **The check.** The check runs the service's own verified image as the project's account, with no network, a read-only root and no capabilities, against the new file mounted read-only (`projectctl check <project> <service> …`). Only a file that passes replaces the live one. This is today's `promtool`/`amtool` validation, made generic. A rule file with a typo fails the run and never reaches the running Prometheus.
-- **The reload.** `projectctl signal <project> <service> HUP`, or a restart of the service through projectctl.
+- **The reload.** `projectctl signal <project> <service> HUP` (the engine's `kill --signal HUP`, as the account), or a restart of the service through projectctl.
 - **Extends:** the override's secret mapping ([projectctl override](../../roles/projects/files/projectctl.py#L378 "§doc projects.override")), [generated secrets](../../roles/projects/tasks/accounts.yml#L96 "§doc projects.secrets") and [SELinux labels](../../roles/projects/tasks/selinux.yml#L2 "§doc projects.selinux").
 
 **F2. Links between projects on loopback** (`connects_to`).
@@ -91,6 +95,7 @@ configs:
   - **Podman:** the service runs on `pasta` with one `-T` forward per linked port, as the WAF does, and `host-loopback` is `127.0.0.1`.
   - **Rootless Docker:** the account's daemon maps the host's loopback, as it does for the WAF, and `host-loopback` is `10.0.2.2`.
 - **What the playbook refuses:** a consumer service that has a Compose network of its own (pasta mode cannot join one), a linked port the consumer itself listens on, and a link to a project not on this host.
+- **A refused connection looks like a timeout** to the client inside the container: pasta accepts it there, and only its connection on the host is refused. `project-help` and the troubleshooting text must say so, or a missing `connects_to` looks like a slow service.
 
 **F3. Secrets from the inventory** (`secrets: [{name, value}]`). A secret whose value the deployment provides (from the vault), next to the generated ones. It is written by root with `no_log`, and rewritten when the value changes, unlike a generated secret. That's needed for Grafana's admin password (`vault_monitoring_grafana_admin_password`) and the scrape password. It also suits the samples that take an outside credential (Mattermost's SMTP password, for example) without `put-secret` by hand. **Extends:** [generated secrets](../../roles/projects/tasks/accounts.yml#L96 "§doc projects.secrets").
 
@@ -104,7 +109,7 @@ It adds the three projects as **internal projects**, the way the bunkerweb role 
 
 | Project | From | `configs` (F1) | `secrets` | `connects_to` (F2) | egress | published |
 |---|---|---|---|---|---|---|
-| `monitoring-prometheus` | `samples/monitoring/prometheus` | `prometheus.yml`, `rules/*.yml`, `web-config.yml`, `ca.crt` (TLS mode); checked with `promtool`, reload on change | `web_password` (generated), `scrape_password` (F3) | alertmanager 9093; this host's exporter (§3.4) | the exporter port to each target's address only; no DNS | `127.0.0.1:9090` (Grafana; admins, F5) |
+| `monitoring-prometheus` | `samples/monitoring/prometheus` | `/etc/prometheus`: `prometheus.yml`, `rules/*.yml`, `web-config.yml`, `ca.crt` (TLS mode); checked with `promtool`, reload on change | `web_password` (generated), `scrape_password` (F3) | alertmanager 9093; this host's exporter (§3.4) | the exporter port to each target's address only; no DNS | `127.0.0.1:9090` (Grafana; admins, F5) |
 | `monitoring-alertmanager` | `samples/monitoring/alertmanager` | `alertmanager.yml`, `web-config.yml`; checked with `amtool`, reload on change | `web_password`, `bridge_token` | the alert bridge (§3.4) | none, no DNS | `127.0.0.1:9093` (Prometheus, Grafana) |
 | `monitoring-grafana` | `samples/monitoring/grafana` | provisioning, the starter dashboard; restart on change | `admin_password` (F3), `web_password` | prometheus 9090, alertmanager 9093 | none, no DNS | `127.0.0.1:3000` (admins, F5; the WAF, §3.5) |
 
@@ -175,23 +180,45 @@ Turning monitoring off removes the three internal projects, with data kept (F4),
 - **D3. Generated secrets shared between projects?** F3 handles `web_password` as an inventory secret the role generates. A generic "shared secret" between projects would be neater, but nothing else needs it yet. Proposed: not now.
 - **D4. Keep data on removal (F4) for every project?** Proposed: off by default, as now. The README already tells people to export first, and a kept home keeps a locked account and its ID range.
 
-## 7. To check before building (on the lab VMs, one per distribution)
+## 7. Lab checks (2026-12-13)
 
-1. **Chained links on pasta.** Each check runs with egress closed, on each distribution:
-   - Grafana (pasta, `-T 9090,9093`) reaches Prometheus and Alertmanager, each published on `127.0.0.1` by another account.
-   - The owner guards refuse a third account, its containers and an admin without the group.
-2. **An SSH tunnel through an F5 guard.** `ssh -L 3000:127.0.0.1:3000` works for a superuser and fails for a project-admin of another project. This confirms the tunnel's connection is owned by the admin's session, and that `--suppl-groups` matches the superusers' group.
-3. **Configs read by a non-root container user.** Prometheus runs as `nobody` inside the container, which maps to a subordinate ID, not the account. It must read files root renders, on SELinux enforcing (Rocky, Leap) and AppArmor (Ubuntu), the way it reads generated secrets.
-4. **node_exporter with two listen addresses** (VPN address and `127.0.0.1`) at the version each distribution gets.
-5. **The bridge on loopback.** Alertmanager on pasta (`-T 9095`) reaches the socket-activated bridge. The owner guard refuses every other account, and the alert reaches email and chat.
-6. **Reloads.** `projectctl signal … HUP` reloads Prometheus and Alertmanager under rootless Podman and rootless Docker. A configuration that fails the check leaves the running service untouched.
+Run by hand on the four lab VMs, each provisioned by this playbook with its default hardening, against throwaway accounts made the way the projects role makes them (own subordinate ID range, lingering user manager, images pulled by `ct-pull` and loaded by ID). The firewall rules were the owner rules this design adds, in a separate chain, and a socket-activated stand-in for the alert bridge. Everything was removed afterwards.
+
+| Check | Debian 13 (Podman 5.4.2) | Ubuntu 26.04 (5.7.0) | Rocky 10 (6.1.4) | Leap 16.1 (5.8.2, runc) |
+|---|---|---|---|---|
+| 1. Grafana's account reaches Prometheus and Alertmanager through pasta `-T`; Prometheus reaches Alertmanager | ✅ | ✅ | ✅ | ✅ ¹ |
+| 1. A third account, its containers and a non-superuser are refused; root is let through; Grafana's account reaches nothing else, the internet included | ✅ | ✅ | ✅ | ✅ ¹ |
+| 2. A superuser's SSH tunnel passes the guard (`--gid-owner --suppl-groups`); its tunnel to the bridge does not | ✅ | ✅ | ✅ | ✅ ¹ |
+| 2. A project-admin's SSH tunnel is refused, and passes once its UID is allowed (control) | — ² | — ² | ✅ | — ² |
+| 3. Prometheus' user (`nonroot`, a subordinate ID) reads root-owned 0644 files; the account and the container's root cannot change them; no SELinux or AppArmor denial | ✅ | ✅ | ✅ (enforcing) | ✅ ¹ (enforcing) |
+| 4. node_exporter listens on `127.0.0.1` and the host's address at once | ✅ 1.9.0 | ✅ 1.10.2 | ✅ 1.13.1 (EPEL) | ✅ 1.8.2 |
+| 5. Alertmanager's account reaches the socket-activated bridge on loopback; other accounts' containers and a superuser are refused | ✅ | ✅ | ✅ | ✅ ¹ |
+| 6. `promtool` in the verified image, as the account, with no network, passes a good file and refuses a bad one | ✅ | ✅ | ✅ | ✅ ¹ |
+| 6. A file renamed into a mounted directory, then `kill --signal HUP` as the account: the new configuration is live | ✅ | ✅ | ✅ | ✅ ¹ |
+| 6. A single-file mount after a rename still shows the old file; after an in-place write, the new one | stale / new | stale / new | stale / new | stale / new ¹ |
+
+¹ Only with `/proc` remounted without `hidepid` for the run (see below); restored exactly afterwards.
+² The project-admin account has a TOTP enrolment on the Rocky VM only. On the others the same refusal was checked from the host (`sudo -u pa1`), not through SSH.
+
+**What changed in the design because of it:** F1 mounts a directory per service instead of single files (a renamed file is invisible behind a single-file mount), and F2 notes that a refused link looks like a timeout. Prometheus' image runs as `nonroot` (65532), not `nobody`.
+
+**Not checked:** rootless Docker (no lab host runs `container_platform: docker`); the real alert path to email and chat, which needs the built role.
+
+### Found: `/proc` hidepid stops every rootless container on openSUSE Leap
+
+Not caused by this design, and blocking it on Leap: **with the base role's `proc_hidepid_enabled` (the default), no rootless container starts on Leap 16.1**, a one-line `echo` included. Leap ships only runc (1.4.3 since its 2026-12-10 update; no crun in 16.1). Inside the account's user namespace runc asks `busctl --user status` for the user manager's owner (`OwnerUID`), which sd-bus reads from the manager's `/proc/<pid>/cgroup`. hidepid hides the account's own user manager from inside its user namespace, so no owner is found, runc assumes it is root, asks the system's systemd for the container's cgroup, and polkit refuses ("Interactive authentication required"). Remounting `/proc` without hidepid made the same container start, and restoring it broke it again. Debian, Ubuntu and Rocky use crun, which does not make this lookup, and are not affected. The lab missed it because its Leap VM runs no projects.
+
+Probably affected too, not yet checked: **rootless Docker on every distribution**, whose daemons run containers with runc and, on cgroup v2, through systemd ([its daemon.json](../../roles/projects/templates/dockerd-daemon.json.j2) sets no cgroup driver).
+
+Also seen: a `restorecon -R` over a project account's home relabels Podman's image store to `var_lib_t` (the policy default for that path), after which images with dynamically linked programs fail under SELinux ("cannot apply additional memory protection after relocation"). Podman labels the store itself when it creates it, and nothing in the playbook relabels it, but a full relabel (`/.autorelabel`, `fixfiles`) would. A file-context rule for `<projects_accounts_home>/[^/]+/\.local/share/containers` (as the policy has for `/home`) would keep it; still to be checked on Rocky.
 
 ## 8. Phases
 
+0. **First, the hidepid blocker** (§7): rootless containers must start on Leap with `/proc` hidepid, and rootless Docker must be checked on every distribution. It affects every project on those hosts, not only this design.
 1. **Generic features, F1–F5,** in the projects role, each with a Molecule assertion in the `podman` scenario and the rootless Docker one. Each is a plain project feature with its own CHANGELOG entry and a section in the projects README.
 2. **The three samples,** with READMEs and templates, run as ordinary projects in a Molecule scenario (like `first_site`).
 3. **The monitoring_server role as a provider of internal projects,** the bridge and self-scrape on loopback, and `docker_rootful` without its monitoring clause. The `monitoring_server` Molecule scenario moves from Docker-in-Docker to the Podman scenario's systemd containers and keeps its checks: healthy services, every target scraped, an alert to email and chat, removal with data kept.
-4. **Lab runs** on the four distributions (§7 first), then the docs:
+4. **Lab runs** of the built roles on the four distributions, then the docs:
    - The monitoring_server README rewritten. Its "Docker, not Podman" trade-off goes.
    - The projects README: the new fields, and the monitoring server line under Trade-offs removed.
    - CLAUDE.md's docker role line, without the monitoring server.
