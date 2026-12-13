@@ -8,6 +8,7 @@
 | [dns.yml](dns.yml) | The [dns role](../../roles/dns/README.md) sends every lookup to the provider over TLS, sets the network's own DNS servers aside, and puts the old resolver back when the provider cannot answer |
 | [container-dns.yml](container-dns.yml) | Root Docker's, rootless Podman's and rootless Docker's containers resolve through the host's resolver, any other DNS server is refused and logged, after a reboot too, and [`dns_provider: dhcp`](../../roles/dns/README.md#on-your-runtime) takes it all out |
 | [router-advertisements.yml](router-advertisements.yml) | A forged IPv6 router advertisement gives the host neither an address nor a route once the [base role](../../roles/base/README.md#ipv6-router-advertisements) refuses them, whichever of the kernel, systemd-networkd, NetworkManager or dhcpcd listens, and `ipv6_router_advertisements: accept` undoes it live |
+| [base-hardening.yml](base-hardening.yml) | On a host the playbook provisioned, the [base role](../../roles/base/README.md)'s kernel measures work: no refused module loads (from an ordinary account's socket, root's mount or `modprobe`), the kernel booted with its options and refuses a module whose signature was cut off, `/proc` hides other accounts' processes, `/tmp` gives no setuid or device rights, io_uring is refused, the clock follows an NTS-authenticated server, and SELinux or AppArmor enforces |
 | [tailscale-dns.yml](tailscale-dns.yml) | With a DNS provider, [Tailscale](../../roles/tailscale/README.md) answers only the tailnet's names, and that route survives restarts and the dns role |
 
 ## Why audit rules need a kernel
@@ -23,6 +24,24 @@ It never loads the final `-e 2` (which would lock the rules until the next reboo
 ## Why router advertisements need a network manager
 
 Who listens to IPv6 router advertisements differs by distribution, and the kernel's setting alone does not stop a network manager that listens on its own: NetworkManager and systemd-networkd set the kernel's `accept_ra` to 0 and take the advertisements themselves. The test plays the attacker. It lays two virtual cables (veth) on each VM, each with its far end in a network namespace that sends forged advertisements ([send-forged-ra.py](send-forged-ra.py)): one cable handled by the VM's own network manager, the other by the kernel alone. Before the role both take an address and a default route from the forger, so the test can see an attack. After the role neither does. It also runs the role's way back (`accept`) and checks that the manager's cable listens again.
+
+## Why the base role's measures need a provisioned host
+
+Most of the base role's kernel measures take effect only at boot (the kernel's options, signed modules only, `/tmp` in memory), and the rest depend on each other (the blocklist, `/proc`, chrony's NTS). So this test does not apply the role itself: it runs on a VM that `playbook.yml` provisioned and that has rebooted since, and reads the deployment's own settings (`base_kernel_modules_allowed`, `base_kernel_boot_options_skipped` and the switches) from its inventory. Run it with the same inventory and connection as the playbook, after `scripts/ansible-connect.py`.
+
+Each check plays the attack the measure stops, then reads what the kernel did:
+
+- **Modules:** an ordinary account opens a socket of each refused protocol, and root mounts each refused filesystem and asks for each refused module by name; none may be in `/proc/modules` afterwards. One the kernel does not have, or has built in, is skipped. On a host where the blocklist fails, the test unloads what it loaded; one the kernel keeps in use (sctp) stays until the next boot, and the report names it.
+- **Signed modules only:** a module the distribution signed (`dummy`, `ifb` or `nlmon`, whichever is not loaded), with its signature cut off by [base-hardening-probe.py](base-hardening-probe.py), must be refused with "Key was rejected by service". It is tried only once the kernel enforces signatures, so a failing host never loads it.
+- **/proc, /tmp, io_uring:** the probe, run as `nobody`, counts other accounts' processes (none, while a member of the `proc` group sees them), runs a setuid copy of `id` from `/tmp` (it must not report root), opens a device file made there (refused) and sets up an io_uring (refused).
+- **The clock, SELinux or AppArmor:** chrony's selected source must be one it authenticated with NTS (unless `time_nts_enabled: false`), and the kernel must enforce SELinux, or AppArmor with profiles in enforce mode.
+
+```bash
+scripts/ansible-connect.py -i <inventory> -l <test host>
+ansible-playbook tests/kernel/base-hardening.yml -i <inventory> -l <test host>
+```
+
+The test fails with every problem it found, for example `boot options missing from /proc/cmdline (reboot after the run?)`.
 
 ## Running them
 

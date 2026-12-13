@@ -1,0 +1,319 @@
+---
+# =============================================================================
+# tests/kernel/base-hardening.yml — the base role's kernel measures, at work
+#
+# WHY A TEST OUTSIDE MOLECULE:
+#   A container shares its host's kernel: it cannot boot with the role's
+#   kernel options, load or refuse a module, or mount /proc and /tmp its own
+#   way. This test runs on a VM that playbook.yml provisioned and that has
+#   rebooted since (the boot options and /tmp take effect at boot), and
+#   checks what the kernel does, not what the role wrote:
+#     1. an ordinary account opening a socket of each refused protocol, and
+#        root mounting each refused filesystem or asking for each refused
+#        module, loads none of them;
+#     2. the kernel started with every boot option, and refuses a module the
+#        distribution signed once its signature is cut off;
+#     3. an ordinary account sees only its own processes in /proc, a member
+#        of the proc group sees them all;
+#     4. a setuid program in /tmp gives no rights, a device file there does
+#        not open;
+#     5. io_uring is refused;
+#     6. the clock follows a time server it authenticated with NTS;
+#     7. SELinux or AppArmor enforces.
+#   It reads the deployment's own settings (base_kernel_modules_allowed,
+#   base_kernel_boot_options_skipped, ...) from the inventory, and removes
+#   what it made. On a host where the blocklist fails, it unloads each
+#   module it made the kernel load; one the kernel keeps in use (sctp)
+#   stays until the next boot, and the report names it.
+#   ansible-playbook tests/kernel/base-hardening.yml -i <inventory>
+# =============================================================================
+
+- name: The base role's kernel measures on real VMs
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    _probe_dir: /run/kernel-test
+    _probe: "{{ _probe_dir }}/base-hardening-probe.py"
+    _nobody: setpriv --reuid=65534 --regid=65534 --clear-groups --reset-env
+    _role_vars: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/roles/base/vars/main.yml') | from_yaml }}"
+    # The deployment's settings where it has them, the role's defaults where not.
+    _allowed: "{{ base_kernel_modules_allowed | default([]) }}"
+    _skipped: "{{ base_kernel_boot_options_skipped | default([]) }}"
+    _refused: "{{ _role_vars.base_kernel_module_blocklist.keys() | reject('in', _allowed) | list }}"
+    _boot_options: >-
+      {{ (_role_vars.base_kernel_boot_options
+          | reject('regex', '^(' ~ (_skipped | map('regex_escape') | join('|') or '(?!)') ~ ')(=|$)') | list)
+         + (['module.sig_enforce=1'] if base_module_signatures_required | default(true) | bool else []) }}
+    _filesystems: [cramfs, freevxfs, jffs2, hfs, hfsplus, udf]
+  tasks:
+    - name: Check the playbook provisioned this host
+      ansible.builtin.stat:
+        path: /etc/modprobe.d/00-teamhardened-blocklist.conf
+      register: _provisioned
+      failed_when: not _provisioned.stat.exists
+      # Without it, there is nothing to test: run playbook.yml on the VM,
+      # reboot it, then this test.
+
+    # In /run, so it is gone at the next boot even if the test stops
+    # half-way; removed at the end otherwise.
+    - name: Make a directory an ordinary account can read
+      ansible.builtin.file:
+        path: "{{ _probe_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Copy the probe where an ordinary account can run it
+      ansible.builtin.copy:
+        src: base-hardening-probe.py
+        dest: "{{ _probe }}"
+        mode: "0755"
+
+    # ---- 1. Modules refused ------------------------------------------------
+    # Which refused modules this kernel has as a file: one it lacks cannot
+    # load anyway, one built in is there from boot (the role's README says
+    # which), and neither is a failure of the blocklist.
+    - name: Find which refused modules this kernel has as files
+      ansible.builtin.command: modinfo -n {{ item }}
+      loop: "{{ _refused }}"
+      register: _modfiles
+      changed_when: false
+      failed_when: false
+
+    - name: Note the modules loaded before the test
+      ansible.builtin.command: cat /proc/modules
+      register: _mods_before
+      changed_when: false
+
+    - name: Open a socket of each refused protocol, as an ordinary account
+      ansible.builtin.command: "{{ _nobody }} python3 -I {{ _probe }} sockets"
+      register: _sockets
+      changed_when: false
+
+    - name: Mount each refused filesystem, as root
+      ansible.builtin.shell: |
+        d=$(mktemp -d)
+        for fs in {{ _filesystems | join(' ') }}; do
+          mount -t "$fs" -o ro none "$d" 2>/dev/null && umount "$d"
+        done
+        rmdir "$d"
+      changed_when: false
+
+    # What modprobe refuses with "install /bin/false" fails here. A module
+    # that a built-in module names as a soft dependency (ksmbd on Debian)
+    # is known to load by name, by root alone: it is left out, as in the
+    # role's own check.
+    - name: Read the soft dependencies of built-in modules
+      ansible.builtin.command: cat /lib/modules/{{ ansible_facts.kernel }}/modules.softdep
+      register: _softdep
+      changed_when: false
+      failed_when: false
+
+    - name: Ask for each refused module by name, as root
+      ansible.builtin.command: modprobe {{ item }}
+      loop: >-
+        {{ _modfiles.results | selectattr('rc', 'equalto', 0)
+           | rejectattr('stdout', 'search', 'builtin') | map(attribute='item')
+           | reject('in', _softdep_names) | list }}
+      vars:
+        # The file spells names with _ or -, as each module was built.
+        _softdep_names: >-
+          {{ _softdep.stdout_lines | default([]) | select('match', '^softdep ')
+             | map('split') | map(attribute=1) | map('replace', '_', '-') | list
+             + _softdep.stdout_lines | default([]) | select('match', '^softdep ')
+             | map('split') | map(attribute=1) | map('replace', '-', '_') | list }}
+      register: _modprobe
+      changed_when: false
+      failed_when: false
+
+    - name: Read the modules loaded after the test
+      ansible.builtin.command: cat /proc/modules
+      register: _mods_after
+      changed_when: false
+
+    - name: Unload any refused module the test made the kernel load
+      ansible.builtin.command: modprobe -r {{ item }}
+      loop: "{{ _newly_loaded }}"
+      changed_when: true
+      failed_when: false
+      vars:
+        _newly_loaded: >-
+          {{ (_mods_after.stdout_lines | map('split') | map('first') | list)
+             | difference(_mods_before.stdout_lines | map('split') | map('first') | list) }}
+
+    - name: Read the modules still loaded after unloading
+      ansible.builtin.command: cat /proc/modules
+      register: _mods_left
+      changed_when: false
+
+    # ---- 2. Boot options and signed modules --------------------------------
+    - name: Read the kernel's command line and its signature enforcement
+      ansible.builtin.command: cat /proc/cmdline /sys/module/module/parameters/sig_enforce
+      register: _cmdline
+      changed_when: false
+
+    # A module the distribution signed, its signature cut off: the kernel
+    # must refuse it ("Key was rejected by service"). Only tried when the
+    # kernel enforces signatures, so a failing host never loads it. The
+    # module is one nothing here uses and nothing has loaded.
+    - name: Load a module whose signature was cut off
+      ansible.builtin.shell: |
+        set -o pipefail
+        [ "$(cat /sys/module/module/parameters/sig_enforce)" = Y ] || { echo "not-enforced"; exit 0; }
+        for m in dummy ifb nlmon; do
+          grep -q "^$m " /proc/modules && continue
+          f=$(modinfo -n "$m" 2>/dev/null) || continue
+          case "$f" in
+            *.ko) cat "$f" ;;
+            *.ko.xz) xz -dc "$f" ;;
+            *.ko.zst) zstd -qdc "$f" ;;
+            *.ko.gz) gzip -dc "$f" ;;
+            *) continue ;;
+          esac > "{{ _probe_dir }}/signed.ko" || continue
+          python3 -I {{ _probe }} strip "{{ _probe_dir }}/signed.ko" "{{ _probe_dir }}/unsigned.ko" || continue
+          if out=$(insmod "{{ _probe_dir }}/unsigned.ko" 2>&1); then
+            rmmod "$m"; echo "loaded $m"
+          else
+            echo "refused $m: $out"
+          fi
+          exit 0
+        done
+        echo "no-candidate"
+      args:
+        executable: /bin/bash
+      register: _unsigned
+      changed_when: false
+
+    # ---- 3. /proc ----------------------------------------------------------
+    - name: Read the proc group
+      ansible.builtin.getent:
+        database: group
+        key: proc
+      failed_when: false
+
+    - name: Count other accounts' processes, as an ordinary account
+      ansible.builtin.command: "{{ _nobody }} python3 -I {{ _probe }} procs"
+      register: _procs_nobody
+      changed_when: false
+
+    - name: Count them as an ordinary member of the proc group
+      ansible.builtin.command: >-
+        setpriv --reuid=65534 --regid=65534 --groups={{ ansible_facts.getent_group.proc[1] }}
+        --reset-env python3 -I {{ _probe }} procs
+      register: _procs_group
+      changed_when: false
+      when: (ansible_facts.getent_group | default({})).proc is defined
+
+    # ---- 4. /tmp -----------------------------------------------------------
+    - name: Try a setuid program and a device file in /tmp
+      ansible.builtin.shell: |
+        set -u
+        findmnt -no FSTYPE,OPTIONS /tmp
+        cp /usr/bin/id /tmp/kernel-test-id && chmod 4755 /tmp/kernel-test-id
+        echo "euid $({{ _nobody }} /tmp/kernel-test-id -u)"
+        mknod /tmp/kernel-test-null c 1 3
+        if echo x > /tmp/kernel-test-null 2>/dev/null; then echo "device opened"; else echo "device refused"; fi
+        rm -f /tmp/kernel-test-id /tmp/kernel-test-null
+      args:
+        executable: /bin/bash
+      register: _tmp
+      changed_when: false
+
+    # ---- 5. io_uring -------------------------------------------------------
+    - name: Set up an io_uring, as an ordinary account
+      ansible.builtin.command: "{{ _nobody }} python3 -I {{ _probe }} io_uring"
+      register: _io_uring
+      changed_when: false
+
+    # ---- 6. The clock ------------------------------------------------------
+    - name: Read chrony's sources and how each is authenticated
+      ansible.builtin.shell: |
+        chronyc -n -c sources
+        echo ---
+        chronyc -n -c authdata
+        echo ---
+        chronyc tracking
+      register: _chrony
+      changed_when: false
+      failed_when: false
+
+    # ---- 7. SELinux or AppArmor --------------------------------------------
+    - name: Read whether SELinux or AppArmor enforces
+      ansible.builtin.shell: |
+        if [ -e /sys/fs/selinux/enforce ]; then
+          echo "selinux $(cat /sys/fs/selinux/enforce)"
+        fi
+        if [ -e /sys/kernel/security/apparmor/profiles ]; then
+          echo "apparmor $(cat /sys/module/apparmor/parameters/enabled) $(grep -c '(enforce)' /sys/kernel/security/apparmor/profiles)"
+        fi
+      register: _mac
+      changed_when: false
+
+    - name: Remove the probe
+      ansible.builtin.file:
+        path: "{{ _probe_dir }}"
+        state: absent
+
+    # ---- The verdict -------------------------------------------------------
+    - name: Report what the kernel did
+      vars:
+        _have_file: >-
+          {{ _modfiles.results | selectattr('rc', 'equalto', 0)
+             | rejectattr('stdout', 'search', 'builtin') | map(attribute='item')
+             | map('replace', '-', '_') | list }}
+        _before: "{{ _mods_before.stdout_lines | map('split') | map('first') | list }}"
+        _after: "{{ _mods_after.stdout_lines | map('split') | map('first') | list }}"
+        _loaded_refused: "{{ _have_file | select('in', _after) | list }}"
+        _loaded_by_test: "{{ _loaded_refused | reject('in', _before) | list }}"
+        _left: "{{ _mods_left.stdout_lines | map('split') | map('first') | select('in', _loaded_by_test) | list }}"
+        _socket_opened: "{{ _sockets.stdout | from_json | dict2items | selectattr('value', 'equalto', 'opened') | map(attribute='key') | list }}"
+        _cmdline_words: "{{ _cmdline.stdout_lines[0].split() }}"
+        _missing_options: "{{ _boot_options | reject('in', _cmdline_words) | list }}"
+        _sig_enforce: "{{ _cmdline.stdout_lines[1] | default('') }}"
+        _sig_required: "{{ base_module_signatures_required | default(true) | bool }}"
+        _unsigned_refused: "{{ _unsigned.stdout is search('^refused .*(Key was rejected|Required key not available)') }}"
+        _tmp_lines: "{{ _tmp.stdout_lines }}"
+        _chrony_parts: "{{ _chrony.stdout.split('---') }}"
+        _selected: >-
+          {{ (_chrony_parts[0] | trim).splitlines() | map('split', ',')
+             | selectattr(1, 'equalto', '*') | map(attribute=2) | list }}
+        _nts_sources: >-
+          {{ (_chrony_parts[1] | default('') | trim).splitlines() | map('split', ',')
+             | selectattr(1, 'equalto', 'NTS') | map(attribute=0) | list }}
+        _nts_wanted: "{{ time_nts_enabled | default(true) | bool }}"
+        _mac_line: "{{ _mac.stdout | trim }}"
+        _problems: >-
+          {{ ([('refused modules loaded by the test: ' ~ _loaded_by_test | join(', '))] if _loaded_by_test else [])
+             + ([('of those, in use until the next boot: ' ~ _left | join(', '))] if _left else [])
+             + ([('refused modules already loaded before the test (since boot or by hand): ' ~ (_loaded_refused | reject('in', _loaded_by_test) | join(', ')))]
+                if _loaded_refused | reject('in', _loaded_by_test) | list else [])
+             + ([('an ordinary account opened sockets of: ' ~ _socket_opened | join(', '))] if _socket_opened else [])
+             + ([('boot options missing from /proc/cmdline (reboot after the run?): ' ~ _missing_options | join(' '))] if _missing_options else [])
+             + (['the kernel does not enforce module signatures'] if _sig_required and _sig_enforce != 'Y' else [])
+             + ([('a module without its signature was not refused: ' ~ _unsigned.stdout)] if _sig_required and not _unsigned_refused else [])
+             + ([('an ordinary account sees ' ~ (_procs_nobody.stdout | from_json).others ~ ' processes of other accounts')]
+                if (proc_hidepid_enabled | default(true) | bool) and (_procs_nobody.stdout | from_json).others > 0 else [])
+             + (['a member of the proc group sees no other account\'s processes']
+                if (proc_hidepid_enabled | default(true) | bool) and (_procs_group.stdout | default('{"others": 0}') | from_json).others == 0 else [])
+             + ([('/tmp is not tmpfs with nosuid,nodev: ' ~ _tmp_lines[0])]
+                if (base_tmp_in_memory | default(true) | bool)
+                   and not (_tmp_lines[0] is search('^tmpfs ') and _tmp_lines[0] is search('nosuid') and _tmp_lines[0] is search('nodev')) else [])
+             + (['a setuid program in /tmp ran as root'] if 'euid 0' in _tmp_lines else [])
+             + (['a device file in /tmp opened'] if 'device opened' in _tmp_lines else [])
+             + ([('io_uring was not refused: ' ~ (_io_uring.stdout | from_json).io_uring)]
+                if (_io_uring.stdout | from_json).io_uring != 'EPERM' else [])
+             + (['chrony has no selected source'] if _selected | length == 0 else [])
+             + ([('chrony\'s selected source is not authenticated with NTS: ' ~ _selected | join(', '))]
+                if _nts_wanted and _selected | length > 0 and _selected[0] not in _nts_sources else [])
+             + (['chrony reports the clock unsynchronised'] if _chrony.stdout is not search('Leap status\s*:\s*Normal') else [])
+             + ([('neither SELinux nor AppArmor enforces: ' ~ (_mac_line or 'neither is present'))]
+                if not (_mac_line is search('^selinux 1') or _mac_line is search('^apparmor Y [1-9]')) else []) }}
+      ansible.builtin.assert:
+        that: _problems | length == 0
+        fail_msg: "{{ _problems }}"
+        success_msg: >-
+          OK: {{ _have_file | length }} refused modules stayed out (sockets: {{ _sockets.stdout }});
+          boot options present, unsigned module {{ _unsigned.stdout.split(':')[0] }};
+          /proc hides {{ (_procs_group.stdout | default('{"others": 0}') | from_json).others }} processes from an ordinary account;
+          /tmp {{ _tmp_lines[0] }}; io_uring refused; clock on {{ _selected | join(', ') }} (NTS);
+          {{ _mac_line }}

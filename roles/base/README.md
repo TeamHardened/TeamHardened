@@ -492,7 +492,7 @@ A node must forward packets between interfaces and let iptables see bridged pod 
 
 ## Check it yourself
 
-These commands only read; they are safe on a production server.
+These commands only read; they are safe on a production server. On a test VM, [base-hardening.yml](../../tests/kernel/base-hardening.yml) goes further and plays the attacks: it tries to load the refused modules and a module without its signature, and to use `/proc`, `/tmp` and io_uring as an ordinary account ([how](../../tests/kernel/README.md#why-the-base-roles-measures-need-a-provisioned-host)).
 
 1. **The kernel settings are in effect:**
 
