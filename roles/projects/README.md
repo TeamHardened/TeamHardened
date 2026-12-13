@@ -393,7 +393,7 @@ Containers start with **crun** on Debian, Ubuntu and Rocky, on either engine: ea
 - **On Podman, clients' addresses are hidden behind Compose networks**: a container sees Podman's gateway unless it uses `pasta` networking.
 - **Docker costs about 110–230 MB of memory per project**, for its daemon; Podman ~20–35 MB.
 - **`no-new-privileges` breaks images that need setuid tools** (ping, sudo, mount); `containers_no_new_privileges_enabled: false` turns it off for every project.
-- **Updates use `projectctl`, not Podman's own auto-update**, whose rollback on Podman 5.4 (Debian 13, Leap 16) leaves a failed service down.
+- **Updates use `projectctl`, not Podman's own auto-update**, whose rollback on Debian 13's Podman leaves a failed service down.
 - **The monitoring server keeps a root Docker daemon** for its own stack ([monitoring_server](../monitoring_server/README.md)); its projects, if any, still run rootless.
 - **A deleted project loses its volumes** with its account; export them first.
 
