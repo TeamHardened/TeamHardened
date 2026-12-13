@@ -1,6 +1,6 @@
 # Storage: separate volumes for what can fill the disk
 
-**Status:** proposed (2026-12-13), not built. Decided so far: three layouts are offered as one setting, separate volumes are the default, and `/var/log/audit` gets a volume of its own in that default. The [open questions](#open-questions) need answers before building.
+**Status:** proposed (2026-12-13), not built. Decided so far: three layouts are offered as one setting, separate volumes are the default, and `/var/log/audit` gets a volume of its own in that default. `nosuid` on container storage is the admins' choice, off by default. The [open questions](#open-questions) need answers before building.
 
 ## The problem
 
@@ -43,7 +43,7 @@ A host that cannot have the layout asked for (no free space, a provider image no
 | `/var/log`, `/var/log/audit` | `nodev,nosuid,noexec` | |
 | `/home` | `nodev,nosuid` | `noexec`: admins run their own scripts |
 | `/var` | `nodev,nosuid` | `noexec`: `/var/lib` holds programs that run (container layers, package scripts) |
-| container storage | `nodev` | `noexec`: every container's programs run from there. `nosuid`: see [Container storage and nosuid](#container-storage-and-nosuid) |
+| container storage | `nodev`; `nosuid` only if the admins choose it | `noexec`: every container's programs run from there. `nosuid` by default: see [Container storage and nosuid](#container-storage-and-nosuid) |
 | `/boot` | unchanged | only root writes there, and root can remount it (as [docs/compliance.md](../compliance.md) says) |
 
 In `single` and `volumes`, a path that is not its own file system (`/var/log`, `/home`) gets its options from a bind mount onto itself in `/etc/fstab`. In `cis`, it is a volume with the same options.
@@ -106,7 +106,13 @@ Every volume can grow while mounted: `community.general.lvol` with `resizefs: tr
 
 ### Container storage and nosuid
 
-`nosuid` on the container storage would make setuid programs and file capabilities inside every rootless container do nothing. Images built for rootless containers seldom need them, but some do (`ping` with a file capability, `su` or `sudo` inside an image). Before `nosuid` goes on, the Molecule scenarios `projects_podman` and `projects_docker`, and every sample under `samples/`, must pass with it, on each distribution, with both native overlay and fuse-overlayfs. Whether overlayfs applies the underlying mount's `nosuid` to the files it shows is itself to be measured, not assumed. Without a clean result, the container storage gets `nodev` alone.
+`nosuid` on the container storage would make setuid programs and file capabilities inside every container do nothing. Many images never use them, but some do (`ping` with a file capability, `su` or `sudo` inside an image), and which ones a deployment runs is known only to its admins. No test of the samples can answer that for them: the samples are examples, not the images a deployment will run.
+
+So `nosuid` there is an option, `storage_containers_nosuid: false` by default. A superuser who has checked their own projects' images turns it on in `settings.yml`. The setting's comment says what breaks (a program inside a container that needs a setuid bit or a file capability fails, often with "Operation not permitted"), how to tell (`find / -xdev -perm /6000` and `getcap -r /` inside each image), and how to turn it off again. A run that changes it remounts the volume and restarts the projects.
+
+What is tested is the option itself, not the images: a Molecule check that with it on, a setuid program and a file capability inside a container give no extra rights, with native overlay and with fuse-overlayfs. Whether overlayfs applies the underlying mount's `nosuid` to the files it shows is not assumed; if it does not, the option would promise what it cannot do, and it is not offered.
+
+Under `cis`, the container storage stays its own volume: otherwise it would inherit `/var`'s `nosuid` without anyone choosing it.
 
 ### Compliance
 
@@ -125,6 +131,7 @@ storage_disk: ""                 # a whole disk for the volumes (the launch role
 storage_reserve_percent: 20      # of the volume group, left unallocated
 storage_containers_min_gb: 10    # smaller than this, container storage stays on root
 storage_autogrow: false
+storage_containers_nosuid: false  # only after checking your own images
 storage_volumes:                 # grow only; sizes in LVM units
   audit: { size: 5G, max: 20G }
   containers: { size: 80%FREE, max: "" }
@@ -155,5 +162,5 @@ The `cis` sizes, and whether `storage_root_gb` means the same there (where `/var
 1. `single`: the `/var/tmp` (and, under `cis`'s options, `/var/log`, `/home`) bind mounts in the base role's [mounts.yml](../../roles/base/tasks/mounts.yml). Useful on its own, and every other layout builds on it.
 2. The volumes in the base role, sources 1 to 3, with the audit move, `restorecon`, the growth rules and the alerts; tested in the Hyper-V lab with a template that leaves free space.
 3. The four installer recipes, then the launch role (Linode disks, Proxmox and vSphere disk growth), then Hetzner after open question 1.
-4. The `nosuid` measurements, then `cis`, then the compliance results and waivers.
+4. The `storage_containers_nosuid` option and its Molecule check, then `cis`, then the compliance results and waivers.
 5. The base role's README: what each layout protects against and what it costs, linked to the code section by section.
