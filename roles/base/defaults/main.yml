@@ -73,6 +73,8 @@ sysctl_defaults:
   net.ipv4.conf.default.log_martians: 1
   net.ipv4.conf.all.rp_filter: 1
   net.ipv4.conf.default.rp_filter: 1
+  net.ipv4.conf.all.arp_ignore: 1
+  net.ipv4.conf.all.arp_announce: 2
   net.ipv4.tcp_syncookies: 1
   net.ipv4.tcp_rfc1337: 1
   kernel.randomize_va_space: 2
@@ -161,6 +163,15 @@ base_kernel_boot_options_skipped: []
 # loaded is given it.
 # Learn: roles/base/README.md#kernel-boot-options
 base_module_signatures_required: true
+
+# §doc base.crypto-policy-setting — No weak algorithms in the crypto policy
+# Rocky Linux and AlmaLinux: the system-wide crypto policy is DEFAULT plus
+# the CIS Benchmark's modules, which take CBC ciphers and SHA-1 and
+# 128-bit MACs out of SSH and UMAC-128 out of everything (TLS included).
+# false goes back to DEFAULT, for a host that must talk to a peer that
+# offers nothing else. The other distributions have no such policy.
+# Learn: roles/base/README.md#no-weak-algorithms-in-the-crypto-policy
+crypto_policy_cis_enabled: true
 
 # §doc base.grub-password-setting — A password for the boot menu
 # Whether GRUB asks for a password before anyone at the console can edit a

@@ -49,11 +49,11 @@ Alerts matter most when something is wrong, which is also when a provider outage
 
 | Threat | Mitigation in the code |
 |---|---|
-| Alerts read or deleted on the compromised host | [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local"): every message goes to [the provider](templates/main.cf.j2#L94 "§doc mail.relay") |
-| A mail port for attackers to connect to | [every listener disabled](tasks/main.yml#L223 "§doc mail.master-cf"), [loopback only](templates/main.cf.j2#L31 "§doc mail.no-listener") as a second line |
-| The SMTP password intercepted on the way to the provider | [TLS with a verified certificate](templates/main.cf.j2#L109 "§doc mail.tls") |
+| Alerts read or deleted on the compromised host | [no local delivery](templates/main.cf.j2#L56 "§doc mail.no-local"): every message goes to [the provider](templates/main.cf.j2#L101 "§doc mail.relay") |
+| A mail port for attackers to connect to | [every listener disabled](tasks/main.yml#L223 "§doc mail.master-cf"), [loopback only](templates/main.cf.j2#L31 "§doc mail.no-listener") as a second line, whose greeting would name the host but not the mail software or the operating system |
+| The SMTP password intercepted on the way to the provider | [TLS with a verified certificate](templates/main.cf.j2#L116 "§doc mail.tls") |
 | The SMTP password read from disk or from Ansible output | [root-only credential files](tasks/main.yml#L267 "§doc mail.credentials"), [kept in the vault](../../vault/secrets.yml.example#L28 "§doc mail.vault") |
-| Alerts lost during a provider outage | [a week-long disk queue](templates/main.cf.j2#L179 "§doc mail.queue") |
+| Alerts lost during a provider outage | [a week-long disk queue](templates/main.cf.j2#L186 "§doc mail.queue") |
 | Alerts rejected or filed as spam | [senders rewritten](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map") to your address |
 | Mail to root never read | [redirected to the alert addresses](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map") |
 | A broken configuration silently stopping all alerts | [checked on every run](tasks/main.yml#L305 "§doc mail.check"), [a test email](tasks/main.yml#L359 "§doc mail.test-email") |
@@ -68,7 +68,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > Without a relay, mail to root never leaves the server, and an attacker who gets in can read or delete it. Postfix forwards every message to your provider as soon as it is written, so the alert sits in a mailbox the compromised host cannot reach. The null client opens no port, so it adds no attack surface; turning it off removes the delivery path that auditd, the ban digests, the integrity and malware scans, the CVE scanner and the update scripts all depend on. Turn it off only if you already have another alerting path, such as the [webhook role](../webhook/README.md) or your own log pipeline.
 >
-> **Configurable:** [`mail_relay_enabled`](defaults/main.yml#L11 "§doc mail.settings"). **In the code:** [the relay](templates/main.cf.j2#L94 "§doc mail.relay").
+> **Configurable:** [`mail_relay_enabled`](defaults/main.yml#L11 "§doc mail.settings"). **In the code:** [the relay](templates/main.cf.j2#L101 "§doc mail.relay").
 
 </details>
 
@@ -79,7 +79,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > A full mail server listening on port 25 is a classic target: open-relay abuse for spam, and bugs in the code that parses what strangers send. The role disables every network service in Postfix's `master.cf`, so mail enters only through `sendmail`. In case a listener is ever re-enabled, Postfix binds to loopback only, and it accepts final delivery for no domain at all.
 >
-> **In the code:** [every listener disabled](tasks/main.yml#L223 "§doc mail.master-cf"), [loopback only](templates/main.cf.j2#L31 "§doc mail.no-listener"), [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local").
+> **In the code:** [every listener disabled](tasks/main.yml#L223 "§doc mail.master-cf"), [loopback only](templates/main.cf.j2#L31 "§doc mail.no-listener"), [no local delivery](templates/main.cf.j2#L56 "§doc mail.no-local").
 
 </details>
 
@@ -90,7 +90,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > TLS is mandatory, the certificate must chain to a certificate authority the system trusts, and its name must match the relay; TLS older than 1.2 is refused. The one exception is the Proton Mail Bridge, which runs on the server itself with a certificate it made for itself: that hop is encrypted but not verified, and it never leaves the loopback interface. For a relay with a private certificate authority, add the authority to the system trust store rather than turning verification off.
 >
-> **Configurable:** `mail_relay_tls_verify_enabled` (warns when off). **In the code:** [TLS to the relay](templates/main.cf.j2#L109 "§doc mail.tls").
+> **Configurable:** `mail_relay_tls_verify_enabled` (warns when off). **In the code:** [TLS to the relay](templates/main.cf.j2#L116 "§doc mail.tls").
 
 </details>
 
@@ -101,7 +101,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > The App Password (or Proton Bridge password) comes from the vault and is written to `/etc/postfix/sasl_passwd` and its compiled map, both owned by root with mode `0600`, without being logged. Postfix reads the map as root before it drops privileges. Anonymous login is never offered. An App Password can only send mail: if one leaks, revoke it at the provider and put a new one in the vault; your account password is not exposed.
 >
-> **In the code:** [the credential files](tasks/main.yml#L267 "§doc mail.credentials"), [authentication](templates/main.cf.j2#L161 "§doc mail.sasl"), [the vault entries](../../vault/secrets.yml.example#L28 "§doc mail.vault").
+> **In the code:** [the credential files](tasks/main.yml#L267 "§doc mail.credentials"), [authentication](templates/main.cf.j2#L168 "§doc mail.sasl"), [the vault entries](../../vault/secrets.yml.example#L28 "§doc mail.vault").
 
 </details>
 
@@ -112,7 +112,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > Every address at this host's own name (`root`, `root@<server_hostname>`, `postmaster@localhost`) is redirected to the alert addresses; the `To:` header keeps the original name, so you can tell which account an alert was meant for. Local senders are rewritten to `alert_email_from`, which passes the provider's sender check and the receiving server's SPF, DKIM and DMARC checks. The parent domain of `server_hostname` is left alone, because it is usually your real mail domain.
 >
-> **In the code:** [the recipient map](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map"), [the sender map](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map"), [where they are applied](templates/main.cf.j2#L74 "§doc mail.rewrite").
+> **In the code:** [the recipient map](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map"), [the sender map](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map"), [where they are applied](templates/main.cf.j2#L81 "§doc mail.rewrite").
 
 </details>
 
@@ -123,7 +123,7 @@ Alerts matter most when something is wrong, which is also when a provider outage
 >
 > Each message is on disk in `/var/spool/postfix` from the moment `sendmail` accepts it, so a restart or reboot loses nothing. A message that still cannot be delivered after `mail_relay_max_queue_lifetime` bounces to `alert_email_from`; if that bounce cannot be delivered either, Postfix discards it, since it never bounces a bounce. Postfix's own warnings about local problems (disk full, configuration errors) go to the alert addresses.
 >
-> **Configurable:** `maximal_queue_lifetime` and `bounce_queue_lifetime` in `postfix_main_cf`, Postfix's own names ([the setting](defaults/main.yml#L35 "§doc mail.main-cf")). **In the code:** [queue lifetime and bounces](templates/main.cf.j2#L179 "§doc mail.queue").
+> **Configurable:** `maximal_queue_lifetime` and `bounce_queue_lifetime` in `postfix_main_cf`, Postfix's own names ([the setting](defaults/main.yml#L35 "§doc mail.main-cf")). **In the code:** [queue lifetime and bounces](templates/main.cf.j2#L186 "§doc mail.queue").
 
 </details>
 
@@ -280,7 +280,7 @@ Put the version and the two hashes in [the pins](../common/defaults/main/updates
 ## Where it lives in the code
 
 - **Settings you change:** [provider and sender](../common/defaults/main/mail.yml#L5 "§doc mail.provider-setting") (shared, `roles/common`), [the relay's settings](defaults/main.yml#L11 "§doc mail.settings"), [`postfix_main_cf`](defaults/main.yml#L35 "§doc mail.main-cf") ([checked](tasks/main.yml#L71 "§doc mail.main-cf-checks")) and [the Bridge pins](../common/defaults/main/updates.yml#L169 "§doc mail.bridge-pins"), [the credentials](../../vault/secrets.yml.example#L28 "§doc mail.vault") (`secrets.yml`).
-- **Postfix**, `templates/main.cf.j2`: [identity](templates/main.cf.j2#L19 "§doc mail.identity") · [no listener](templates/main.cf.j2#L31 "§doc mail.no-listener") · [no local delivery](templates/main.cf.j2#L49 "§doc mail.no-local") · [address rewriting](templates/main.cf.j2#L74 "§doc mail.rewrite") · [the relay](templates/main.cf.j2#L94 "§doc mail.relay") · [TLS](templates/main.cf.j2#L109 "§doc mail.tls") · [authentication](templates/main.cf.j2#L161 "§doc mail.sasl") · [the queue](templates/main.cf.j2#L179 "§doc mail.queue"); the maps: [recipients](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map") · [senders](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map")
+- **Postfix**, `templates/main.cf.j2`: [identity](templates/main.cf.j2#L19 "§doc mail.identity") · [no listener](templates/main.cf.j2#L31 "§doc mail.no-listener") · [no local delivery](templates/main.cf.j2#L56 "§doc mail.no-local") · [address rewriting](templates/main.cf.j2#L81 "§doc mail.rewrite") · [the relay](templates/main.cf.j2#L101 "§doc mail.relay") · [TLS](templates/main.cf.j2#L116 "§doc mail.tls") · [authentication](templates/main.cf.j2#L168 "§doc mail.sasl") · [the queue](templates/main.cf.j2#L186 "§doc mail.queue"); the maps: [recipients](templates/recipient_rewrite.regexp.j2#L4 "§doc mail.recipient-map") · [senders](templates/sender_rewrite.regexp.j2#L4 "§doc mail.sender-map")
 - **The tasks**, `tasks/main.yml`: [settings checked](tasks/main.yml#L50 "§doc mail.validate") · [every listener disabled](tasks/main.yml#L223 "§doc mail.master-cf") · [credentials](tasks/main.yml#L267 "§doc mail.credentials") · [configuration checked](tasks/main.yml#L305 "§doc mail.check") · [test email](tasks/main.yml#L359 "§doc mail.test-email")
 - **The Bridge**, `tasks/protonmail_bridge.yml`: [overview](tasks/protonmail_bridge.yml#L2 "§doc mail.bridge") · [which version](tasks/protonmail_bridge.yml#L97 "§doc mail.bridge-version") · [the key](tasks/protonmail_bridge.yml#L187 "§doc mail.bridge-key") · [the signature](tasks/protonmail_bridge.yml#L236 "§doc mail.bridge-signature"); [the pinned fingerprint](vars/main.yml#L122 "§doc mail.bridge-fingerprint") in `vars/main.yml`.
 

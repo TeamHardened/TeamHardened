@@ -497,6 +497,15 @@ Subsystem sftp internal-sftp -l INFO
 # criminal prosecution of unauthorized access. (⚠️ "none" shows nothing;
 # /etc/issue.net still serves local console logins.)
 {{ line('Banner') }}
+{% if ssh_distribution_banner_keyword %}
+
+# Before any banner, sshd announces its version to whoever connects:
+# "SSH-2.0-OpenSSH_10.0p2 Debian-7". The distribution's part tells a
+# scanner which package, so which unpatched flaws, to try; OpenSSH's own
+# version must stay (clients adapt to it). vars/<family>.yml names the
+# keyword where the distribution added one.
+{{ ssh_distribution_banner_keyword }} no
+{% endif %}
 
 # Let PAM (or the base role's /etc/motd) display the message of the day.
 # Setting PrintMotd no here prevents a double display when PAM also reads motd.

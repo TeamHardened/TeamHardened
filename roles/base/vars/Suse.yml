@@ -33,6 +33,8 @@ base_disable_services:
   - nfs-server # NFS server (package "nfs-kernel-server", unit nfs-server.service)
   - kdump # crash-dump capture: needs kexec, which the kernel settings
   # forbid, and a dump holds the whole memory (keys, passwords)
+  - bluetooth # Bluetooth daemon: a server has no Bluetooth devices (the
+  # kernel module is refused too); some images install it anyway
 
 base_pwquality_conf: /etc/security/pwquality.conf
 

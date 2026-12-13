@@ -35,6 +35,8 @@ base_disable_services:
   - nfs-server # NFS server
   - kdump # crash-dump capture: needs kexec, which the kernel settings
   # forbid, and a dump holds the whole memory (keys, passwords)
+  - bluetooth # Bluetooth daemon: a server has no Bluetooth devices (the
+  # kernel module is refused too); some images install it anyway
 
 # dnf-automatic for RHEL/Rocky/AlmaLinux
 base_auto_upgrade_package: dnf-automatic
@@ -86,3 +88,12 @@ base_grub_user_cfg: /boot/grub2/user.cfg
 
 # USBGuard (tasks/usbguard.yml): the daemon and its command, usbguard.
 base_usbguard_packages: [usbguard]
+
+# The CIS Benchmark's crypto policy modules (tasks/crypto_policy.yml): the
+# lines each .pmod file holds, from ComplianceAsCode's
+# configure_custom_crypto_policy_cis for RHEL 10.
+base_crypto_policy_modules:
+  NO-SSHCBC: "cipher@SSH = -*-CBC"
+  NO-SSHWEAKCIPHERS: "cipher@SSH = -3DES-CBC -AES-128-CBC -AES-192-CBC -AES-256-CBC"
+  NO-SSHWEAKMACS: "mac@SSH = -HMAC-MD5* -UMAC-64* -UMAC-128* -HMAC-SHA1*"
+  NO-WEAKMAC: "mac = -*-128*"

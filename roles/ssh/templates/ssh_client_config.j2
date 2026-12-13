@@ -42,6 +42,18 @@ ForwardX11 no
 # whose key changed (a man in the middle, or a rebuilt server to check).
 StrictHostKeyChecking ask
 
+# No password authentication: logins from this server go by key. A
+# password sent from here goes to whatever answers at that address, and on
+# a server an intruder may be the one answering. Git pulls and backups use
+# keys (or HTTPS tokens, which do not go through SSH). Keyboard-interactive
+# stays on: that is how a server such as these asks for its TOTP code. An
+# admin who must reach one old host with a password writes, in their own
+# ~/.ssh/config,
+#   Host oldbox.example.com
+#       PasswordAuthentication yes
+# and still types the password each time (no SSH setting stores one).
+PasswordAuthentication no
+
 # Host-based login (the server vouching for its users) is off on the server
 # side too; ssh-keysign has lost its setuid bit (base role).
 HostbasedAuthentication no

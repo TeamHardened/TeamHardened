@@ -3,6 +3,10 @@
 # The principle: every running network service is a potential attack surface.
 # Services that are not needed should not be running.
 #
+# Each one is masked as well as disabled: a disabled service still starts
+# when its socket gets a connection (cups.socket, avahi-daemon.socket) or
+# another unit pulls it in, and a masked one cannot start at all.
+#
 # These services appear on full-install images but are absent on minimal
 # cloud images (the typical deployment target). The service module FAILS on a
 # unit that does not exist, so the loop only touches units that service_facts
@@ -21,11 +25,12 @@
   ansible.builtin.service_facts:
   when: not base_unused_services_enabled | bool
 
-- name: Stop and disable unused network services
-  ansible.builtin.service:
+- name: Stop, disable and mask unused network services
+  ansible.builtin.systemd_service:
     name: "{{ item }}"
     state: stopped
     enabled: false
+    masked: true
   register: _base_services_stopped
   loop: "{{ base_disable_services }}"
   when:
@@ -52,7 +57,9 @@
       network daemon is additional attack surface: an unpatched
       vulnerability in one of them is exploitable exactly as if you had
       deliberately installed it. Only disable this if this host has a
-      genuine operational need for one of these services.
+      genuine operational need for one of these services. One that an
+      earlier run masked stays masked: `sudo systemctl unmask <name>`, then
+      enable it.
   when: base_unused_services_enabled | bool
 
 # §doc base.masked-units — Ctrl-Alt-Del and the debug shell

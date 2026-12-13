@@ -108,6 +108,17 @@ net.ipv4.conf.{{ i | replace('.', '/') }}.rp_filter = 2
 {%   endfor %}
 {% endif %}
 
+# ARP answers only for the interface asked. By default Linux answers an ARP
+# request on any interface for any of its addresses, so a host on a public
+# network and a private one tells anyone on the public segment its private
+# address (and can steal the traffic of the private network's address
+# there). arp_ignore=1 answers only for addresses on the interface the
+# request came in on; arp_announce=2 sends ARP requests from that
+# interface's own address, never another network's. A host with one
+# network loses nothing; Kubernetes' IPVS mode asks for both anyway.
+{{ line('net.ipv4.conf.all.arp_ignore') }}
+{{ line('net.ipv4.conf.all.arp_announce') }}
+
 {# §doc base.sysctl-tcp — TCP and SYN floods #}
 # =============================================================================
 # Network: TCP hardening

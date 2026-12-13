@@ -145,6 +145,22 @@
         mode: "0644"
       loop: [pwhistory, faillock]
 
+    # §doc base.nullok — No login with an empty password
+    # pam_unix's nullok lets an account whose password is empty log in (or
+    # change it) without typing one. No account here has an empty password,
+    # but one created by hand or by a package with none would then open the
+    # console, su and sudo to anyone; without nullok an empty password
+    # matches nothing. Debian and Ubuntu put it in the unix profile that
+    # pam-auth-update builds the stacks from (an update of libpam-runtime
+    # puts it back until the next run); authselect has a feature for it;
+    # pam-config an option.
+    - name: Take nullok out of pam_unix's profile (Debian, Ubuntu)
+      ansible.builtin.replace:
+        path: /usr/share/pam-configs/unix
+        regexp: '(pam_unix\.so[^\n]*?) nullok\b'
+        replace: '\1'
+      when: base_pam_tool == 'pam-auth-update'
+
     - name: Add them to the PAM stacks (Debian, Ubuntu)
       when: base_pam_tool == 'pam-auth-update'
       vars:
@@ -198,6 +214,7 @@
         _features:
           with-pwhistory: "{{ _history | bool }}"
           with-faillock: "{{ _lockout | bool }}"
+          without-nullok: true
       block:
         - name: Read authselect's features
           ansible.builtin.command:
@@ -236,6 +253,19 @@
             argv: "{{ ['pam-config', '--add', '--pwhistory', '--pwhistory-use_authtok'] if _history | bool
                       else ['pam-config', '--delete', '--pwhistory'] }}"
           when: (_base_pam_config_history.stdout | length > 0) != (_history | bool)
+          changed_when: true
+
+        - name: Read whether pam_unix accepts empty passwords (pam-config)
+          ansible.builtin.command:
+            argv: [pam-config, --query, --unix]
+          register: _base_pam_config_unix
+          changed_when: false
+          check_mode: false
+
+        - name: Stop pam_unix accepting empty passwords (pam-config)
+          ansible.builtin.command:
+            argv: [pam-config, --delete, --unix-nullok]
+          when: _base_pam_config_unix.stdout is search('\\bnullok\\b')
           changed_when: true
 
         - name: Write common-auth with the lockout

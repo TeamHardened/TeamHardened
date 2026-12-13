@@ -51,6 +51,8 @@ base_disable_services:
   - apport # Ubuntu's crash reporter: saves crashing programs' memory and
   # has had local privilege escalations of its own
   - whoopsie # Ubuntu's crash report uploader
+  - bluetooth # Bluetooth daemon: a server has no Bluetooth devices (the
+  # kernel module is refused too); some images install it anyway
 
 # Unattended-upgrades (apt)
 base_unattended_package: unattended-upgrades

@@ -1,0 +1,68 @@
+---
+# §doc base.crypto-policy — The system's crypto policy (Rocky, AlmaLinux)
+# =============================================================================
+# Rocky Linux and AlmaLinux set the algorithms every program may use in one
+# place, the system-wide crypto policy: OpenSSL (so most TLS clients and
+# servers), GnuTLS, OpenSSH, Kerberos. The DEFAULT policy still allows
+# a few weak ones for compatibility: CBC ciphers and SHA-1 and 128-bit
+# MACs over SSH (CBC let an attacker recover plain text, as in the
+# Lucky Thirteen attacks; a short or SHA-1 MAC is easier to forge), and
+# UMAC-128 everywhere. The CIS Benchmark adds modules that take them out
+# (vars/RedHat.yml, base_crypto_policy_modules), and the policy becomes
+# DEFAULT plus those modules.
+#
+# sshd and the SSH client already use the ssh role's own lists, so they
+# are not affected; what changes is TLS and the rest. A peer so old that
+# it offers only those algorithms can no longer connect. A program reads
+# the policy when it starts, so it takes effect as services restart; the
+# reboot alert announces the reboot that applies it everywhere.
+# crypto_policy_cis_enabled: false goes back to DEFAULT.
+# =============================================================================
+
+- name: Write the crypto policy modules
+  ansible.builtin.copy:
+    dest: "/etc/crypto-policies/policies/modules/{{ item.key }}.pmod"
+    content: |
+      # Managed by Ansible (base role, tasks/crypto_policy.yml).
+      {{ item.value }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ base_crypto_policy_modules | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: crypto_policy_cis_enabled | bool
+
+- name: Read the crypto policy in force
+  ansible.builtin.command: update-crypto-policies --show
+  register: _base_crypto_policy
+  changed_when: false
+  check_mode: false
+
+- name: Set the crypto policy
+  vars:
+    _wanted: >-
+      {{ (['DEFAULT'] + (base_crypto_policy_modules.keys() | list if crypto_policy_cis_enabled | bool else [])) | join(':') }}
+  when: _base_crypto_policy.stdout | trim != _wanted
+  block:
+    - name: Apply the crypto policy
+      ansible.builtin.command:
+        argv: [update-crypto-policies, --set, "{{ _wanted }}"]
+      changed_when: true
+
+    - name: Create restart-check's list of reasons to reboot
+      ansible.builtin.file:
+        path: /run/restart-check/reboot
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Add the crypto policy to the reasons to reboot
+      ansible.builtin.copy:
+        dest: /run/restart-check/reboot/crypto-policy
+        content: "the system's crypto policy changed to {{ _wanted }}\n"
+        owner: root
+        group: root
+        mode: "0644"
+      when: not ansible_check_mode

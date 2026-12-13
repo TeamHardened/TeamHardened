@@ -148,6 +148,14 @@
   when: sysctl_hardening_enabled | bool
   tags: sysctl
 
+- name: Take weak algorithms out of the system's crypto policy (Rocky, AlmaLinux)
+  ansible.builtin.include_tasks:
+    file: crypto_policy.yml
+    apply:
+      tags: crypto_policy # lets `--tags` reach the included tasks too
+  when: base_crypto_policy_modules | default({}) | length > 0
+  tags: crypto_policy
+
 - name: Refuse IPv6 router advertisements where the host does not use them
   ansible.builtin.include_tasks:
     file: router_advertisements.yml

@@ -27,3 +27,7 @@ ssh_pam_sshd_path: /etc/pam.d/sshd
 
 # Systemd service unit name. RHEL-family systems name the service "sshd".
 ssh_sshd_service: sshd
+
+# The keyword that keeps the distribution's name and package version out of
+# sshd's greeting (templates/sshd_config.j2): none; this family's sshd adds nothing to OpenSSH's version.
+ssh_distribution_banner_keyword: ""

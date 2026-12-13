@@ -27,3 +27,7 @@ ssh_pam_sshd_path: /etc/pam.d/sshd
 # Systemd service unit name. Debian and Ubuntu name the service "ssh"
 # (not "sshd"). Using the wrong name causes systemctl commands to fail.
 ssh_sshd_service: ssh
+
+# The keyword that keeps the distribution's name and package version out of
+# sshd's greeting (templates/sshd_config.j2): Debian's patch adds DebianBanner.
+ssh_distribution_banner_keyword: "DebianBanner"

@@ -179,14 +179,15 @@
 
 # Ensure the drop-in directory exists. OpenSSH on all four supported
 # distributions supports `Include /etc/ssh/sshd_config.d/*.conf` but the
-# directory may not be present on minimal installs.
+# directory may not be present on minimal installs. Root only: the files
+# in it say how sshd is configured, which only sshd (root) needs to read.
 - name: Ensure sshd_config.d drop-in directory exists
   ansible.builtin.file:
     path: "{{ ssh_sshd_config_dir }}"
     state: directory
     owner: root
     group: root
-    mode: "0755"
+    mode: "0700"
 
 # Cloud images (AWS, GCP, Azure, DigitalOcean) typically ship a drop-in config
 # that re-enables PasswordAuthentication or sets permissive values. If these
@@ -204,6 +205,16 @@
 - name: Remove cloud image settings drop-in (permissive defaults)
   ansible.builtin.file:
     path: "{{ ssh_sshd_config_dir }}/60-cloudimg-settings.conf"
+    state: absent
+  notify: Reload sshd
+
+# Rocky's and AlmaLinux's installer (Anaconda) writes PermitRootLogin yes
+# here when root was given a password at install. The sshd_config this role
+# writes includes none of these files, so it has no effect, but it would
+# open root logins the day anything included the directory again.
+- name: Remove the installer's drop-in that allows root logins
+  ansible.builtin.file:
+    path: "{{ ssh_sshd_config_dir }}/01-permitrootlogin.conf"
     state: absent
   notify: Reload sshd
 

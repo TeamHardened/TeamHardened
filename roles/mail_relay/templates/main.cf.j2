@@ -41,6 +41,13 @@ myorigin = $myhostname
 # connection to the relay.)
 inet_interfaces = loopback-only
 
+# The greeting such a listener would give: the host's name, not the mail
+# software and the operating system Postfix names by default ("ESMTP
+# Postfix (Debian/GNU)"), which tell a scanner what flaws to try. Nothing
+# listens today; this keeps it so if smtpd ever comes back, and stops Lynis
+# warning about it (MAIL-8818).
+smtpd_banner = $myhostname ESMTP
+
 # IP versions used for the outbound connection. "all" only when this host has
 # an IPv6 default route; otherwise IPv4 only, so Postfix never wastes a retry
 # cycle on an AAAA address it cannot reach.
