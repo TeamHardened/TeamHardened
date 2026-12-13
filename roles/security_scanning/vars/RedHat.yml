@@ -36,3 +36,22 @@ security_scanning_logwatch_package: logwatch
 security_scanning_aide_updater_units:
   - dnf-automatic-install.service
   - vendor-package-update.service
+
+# cinc-auditor's package for this release, as Cinc's metadata service names
+# it (tasks/compliance.yml): p=el&pv=10 .
+security_scanning_cinc_platform: el
+security_scanning_cinc_platform_version: "{{ ansible_facts.distribution_major_version }}"
+security_scanning_cinc_installed_version_cmd: rpm -q --qf %{VERSION} cinc-auditor
+
+# OpenSCAP content per release (distribution-major version → the data
+# stream file in /usr/share/xml/scap/ssg/content), from the distribution's
+# scap-security-guide package (AppStream).
+security_scanning_openscap_packages: [openscap-scanner, scap-security-guide]
+security_scanning_openscap_datastreams:
+  Rocky-10: ssg-rl10-ds.xml
+  AlmaLinux-10: ssg-almalinux10-ds.xml
+
+# DevSec inputs and waivers of this family alone, over the project's
+# (vars/main.yml): none.
+security_scanning_devsec_inputs_family: {}
+security_scanning_devsec_waivers_family: {}

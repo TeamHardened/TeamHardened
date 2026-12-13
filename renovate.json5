@@ -17,8 +17,8 @@
 //     review and commit ci/image-digests.lock (the CI digest check fails
 //     the pull request until you do: the lockfile is the reviewed record);
 //   - a tool with a checksum (kube-bench, Helm, Proton Mail Bridge,
-//     cloudflared on openSUSE, Docker Compose): the new sha256 values, from
-//     the source each pin's comment names;
+//     cloudflared on openSUSE, Docker Compose, the DevSec baselines): the
+//     new sha256 values, from the source each pin's comment names;
 //   - the Wazuh agent: upgrade the manager first (roles/wazuh_agent/README.md);
 //   - the role's Molecule scenario, and a CHANGELOG entry.
 // Procedure and response times: docs/security-updates.md .

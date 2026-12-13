@@ -85,7 +85,7 @@ vendor_packages_check_schedule: "Mon *-*-* 07:30:00"
 
 # =============================================================================
 # §doc base.standalone-setting — Standalone tools policy and pins
-# Standalone tools (Trivy, kube-bench, Proton Mail Bridge, cloudflared on openSUSE)
+# Standalone tools (Trivy, kube-bench, cinc-auditor, Proton Mail Bridge, cloudflared on openSUSE)
 # Learn: roles/base/README.md#choosing-auto-or-pinned
 # =============================================================================
 
@@ -93,8 +93,9 @@ vendor_packages_check_schedule: "Mon *-*-* 07:30:00"
 # mechanism above: Trivy (from Aqua's repository; on openSUSE the distro's
 # own trivy package, which this policy does not affect), and binaries downloaded
 # from the vendors' GitHub releases — kube-bench, Proton Mail Bridge, and
-# cloudflared on openSUSE (Cloudflare has no zypper repository). Independent
-# of vendor_packages_update_policy.
+# cloudflared on openSUSE (Cloudflare has no zypper repository) — and
+# cinc-auditor's package from packages.cinc.sh. Independent of
+# vendor_packages_update_policy.
 #
 #   auto   (default) — stay current automatically:
 #            Trivy:  upgraded daily by vendor-package-update.timer, and each
@@ -107,13 +108,16 @@ vendor_packages_check_schedule: "Mon *-*-* 07:30:00"
 #                    fingerprint); cloudflared: the SHA256 list in the release
 #                    notes. Nothing is installed if verification fails; if
 #                    GitHub is unreachable the installed version is kept.
+#            cinc-auditor: likewise, the newest stable release from Cinc's
+#                    metadata service, checked against the SHA256 it
+#                    publishes; unreachable, the installed version is kept.
 #   pinned           — install exactly the versions below and never move them:
 #            Trivy:  installed at trivy_version and held (apt-mark hold /
 #                    dnf versionlock); a weekly email lists
 #                    newer versions.
-#            GitHub tools: the pinned version, verified against the SHA256
-#                    committed below; each run prints a ⚠️ notice when a newer
-#                    release exists.
+#            GitHub tools and cinc-auditor: the pinned version, verified
+#                    against the SHA256 committed below; each run prints a ⚠️
+#                    notice when a newer release exists.
 #
 # WHY pinned exists — a real incident: on 2026-03-19 attackers with stolen
 # credentials pushed malicious Trivy v0.69.4 through Aqua Security's own
@@ -156,6 +160,39 @@ trivy_version: "0.75.0"
 kube_bench_version: "0.16.0"
 kube_bench_sha256_amd64: "82dbc7e598740dc9344d41f8ad0b8210d57c4c00bdb2c5f1d8a69a2b98baddcf"
 kube_bench_sha256_arm64: "64500561f5fcaa3f86fe951ed26bbfc28f7bbf3d2eac13843abfd2924955d10b"
+
+# cinc-auditor (devsec_baselines_enabled: the DevSec baselines' runner): the
+# Cinc project's free build of InSpec, from packages.cinc.sh, one package per
+# platform. In auto mode the newest stable release, checked against the
+# SHA256 Cinc's metadata service publishes for it; pinned, this version,
+# checked against the SHA256 below for the host's platform. Checksums:
+#   curl -s 'https://omnitruck.cinc.sh/stable/cinc-auditor/metadata?p=el&pv=10&m=x86_64&v=7.3.4'
+# (p=debian&pv=13, p=ubuntu&pv=26.04, p=sles&pv=16; m=aarch64 for ARM).
+cinc_auditor_version: "7.3.4"
+cinc_auditor_sha256:
+  debian-13-x86_64: "a1c6744bdf4ac63c6f7f7f6e080614dfe68d985820f3765e2c4495244de46975"
+  debian-13-aarch64: "53e5faed7ef17ddd7ace1ad05928ecba1011d91fe761b0a9a06d10e5a444eb1c"
+  ubuntu-26.04-x86_64: "2dbe64e54b4b7fe429b7ccd389dd87881399caae9ea1f2f7d5ac0e6e5285782a"
+  ubuntu-26.04-aarch64: "0bd684e9671a14f8ad8fedfc3e9addd5c03c3b8d019fe48fd6e7843d793b115f"
+  el-10-x86_64: "7bf0c47a6cd575d5f4a9bc03ef632d9056336068e1546f9bad0d0c7e547c8585"
+  el-10-aarch64: "5dff06adec2ffb8b21ca1e843af348ac58872eec2ec2eb84a3f13f9adaf75213"
+  sles-16-x86_64: "8bb7f5fca59a2bd96a9fe243bae056ebe4701e43dff370d242acdfd1414d4276"
+  sles-16-aarch64: "54ab04400221124baed6a31222c8498e892cebd03a7f0b16d1547413502cdbcb"
+
+# The DevSec baselines cinc-auditor runs (devsec_baselines_enabled): the
+# Linux and SSH baselines, as tag archives from GitHub (the projects publish
+# no release files). Always pinned, whatever standalone_tools_update_policy
+# says: a new baseline brings new controls, and so new failures, which
+# deserve a look before every host alerts on them. A new version may also
+# take new inputs or rename controls in the waiver list
+# (roles/security_scanning/vars/main.yml). Checksums:
+#   curl -sL https://github.com/dev-sec/linux-baseline/archive/refs/tags/2.11.0.tar.gz | sha256sum
+# renovate: datasource=github-tags depName=dev-sec/linux-baseline
+devsec_linux_baseline_version: "2.11.0"
+devsec_linux_baseline_sha256: "8cc0562cfdbd81c822a63444b1374168da061e1762d4c4e1910b97031f2abeeb"
+# renovate: datasource=github-tags depName=dev-sec/ssh-baseline
+devsec_ssh_baseline_version: "2.8.1"
+devsec_ssh_baseline_sha256: "9405eb8d56e91e12aaeccd2af64afe257528c7629225c6039aedfc9588fcae40"
 
 # Helm (only for the WAF on container_platform: kubernetes; installed
 # on the first kube_control_plane host). Checksums: the .sha256sum files

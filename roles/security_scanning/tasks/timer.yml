@@ -11,6 +11,10 @@
 #   on_calendar  when it runs, in systemd's calendar syntax
 #   enabled      false removes the units
 #   timeout_minutes  (optional) a shorter time limit than the one below
+#   memory_max   (optional) the most memory the scan may use, as systemd's
+#                MemoryMax= takes it ("50%": half the server's); it may not
+#                swap either, so it cannot push the services out of memory.
+#                A scan that needs more is stopped, and says so.
 #
 # Why timers and not cron: no role installs a cron daemon, and minimal
 # Rocky/AlmaLinux and openSUSE servers may have none. A cron entry nothing
@@ -83,6 +87,10 @@
         ExecStart=/bin/sh -c '{{ scan.command }} >> {{ scan.log }} 2>&1'
         Nice=10
         IOSchedulingClass=idle
+        {% if scan.memory_max | default('') %}
+        MemoryMax={{ scan.memory_max }}
+        MemorySwapMax=0
+        {% endif %}
         {% set _limits = [scan.timeout_minutes | default(0) | int,
                           (_scan_gap.stdout | default(0) | int) * 9 // 10] | select('gt', 0) | list %}
         {% if _limits %}

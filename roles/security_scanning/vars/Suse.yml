@@ -34,3 +34,41 @@ security_scanning_logwatch_package: logwatch
 security_scanning_aide_updater_units:
   - zypper-security-update.service
   - vendor-package-update.service
+
+# cinc-auditor's package for this release, as Cinc's metadata service names
+# it (tasks/compliance.yml): openSUSE Leap 16 takes SUSE Linux Enterprise
+# 16's package (p=sles&pv=16), built from the same sources.
+security_scanning_cinc_platform: sles
+security_scanning_cinc_platform_version: "{{ ansible_facts.distribution_major_version }}"
+security_scanning_cinc_installed_version_cmd: rpm -q --qf %{VERSION} cinc-auditor
+
+# OpenSCAP content per release (distribution-major version → the data
+# stream file in /usr/share/xml/scap/ssg/content). None: openSUSE's
+# scap-security-guide has only a "standard" profile for openSUSE, and its
+# SLE 16 content checks for SUSE Linux Enterprise and marks Leap's rules
+# "not applicable", so OpenSCAP is skipped (docs/compliance.md#openscap).
+security_scanning_openscap_packages: [openscap-utils, scap-security-guide]
+security_scanning_openscap_datastreams: {}
+
+# DevSec inputs and waivers of this family alone, over the project's
+# (vars/main.yml). openSUSE keeps the distribution's configuration files in
+# /usr/etc and reads changes from /etc, where the baselines look.
+security_scanning_devsec_inputs_family:
+  # /home and /var are btrfs subvolumes here, mounted on their own; the
+  # other distributions keep them on the root file system, without these
+  # options either. Only root can create a setuid program or a device
+  # file, so nosuid and nodev matter for disks others bring, not these.
+  mount_suid_blocklist: [/dev, /dev/shm, /run, /tmp, /var/log, /var/log/audit, /var/tmp]
+  mount_dev_blocklist: [/dev/shm, /run, /tmp, /var/log, /var/log/audit, /var/tmp]
+security_scanning_devsec_waivers_family:
+  os-05: >-
+    openSUSE ships login.defs as /usr/etc/login.defs and reads changes from
+    /etc/login.defs.d, where the base role writes its own
+    (50-teamhardened.defs); the control reads /etc/login.defs only.
+  ssh-01: >-
+    openSUSE ships ssh_config as /usr/etc/ssh/ssh_config; the ssh role's
+    settings are in /etc/ssh/ssh_config.d.
+  sshd-48: >-
+    The moduli file is /usr/etc/ssh/moduli here, and it is not used: sshd
+    offers no Diffie-Hellman group exchange (ssh role), only fixed groups
+    16 and 18 and the elliptic-curve and post-quantum methods.

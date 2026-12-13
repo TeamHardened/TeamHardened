@@ -51,6 +51,44 @@ logwatch_schedule: "*-*-* 06:00:00" # Logwatch: daily morning digest
 rootkit_scan_schedule: "Sun *-*-* 02:30:00" # rkhunter + chkrootkit: weekly
 malware_scan_schedule: "Sun *-*-* 04:00:00" # ClamAV (+ maldet if enabled): weekly
 lynis_scan_schedule: "*-*-01 05:00:00" # Lynis: monthly on the 1st
+devsec_scan_schedule: "*-*-08 05:00:00" # DevSec baselines: monthly on the 8th
+openscap_scan_schedule: "*-*-08 06:00:00" # OpenSCAP: monthly on the 8th
+
+# §doc scan.compliance-settings — Compliance scans
+# Learn: docs/compliance.md
+# Measure the host against published baselines each month, and raise an
+# alert when a check that passed starts failing (the first run reports
+# every failure once). What each scan measures, and every check this
+# project leaves out and why: docs/compliance.md .
+#
+# The DevSec Linux and SSH baselines, run by cinc-auditor (the Cinc
+# project's free build of InSpec), on every distribution. Versions and
+# checksums: roles/common/defaults/main/updates.yml .
+devsec_baselines_enabled: true
+# OpenSCAP with the distribution's own SCAP Security Guide content, where it
+# ships content for its release that has openscap_profile (only Rocky Linux
+# and AlmaLinux do today; elsewhere the run says so and skips it:
+# docs/compliance.md#openscap).
+openscap_enabled: true
+# The profile's id, without the xccdf_org.ssgproject.content_profile_
+# prefix (`oscap info <content file>` lists them): cis_server_l1 is the CIS
+# Benchmark's Level 1 for servers, which keeps a server usable; cis (Level
+# 2), stig and pci-dss ask for more, and fail more of what this playbook
+# chose differently.
+openscap_profile: cis_server_l1
+
+# This deployment's own waivers, beside the project's
+# (roles/security_scanning/vars/main.yml): checks it decided not to meet,
+# each with the reason, so the scan stops alerting on them and the reason is
+# on record. A DevSec control id (os-05, sshd-48), or an OpenSCAP rule id
+# without the xccdf_org.ssgproject.content_rule_ prefix (sshd_set_idle_timeout):
+#   devsec_waivers:
+#     sshd-48: "Our admins log in through a jump host that checks this"
+# null takes one of the project's waivers back, so the check counts again:
+#   openscap_waived_rules:
+#     accounts_tmout: null
+devsec_waivers: {}
+openscap_waived_rules: {}
 
 # Leave container storage (image layers, containers, volumes) out of the
 # AIDE scan: it changes on every image update, so every update would raise

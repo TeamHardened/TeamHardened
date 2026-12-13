@@ -609,12 +609,13 @@ The [falco](roles/falco/README.md) role watches every system call via eBPF and a
 
 ### File integrity and malware detection
 
-The [security_scanning](roles/security_scanning/README.md) role schedules five independent scanners: daily AIDE file integrity checks, weekly rkhunter/chkrootkit and ClamAV scans, and monthly Lynis CIS compliance audits (plus kube-bench on Kubernetes nodes).
+The [security_scanning](roles/security_scanning/README.md) role schedules independent scanners: daily AIDE file integrity checks, weekly rkhunter/chkrootkit and ClamAV scans, and monthly audits against published baselines (Lynis, the DevSec Linux and SSH baselines, and the CIS Benchmark through OpenSCAP where the distribution has content for it; kube-bench on Kubernetes nodes). [Compliance](docs/compliance.md) shows how the playbook scores, and every check it does not meet, with why.
 
 ☑ [AIDE cryptographic file integrity monitoring](roles/security_scanning/README.md#aide-cryptographic-file-integrity-monitoring)<br>
 ☑ [rkhunter and chkrootkit rootkit scanning](roles/security_scanning/README.md#rkhunter-and-chkrootkit-rootkit-scanning)<br>
 ☑ [ClamAV malware scanning](roles/security_scanning/README.md#clamav-malware-scanning)<br>
 ☑ [Lynis CIS benchmark compliance audit](roles/security_scanning/README.md#lynis-cis-benchmark-compliance-audit)<br>
+☑ [DevSec baselines and OpenSCAP](roles/security_scanning/README.md#compliance-scans)<br>
 ☐ [kube-bench Kubernetes CIS benchmark audit](roles/security_scanning/README.md#kube-bench-kubernetes-cis-benchmark-audit)
 
 ### Container and deployed service security

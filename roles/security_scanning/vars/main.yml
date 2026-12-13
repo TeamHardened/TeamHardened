@@ -2,3 +2,266 @@
 # Cron-style day-of-week numbers (0 or 7 = Sunday) as systemd calendar names,
 # for the scan timers (tasks/timer.yml).
 security_scanning_weekdays: [Sun, Mon, Tue, Wed, Thu, Fri, Sat, Sun]
+
+# §doc scan.compliance-waivers — The project's waivers and inputs
+# =============================================================================
+# Compliance scans (tasks/compliance.yml): what this project tells the
+# baselines, and the checks it leaves out. docs/compliance.md explains each
+# one for readers; keep the two in step.
+# =============================================================================
+
+# The DevSec baselines' inputs: where this playbook's choice differs from
+# the baseline's default, the baseline is told the choice, so it checks
+# that the host has what was chosen instead of failing on the difference.
+security_scanning_devsec_inputs:
+  # sshd listens on the deployment's port, not 22.
+  sshd_custom_port: "{{ ssh_port | string }}"
+  # Password expiry follows password_standard: none under nist, the
+  # default (NIST SP 800-63B: verifiers "SHALL NOT" force periodic
+  # changes), where the baseline expects 60 days. 99999 is login.defs'
+  # "never".
+  # (Text: the baseline compares it with login.defs' text.)
+  login_defs_passmaxdays: >-
+    {{ ((password_policy_effective.max_age_days | int)
+        if (password_policy_effective.max_age_days | int) > 0 else 99999) | string }}
+  # login.defs' UMASK (base role): 027, as on Debian; the baseline's
+  # default for Red Hat's family is 077.
+  login_defs_umask: "027"
+  # Mount options, as the baseline lists them, less three:
+  #   /boot (noexec, nosuid, nodev): only root can write there, and root can
+  #     remount it, so the options stop no one;
+  #   /dev (noexec): it holds device files, not programs, and only root
+  #     creates them; /dev/shm, the part every account can write, is
+  #     noexec (base role);
+  #   /tmp (noexec): installers run scripts from /tmp, and whoever can
+  #     write a file there can run it through an interpreter anyway (base
+  #     role, "/tmp in memory").
+  mount_exec_blocklist: [/dev/shm, /var/log, /var/log/audit, /var/tmp]
+  mount_suid_blocklist: [/dev, /dev/shm, /home, /run, /tmp, /var, /var/log, /var/log/audit, /var/tmp]
+  mount_dev_blocklist: [/dev/shm, /home, /run, /tmp, /var, /var/log, /var/log/audit, /var/tmp]
+
+# The sshd settings this playbook chose differently from the SSH
+# baseline's defaults (roles/ssh/defaults/main.yml says why each): read
+# from `sshd -T` when the playbook runs, so the baseline checks that the
+# server still has what the ssh role set, and a change made by hand
+# afterwards fails the check. sshd -T's name → the baseline's input:
+#   kexalgorithms       post-quantum key exchange first (mlkem768x25519),
+#                       which the baseline's list predates
+#   macs                encrypt-then-MAC only: a shorter list than the
+#                       baseline's, which also has hmac-sha2-512 and -256
+#   maxauthtries        3, not 2: every key an agent offers counts as a try
+#   allowtcpforwarding  yes: SSH tunnels reach admin tools on loopback
+#   banner              /etc/issue.net: a warning before login
+security_scanning_devsec_sshd_inputs:
+  kexalgorithms: sshd_valid_kexs
+  macs: sshd_valid_macs
+  maxauthtries: sshd_max_auth_tries
+  allowtcpforwarding: sshd_tcpforwarding
+  banner: sshd_banner
+
+# DevSec controls this project waives: control id → why. A deployment adds
+# its own, or takes one of these back with null, in devsec_waivers.
+# docs/compliance.md explains them for readers.
+security_scanning_why_ssh_client: &devsec_ssh_client >-
+  Met by /etc/ssh/ssh_config.d/00-teamhardened.conf (ssh role) or by
+  OpenSSH's own default; the baseline reads only /etc/ssh/ssh_config, not
+  the files it includes (ssh -G shows the settings in force).
+security_scanning_devsec_waivers_project:
+  os-05b: >-
+    /etc/login.defs is root's (0644); the control wants it read-only to
+    root too, which stops no one: root can change the mode first.
+  os-06: >-
+    dotlockfile (Debian, Ubuntu) keeps its setgid bit on purpose: it runs
+    with the mail group, not root, and can only lock mailboxes in /var/mail
+    (base role, the setuid list).
+  os-10: >-
+    Met by /etc/modprobe.d/00-teamhardened-blocklist.conf (base role), which refuses
+    these modules and more; the control looks for a file named dev-sec.conf,
+    and also wants squashfs (Ubuntu's snaps) and vfat (the EFI boot
+    partition) refused.
+  package-08: >-
+    auditd's settings are the auditd role's choices: names shown beside
+    numbers (log_format ENRICHED), logs rotated rather than auditing
+    stopped (ROTATE), and an email when space runs low, at thresholds sized
+    for today's disks (roles/auditd/defaults/main.yml).
+  ssh-06: >-
+    CheckHostIP stays off, OpenSSH's default since 8.5: the host key is
+    already checked by name, and with it a forge whose address was once
+    another server's stops unattended git pulls with a question nobody
+    answers.
+  ssh-02: *devsec_ssh_client
+  ssh-03: *devsec_ssh_client
+  ssh-05: *devsec_ssh_client
+  ssh-07: *devsec_ssh_client
+  ssh-08: *devsec_ssh_client
+  ssh-09: *devsec_ssh_client
+  ssh-10: *devsec_ssh_client
+  ssh-11: *devsec_ssh_client
+  ssh-12: *devsec_ssh_client
+  ssh-13: *devsec_ssh_client
+  ssh-16: *devsec_ssh_client
+  ssh-17: *devsec_ssh_client
+  ssh-18: *devsec_ssh_client
+  ssh-19: *devsec_ssh_client
+  ssh-20: *devsec_ssh_client
+  ssh-22: >-
+    The SSH client uses sshd's algorithms (ssh role): post-quantum key
+    exchange first and encrypt-then-MAC only, which the baseline's fixed
+    lists predate.
+  sshd-08: "Not written: sshd's default, any address family, is what the playbook wants."
+  sshd-14: >-
+    The host keys are Ed25519 and ECDSA; RSA only with
+    ssh_rsa_host_key_enabled (ssh role).
+  sshd-18: "30 seconds, written as 30; the baseline compares the text with 30s."
+  sshd-29: >-
+    The TOTP code is asked through keyboard-interactive authentication,
+    which this setting enables (ssh role); a key is still required first.
+  sshd-30: &devsec_sshd_default >-
+    Not written: sshd's default is the value the baseline wants, and the
+    sshd_config this playbook writes reads no drop-in that could change it
+    (Rocky's own 50-redhat.conf, which turns GSSAPI on, is not read).
+  sshd-31: *devsec_sshd_default
+  sshd-32: *devsec_sshd_default
+  sshd-33: *devsec_sshd_default
+  sshd-34: *devsec_sshd_default
+  sshd-43: *devsec_sshd_default
+  sshd-37: >-
+    6 keepalives 300 seconds apart: a connection that stops answering ends
+    after 30 minutes, not 15 (ssh role).
+  sshd-45: >-
+    The last login's time and address are shown, so an admin notices a
+    login that was not theirs.
+  sysctl-05: "The kernel's default, 1000 ms between replies, is stricter than the baseline's 100 ms."
+  sysctl-06: >-
+    The kernel's default limits error messages; limiting echo replies too
+    would make ping monitoring flaky for no gain (a reply is no larger than
+    the request, so it amplifies nothing).
+  sysctl-07: >-
+    Since Linux 4.10 each connection's timestamps start at a random offset,
+    so they no longer reveal uptime; turning them off loses protection
+    against wrapped sequence numbers (PAWS) on fast connections.
+  sysctl-27: >-
+    Duplicate address detection finds an address already in use before
+    the host takes it; turning it off gains nothing.
+
+# OpenSCAP rules this project waives (rule id without the
+# xccdf_org.ssgproject.content_rule_ prefix → why). A deployment adds its
+# own, or takes one of these back with null, in openscap_waived_rules.
+# Some apply only while a setting makes them true (the password standard,
+# the GRUB password): they are added below.
+security_scanning_why_logging: &openscap_logging >-
+  Logs are kept by syslog-ng, which reads the journal, and sent off the
+  host (logging role); journald keeps its own copy in memory only, with
+  its defaults, and rsyslog does not run.
+security_scanning_openscap_waivers_always:
+  accounts_tmout: >-
+    Met by /etc/profile.d/admin-env.sh (users role): every interactive
+    shell, root's included, ends after 900 seconds without input, with
+    TMOUT read-only; the rule does not recognise the form it is written in.
+  accounts_password_pam_modules_in_authselect_profile: >-
+    authselect's own local profile, with its with-pwhistory and
+    with-faillock features (base role), puts pam_pwquality, pam_pwhistory,
+    pam_faillock and pam_unix in the stacks; the rule looks for a custom
+    profile.
+  accounts_umask_etc_bashrc: &openscap_umask >-
+    Admins' shells get umask 027 from /etc/profile.d/admin-env.sh, and
+    login.defs says 027 (base role); /etc/bashrc and /etc/profile are the
+    distribution's files, left as shipped.
+  accounts_umask_etc_profile: *openscap_umask
+  aide_check_audit_tools: >-
+    AIDE already checks every file in /usr and /sbin, the audit tools
+    included, with SHA-512 (its NORMAL rule).
+  aide_periodic_cron_checking: "AIDE checks daily, from a systemd timer, not cron (security-scan-aide.timer)."
+  ensure_pam_wheel_group_empty: &openscap_su >-
+    su is limited to the superusers with pam_wheel (base role); root's
+    password is locked, so su to root never succeeds anyway.
+  use_pam_wheel_group_for_su: *openscap_su
+  ensure_redhat_gpgkey_installed: "Rocky Linux's signing key is installed; the rule looks for Red Hat's."
+  ensure_root_password_configured: >-
+    root's password is locked, so the rescue and emergency modes give no
+    shell to anyone at the console.
+  file_permission_user_init_files: >-
+    Every home directory is 0700 (base and users roles), so no other
+    account reaches the files in it.
+  firewalld_loopback_traffic_trusted: &openscap_ufw "The firewall is UFW (firewall role), which accepts loopback traffic; firewalld is masked."
+  package_firewalld_installed: *openscap_ufw
+  journald_compress: *openscap_logging
+  journald_disable_forward_to_syslog: *openscap_logging
+  journald_storage: *openscap_logging
+  package_systemd-journal-remote_installed: *openscap_logging
+  rsyslog_filecreatemode: *openscap_logging
+  mount_option_tmp_noexec: >-
+    Installers run scripts from /tmp, and whoever can write a file there can
+    run it through an interpreter anyway (base role, /tmp in memory).
+  package_sequoia-sq_installed: >-
+    rpm checks package signatures with its own built-in Sequoia library;
+    sq is a command-line tool for people.
+  sshd_set_keepalive: >-
+    6 keepalives 300 seconds apart: a connection that stops answering ends
+    after 30 minutes, not 15 (ssh role).
+  sudo_add_use_pty: "sudo 1.9.14 and later use a terminal by default; the users role relies on it."
+  sudo_custom_logfile: >-
+    sudo logs every command to syslog, which goes off the host, and auditd
+    records them too; a local log file would only add a copy an intruder
+    can edit.
+  sudo_require_reauthentication: "sudo's default asks again after 5 minutes, within the 15 the rule allows."
+  sysctl_kernel_yama_ptrace_scope: "Set to 2 (base role): stricter than the 1 the rule asks for."
+  sysctl_net_ipv4_conf_all_forwarding: &openscap_forwarding >-
+    Forwarding is left to the roles that need it (root Docker, Kubernetes);
+    it is off unless one of them turns it on, and UFW's routed policy is
+    deny.
+  sysctl_net_ipv4_conf_default_forwarding: *openscap_forwarding
+  sysctl_net_ipv6_conf_all_forwarding: *openscap_forwarding
+  sysctl_net_ipv6_conf_default_forwarding: *openscap_forwarding
+
+security_scanning_openscap_waivers_project: >-
+  {{ security_scanning_openscap_waivers_always
+     | combine({
+         'accounts_password_pam_difok': security_scanning_why_nist,
+         'accounts_password_pam_maxsequence': 'password_standard nist allows 4 characters in sequence (abcd), the CIS Benchmark 3.',
+         'accounts_password_pam_enforce_root': security_scanning_why_nist_root,
+         'accounts_password_pam_minclass': security_scanning_why_nist,
+       } if password_standard == 'nist' else {})
+     | combine({
+         'accounts_maximum_age_login_defs': security_scanning_why_no_expiry,
+         'accounts_password_set_max_life_existing': security_scanning_why_no_expiry,
+         'account_disable_post_pw_expiration': security_scanning_why_no_expiry,
+       } if (password_policy_effective.max_age_days | int) == 0 else {})
+     | combine({
+         'grub2_password': security_scanning_why_grub,
+       } if not (grub_password_enabled | default(false) | bool) else {}) }}
+security_scanning_why_nist: >-
+  password_standard nist: NIST SP 800-63B asks for length and a check
+  against known passwords, not for kinds of characters, which make
+  passwords harder to remember without making them harder to guess.
+security_scanning_why_grub: >-
+  Off by default (grub_password_enabled, base role): on a VM, whoever has
+  the console can read the disk anyway; it is for physical servers.
+security_scanning_why_nist_root: >-
+  password_standard nist: an admin's own new password is checked (passwd,
+  set-sudo-password), but a superuser setting another account's password
+  with sudo passwd is not stopped, as under the distribution's defaults;
+  cis and stig set enforce_for_root.
+security_scanning_why_no_expiry: >-
+  Passwords do not expire under this password standard (NIST SP 800-63B:
+  "SHALL NOT" require periodic changes); cis, stig and pci_dss set an
+  expiry.
+
+# The waivers in force (derived): the project's, with the deployment's over
+# them, and the ones set to null taken out.
+security_scanning_devsec_waivers: >-
+  {{ security_scanning_devsec_waivers_project | combine(security_scanning_devsec_waivers_family)
+     | combine(devsec_waivers)
+     | dict2items | rejectattr('value', 'none') | items2dict }}
+security_scanning_openscap_waivers: >-
+  {{ security_scanning_openscap_waivers_project | combine(openscap_waived_rules)
+     | dict2items | rejectattr('value', 'none') | items2dict }}
+
+# The DevSec profiles to run, as tasks/compliance.yml unpacks them.
+security_scanning_devsec_profiles:
+  - name: linux-baseline
+    version: "{{ devsec_linux_baseline_version }}"
+    sha256: "{{ devsec_linux_baseline_sha256 }}"
+  - name: ssh-baseline
+    version: "{{ devsec_ssh_baseline_version }}"
+    sha256: "{{ devsec_ssh_baseline_sha256 }}"

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Managed by Ansible (security_scanning role, templates/openscap-tailoring.xml.j2).
+
+  The profile {{ openscap_profile }}, with the rules this project and this
+  deployment waive switched off. The reasons: docs/compliance.md, and
+  roles/security_scanning/vars/main.yml (security_scanning_openscap_waivers_project)
+  or the deployment's openscap_waived_rules.
+-->
+<xccdf-1.2:Tailoring xmlns:xccdf-1.2="http://checklists.nist.gov/xccdf/1.2" id="xccdf_org.teamhardened_tailoring_waivers">
+  <xccdf-1.2:benchmark href="/usr/share/xml/scap/ssg/content/{{ _openscap_datastream }}"/>
+  <xccdf-1.2:version time="2026-12-12T00:00:00">1</xccdf-1.2:version>
+  <xccdf-1.2:Profile id="xccdf_org.ssgproject.content_profile_{{ openscap_profile }}_teamhardened" extends="xccdf_org.ssgproject.content_profile_{{ openscap_profile }}">
+    <xccdf-1.2:title>{{ openscap_profile }}, with TeamHardened's waivers</xccdf-1.2:title>
+{% for rule, reason in security_scanning_openscap_waivers | dictsort %}
+    <!-- {{ reason | replace('--', '- -') }} -->
+    <xccdf-1.2:select idref="xccdf_org.ssgproject.content_rule_{{ rule }}" selected="false"/>
+{% endfor %}
+  </xccdf-1.2:Profile>
+</xccdf-1.2:Tailoring>

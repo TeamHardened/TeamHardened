@@ -1,0 +1,464 @@
+---
+# §doc scan.compliance — Compliance scans
+# =============================================================================
+# Compliance scans — measure the host against published baselines
+#
+# The other scans look for an intruder; these look for a setting that
+# drifted. Once a month each one compares the host with a baseline written
+# by people outside this project, and raises an alert when a check that
+# passed last month fails now:
+#
+#   DevSec Linux and SSH baselines, run by cinc-auditor — kernel settings,
+#     file permissions, accounts, sshd's configuration (every distribution);
+#   OpenSCAP with the CIS Benchmark's Level 1 Server profile, from the
+#     distribution's own SCAP Security Guide content (where the
+#     distribution ships content for its release);
+#   Lynis, which already ran monthly — its hardening index and warnings.
+#
+# The first run reports every failure once: that is the host's starting
+# point. Checks this project deliberately does not meet are waived, each
+# with its reason (vars/main.yml, docs/compliance.md), so they never alert.
+#
+# All of it runs from /usr/local/sbin/compliance-scan (templates/
+# compliance-scan.j2), and keeps its state and reports in
+# /var/lib/compliance-scan, which only root can read: a report lists what
+# an attacker would look for first.
+# =============================================================================
+
+- name: Create the compliance scan directories (root only)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - /etc/compliance-scan
+    - /var/lib/compliance-scan
+    - /var/lib/compliance-scan/profiles
+    - /var/lib/compliance-scan/reports
+    - /var/cache/standalone-tools
+
+# =============================================================================
+# §doc scan.cinc-auditor — cinc-auditor
+# cinc-auditor runs the DevSec baselines. It is the Cinc project's build of
+# Chef InSpec from the same sources, without Chef's licence (InSpec 6 and
+# later need a Chef licence key to run). Cinc publishes one package per
+# platform at packages.cinc.sh, and a metadata service that names the
+# package and its SHA256 for each platform and version.
+#
+# UPDATES — standalone_tools_update_policy (settings.yml), as for the
+# GitHub tools (roles/base/tasks/github_release.yml):
+#   auto   (default) — each run asks the metadata service for the newest
+#          stable release, downloads it and checks it against the SHA256
+#          the service publishes for it. If the service cannot be reached,
+#          the installed version is kept.
+#   pinned — cinc_auditor_version, checked against the SHA256 committed for
+#          this platform in roles/common/defaults/main/updates.yml . A newer
+#          release prints a ⚠️ notice.
+#   Neither installs an older version than the one installed.
+#
+# THREAT: the scanner runs as root and reads the whole system. A swapped
+# package (a compromised mirror, TLS interception) would run as root once a
+# month; the checksum stops it before it is installed. Pinned mode also
+# stops a malicious release published with a matching checksum.
+# =============================================================================
+
+- name: Install and update cinc-auditor
+  when: devsec_baselines_enabled | bool
+  vars:
+    _arch: "{{ ansible_facts.architecture }}"
+    _key: "{{ security_scanning_cinc_platform }}-{{ security_scanning_cinc_platform_version }}-{{ _arch }}"
+    _metadata: >-
+      https://omnitruck.cinc.sh/stable/cinc-auditor/metadata?p={{ security_scanning_cinc_platform
+      }}&pv={{ security_scanning_cinc_platform_version }}&m={{ _arch }}
+    _pinned: "{{ standalone_tools_update_policy == 'pinned' }}"
+  block:
+    - name: Read the installed cinc-auditor version
+      ansible.builtin.command:
+        cmd: "{{ security_scanning_cinc_installed_version_cmd }}"
+      register: _cinc_installed_cmd
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    # "7.3.4-2" (dpkg adds the package's revision) becomes "7.3.4"; no
+    # package, or anything that is not a version, is "".
+    - name: Note the installed cinc-auditor version
+      ansible.builtin.set_fact:
+        _cinc_installed: >-
+          {{ (_cinc_installed_cmd.stdout | default('') | trim | regex_replace('-.*$', ''))
+             if _cinc_installed_cmd.rc == 0
+                and (_cinc_installed_cmd.stdout | default('') | trim) is match('^[0-9]+(\.[0-9]+)+')
+             else '' }}
+
+    # One answer for the newest release (auto: what to install; pinned:
+    # whether to print the notice), and in pinned mode one for the pin
+    # (the package's address: its file name has a build number no rule
+    # derives). Unreachable is not fatal: handled below.
+    - name: Ask Cinc's metadata service about cinc-auditor
+      ansible.builtin.uri:
+        url: "{{ _metadata }}{{ item }}"
+        headers:
+          Accept: application/json
+        return_content: true
+        timeout: 20
+      loop: "{{ [''] + (['&v=' ~ cinc_auditor_version] if _pinned | bool else []) }}"
+      register: _cinc_meta
+      failed_when: false
+      check_mode: false
+
+    # An answer is used only when it looks right: a version number, a
+    # 64-digit SHA256, and a package on packages.cinc.sh over HTTPS for that
+    # very version; anything else is treated as no answer.
+    - name: Choose the cinc-auditor version to install
+      vars:
+        _answers: >-
+          {{ _cinc_meta.results | map(attribute='json', default={}) | map('default', {}, true) | list }}
+        _valid: >-
+          {{ _answers | selectattr('version', 'defined')
+             | selectattr('sha256', 'defined') | selectattr('url', 'defined')
+             | selectattr('version', 'match', '^[0-9]+(\.[0-9]+)+$')
+             | selectattr('sha256', 'match', '^[0-9a-f]{64}$')
+             | selectattr('url', 'match', '^https://packages\.cinc\.sh/files/stable/cinc-auditor/[0-9.]+/[^?#]+\.(deb|rpm)$')
+             | list }}
+        _latest: "{{ _answers[0] if _answers[0] in _valid else {} }}"
+        _pin: "{{ (_valid | selectattr('version', 'equalto', cinc_auditor_version | string) | first | default({})) if _pinned | bool else {} }}"
+        _wanted: "{{ _pin if _pinned | bool else _latest }}"
+      ansible.builtin.set_fact:
+        _cinc_latest: "{{ _latest.version | default('') }}"
+        _cinc_target: >-
+          {{ _wanted if (_wanted.version is defined
+                         and (_cinc_installed == '' or _wanted.version is version(_cinc_installed, '>'))
+                         and (_wanted.url is search('/' ~ _wanted.version ~ '/')))
+             else {} }}
+        _cinc_sha256: >-
+          {{ (cinc_auditor_sha256[_key] | default('')) if _pinned | bool else (_wanted.sha256 | default('')) }}
+
+    - name: Say that cinc-auditor cannot be installed
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️  cinc-auditor is not installed, and Cinc's metadata service
+          ({{ _metadata }}) gave no usable answer for
+          {{ 'version ' ~ cinc_auditor_version if _pinned | bool else 'the newest release' }},
+          so the DevSec baselines cannot run on this host yet. The monthly
+          scan raises an alert while it is missing. Check that the host
+          reaches omnitruck.cinc.sh and packages.cinc.sh on port 443, then
+          run the playbook again (--tags security_scanning).
+      when: _cinc_installed == '' and _cinc_target == {}
+
+    - name: Say that a newer cinc-auditor is available
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️  cinc-auditor {{ _cinc_latest }} is available; this host runs
+          {{ _cinc_installed or cinc_auditor_version }} (standalone_tools_update_policy:
+          pinned). To move to it, set cinc_auditor_version and its checksums
+          in settings.yml (roles/common/defaults/main/updates.yml says where
+          they come from).
+      when:
+        - _pinned | bool
+        - _cinc_latest != ''
+        - _cinc_latest is version(_cinc_installed or (cinc_auditor_version | string), '>')
+
+    - name: Refuse a pinned cinc-auditor with no checksum for this platform
+      ansible.builtin.assert:
+        that: _cinc_sha256 is match('^[0-9a-f]{64}$')
+        fail_msg: >-
+          cinc_auditor_sha256 has no checksum for "{{ _key }}" (this host's
+          platform, release and architecture). Add it to settings.yml from
+          {{ _metadata }}&v={{ cinc_auditor_version }} , or set
+          devsec_baselines_enabled: false .
+        quiet: true
+      when: _cinc_target != {}
+
+    # get_url checks the SHA256 before it moves the file into place, so a
+    # package that does not match never reaches the installer.
+    - name: Download and verify the cinc-auditor package
+      ansible.builtin.get_url:
+        url: "{{ _cinc_target.url }}"
+        dest: "/var/cache/standalone-tools/{{ _cinc_target.url | basename }}"
+        checksum: "sha256:{{ _cinc_sha256 }}"
+        owner: root
+        group: root
+        mode: "0600"
+      when: _cinc_target != {}
+
+    - name: Install cinc-auditor (Debian/Ubuntu)
+      ansible.builtin.apt:
+        deb: "/var/cache/standalone-tools/{{ _cinc_target.url | basename }}"
+      when: _cinc_target != {} and ansible_facts.os_family == 'Debian'
+
+    # The package's SHA256 was checked above, against the pin or the value
+    # Cinc publishes; Cinc's packages carry no signature the package
+    # manager knows, so its own check is turned off for this one file.
+    - name: Install cinc-auditor (RHEL/Rocky/AlmaLinux)
+      ansible.builtin.dnf:
+        name: "/var/cache/standalone-tools/{{ _cinc_target.url | basename }}"
+        disable_gpg_check: true
+      when: _cinc_target != {} and ansible_facts.os_family == 'RedHat'
+
+    - name: Install cinc-auditor (SUSE/openSUSE)
+      community.general.zypper:
+        name: "/var/cache/standalone-tools/{{ _cinc_target.url | basename }}"
+        disable_gpg_check: true
+      when: _cinc_target != {} and ansible_facts.os_family == 'Suse'
+
+    - name: Remove the downloaded cinc-auditor package
+      ansible.builtin.file:
+        path: "/var/cache/standalone-tools/{{ _cinc_target.url | basename }}"
+        state: absent
+      when: _cinc_target != {}
+
+# =============================================================================
+# The DevSec baselines: the projects publish no release files, only git
+# tags, so the tag's archive is downloaded and checked against the SHA256
+# pinned in roles/common/defaults/main/updates.yml . Each version unpacks
+# into a directory of its own; versions no longer pinned are removed.
+# =============================================================================
+
+- name: Install the DevSec baselines
+  when: devsec_baselines_enabled | bool
+  block:
+    - name: Check which DevSec baselines are unpacked
+      ansible.builtin.stat:
+        path: "/var/lib/compliance-scan/profiles/{{ item.name }}-{{ item.version }}/inspec.yml"
+      loop: "{{ security_scanning_devsec_profiles }}"
+      loop_control:
+        label: "{{ item.name }} {{ item.version }}"
+      register: _devsec_unpacked
+
+    - name: Download and verify the DevSec baselines
+      ansible.builtin.get_url:
+        url: "https://github.com/dev-sec/{{ item.item.name }}/archive/refs/tags/{{ item.item.version }}.tar.gz"
+        dest: "/var/cache/standalone-tools/{{ item.item.name }}-{{ item.item.version }}.tar.gz"
+        checksum: "sha256:{{ item.item.sha256 }}"
+        owner: root
+        group: root
+        mode: "0600"
+      loop: "{{ _devsec_unpacked.results }}"
+      loop_control:
+        label: "{{ item.item.name }} {{ item.item.version }}"
+      when: not item.stat.exists
+
+    # The archive's top directory is <name>-<version>, as the tasks above
+    # and the scan script expect.
+    - name: Unpack the DevSec baselines
+      ansible.builtin.unarchive:
+        src: "/var/cache/standalone-tools/{{ item.item.name }}-{{ item.item.version }}.tar.gz"
+        dest: /var/lib/compliance-scan/profiles/
+        remote_src: true
+        owner: root
+        group: root
+      loop: "{{ _devsec_unpacked.results }}"
+      loop_control:
+        label: "{{ item.item.name }} {{ item.item.version }}"
+      when: not item.stat.exists
+
+    - name: Remove the downloaded DevSec archives
+      ansible.builtin.file:
+        path: "/var/cache/standalone-tools/{{ item.name }}-{{ item.version }}.tar.gz"
+        state: absent
+      loop: "{{ security_scanning_devsec_profiles }}"
+      loop_control:
+        label: "{{ item.name }} {{ item.version }}"
+
+    - name: Find DevSec baselines no longer pinned
+      ansible.builtin.find:
+        paths: /var/lib/compliance-scan/profiles
+        file_type: directory
+        excludes: "{{ security_scanning_devsec_profiles | map(attribute='name') | zip(security_scanning_devsec_profiles | map(attribute='version'))
+                      | map('join', '-') | list }}"
+      register: _devsec_old
+
+    - name: Remove DevSec baselines no longer pinned
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ _devsec_old.files }}"
+      loop_control:
+        label: "{{ item.path }}"
+
+    # The values sshd runs with, for the inputs named in
+    # security_scanning_devsec_sshd_inputs (vars/main.yml).
+    - name: Read sshd's settings for the SSH baseline
+      ansible.builtin.command: sshd -T
+      register: _sshd_settings
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Note sshd's settings for the SSH baseline
+      ansible.builtin.set_fact:
+        _devsec_sshd_inputs: >-
+          {%- set out = {} -%}
+          {%- for line in _sshd_settings.stdout_lines | default([]) -%}
+            {%- set name, _, value = line.partition(' ') -%}
+            {%- if name in security_scanning_devsec_sshd_inputs -%}
+              {%- set _ = out.update({security_scanning_devsec_sshd_inputs[name]: value}) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ out }}
+
+    # §doc scan.devsec-inputs — What the baselines are told, and what they skip
+    # The inputs (vars/main.yml) tell a baseline where this playbook chose a
+    # different value from its default; the waiver file keeps the controls
+    # this project, or this deployment, decided not to meet out of the
+    # result, each with its reason. A waived control is not run and is
+    # listed as waived in the report, never as passed.
+    - name: Write the DevSec baselines' inputs and waivers
+      ansible.builtin.copy:
+        dest: "/etc/compliance-scan/{{ item.file }}"
+        content: |
+          # Managed by Ansible (security_scanning role, tasks/compliance.yml).
+          # {{ item.why }}
+          {{ item.data | to_nice_yaml(indent=2, width=1000) if item.data else '{}' }}
+        owner: root
+        group: root
+        mode: "0600"
+      loop:
+        - file: devsec-inputs.yml
+          why: "Where this playbook's choice differs from the baselines' defaults (roles/security_scanning/vars/main.yml)."
+          data: "{{ security_scanning_devsec_inputs | combine(security_scanning_devsec_inputs_family, _devsec_sshd_inputs) }}"
+        - file: devsec-waivers.yml
+          why: "Controls left out, with the reasons: docs/compliance.md ."
+          data: >-
+            {{ dict(security_scanning_devsec_waivers.keys()
+                    | zip(security_scanning_devsec_waivers.values()
+                          | map('community.general.dict_kv', 'justification')
+                          | map('combine', {'run': false}))) }}
+      loop_control:
+        label: "{{ item.file }}"
+
+# =============================================================================
+# §doc scan.openscap — OpenSCAP
+# OpenSCAP checks the host against a profile from the SCAP Security Guide
+# (ComplianceAsCode), the content distributions publish with each release.
+# It runs only where the distribution ships content for its own release
+# that has openscap_profile (security_scanning_openscap_datastreams, per
+# family in vars/): content written for another release tests the wrong
+# files and package names. Waived rules are switched off in a tailoring
+# file, a small XCCDF document that changes the profile without editing
+# the distribution's content.
+# =============================================================================
+
+- name: Look up this release's OpenSCAP content
+  ansible.builtin.set_fact:
+    _openscap_datastream: >-
+      {{ security_scanning_openscap_datastreams[ansible_facts.distribution ~ '-' ~ ansible_facts.distribution_major_version]
+         | default('') }}
+
+- name: Say that OpenSCAP is skipped on this release
+  ansible.builtin.debug:
+    msg: >-
+      OpenSCAP is skipped: {{ ansible_facts.distribution }}
+      {{ ansible_facts.distribution_version }} ships no SCAP Security Guide
+      content for its own release (docs/compliance.md#openscap). The DevSec
+      baselines and Lynis still run.
+  when: openscap_enabled | bool and _openscap_datastream == ''
+
+- name: Install OpenSCAP and the distribution's content
+  ansible.builtin.package:
+    name: "{{ security_scanning_openscap_packages }}"
+    state: present
+  when: openscap_enabled | bool and _openscap_datastream != ''
+
+- name: List the profiles in the OpenSCAP content
+  ansible.builtin.command:
+    cmd: "oscap info --profiles /usr/share/xml/scap/ssg/content/{{ _openscap_datastream }}"
+  register: _openscap_profiles
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: openscap_enabled | bool and _openscap_datastream != ''
+
+- name: Note whether OpenSCAP runs on this host
+  ansible.builtin.set_fact:
+    _openscap_runs: >-
+      {{ openscap_enabled | bool and _openscap_datastream != ''
+         and (_openscap_profiles.stdout | default(''))
+             is search('(?m)^xccdf_org\.ssgproject\.content_profile_' ~ (openscap_profile | regex_escape) ~ ':') }}
+
+- name: Say that the OpenSCAP content lacks the profile
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  OpenSCAP is skipped: the content
+      /usr/share/xml/scap/ssg/content/{{ _openscap_datastream }} has no profile
+      "{{ openscap_profile }}" (openscap_profile). `oscap info` on that file
+      lists the profiles it has.
+  when: openscap_enabled | bool and _openscap_datastream != '' and not _openscap_runs
+
+- name: Write the OpenSCAP tailoring file (the waived rules)
+  ansible.builtin.template:
+    src: openscap-tailoring.xml.j2
+    dest: /etc/compliance-scan/openscap-tailoring.xml
+    owner: root
+    group: root
+    mode: "0600"
+  when: _openscap_runs | bool
+
+- name: Remove the OpenSCAP tailoring file when OpenSCAP does not run
+  ansible.builtin.file:
+    path: /etc/compliance-scan/openscap-tailoring.xml
+    state: absent
+  when: not _openscap_runs | bool
+
+# =============================================================================
+# The scan script and its timers
+# =============================================================================
+
+- name: Deploy the compliance scan script
+  ansible.builtin.template:
+    src: compliance-scan.j2
+    dest: /usr/local/sbin/compliance-scan
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Schedule the monthly DevSec baselines scan
+  ansible.builtin.include_tasks: timer.yml
+  vars:
+    scan:
+      name: devsec
+      description: "Monthly DevSec Linux and SSH baselines scan"
+      command: "/usr/local/sbin/compliance-scan devsec"
+      log: /var/log/compliance-scan.log
+      on_calendar: "{{ devsec_scan_schedule }}"
+      # The baselines are read into memory whole; half the server's
+      # memory at most leaves the services theirs (OpenSCAP needed about
+      # 550 MB on a lab host, cinc-auditor less).
+      memory_max: "50%"
+      enabled: "{{ devsec_baselines_enabled | bool }}"
+
+- name: Schedule the monthly OpenSCAP scan
+  ansible.builtin.include_tasks: timer.yml
+  vars:
+    scan:
+      name: openscap
+      description: "Monthly OpenSCAP {{ openscap_profile }} scan"
+      command: "/usr/local/sbin/compliance-scan openscap"
+      log: /var/log/compliance-scan.log
+      on_calendar: "{{ openscap_scan_schedule }}"
+      # The baselines are read into memory whole; half the server's
+      # memory at most leaves the services theirs (OpenSCAP needed about
+      # 550 MB on a lab host, cinc-auditor less).
+      memory_max: "50%"
+      enabled: "{{ _openscap_runs | bool }}"
+
+- name: Rotate the compliance scan log
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/compliance-scan
+    content: |
+      # Managed by Ansible (security_scanning role, tasks/compliance.yml)
+      /var/log/compliance-scan.log {
+          monthly
+          rotate 12
+          maxsize {{ log_rotate_max_size_mb | default(100) }}M
+          dateformat -%Y%m%d-%s
+          compress
+          missingok
+          notifempty
+          create 0600 root root
+      }
+    owner: root
+    group: root
+    mode: "0644"

@@ -8,8 +8,9 @@
 # and hundreds of other security controls, then produces a hardening index
 # (0–100) and a prioritised list of improvements.
 #
-# Runs monthly — the output is a planning tool, not a real-time alert. Review
-# the report log at /var/log/lynis.log after each run.
+# Runs monthly from /usr/local/sbin/compliance-scan (tasks/compliance.yml),
+# which raises an alert when the hardening index drops or a warning appears
+# that the last audit did not have. The full report is /var/log/lynis.log .
 # =============================================================================
 
 - name: Install Lynis (Debian/Ubuntu)
@@ -36,15 +37,15 @@
     state: present
   when: ansible_facts.os_family == 'Suse'
 
-# --cronjob suppresses the interactive progress bar (any non-interactive run).
-# --logfile writes results to /var/log/lynis.log for later review.
+# compliance-scan runs `lynis audit system --cronjob` (no progress bar)
+# and reads its report file (/var/log/lynis-report.dat).
 - name: Schedule the monthly lynis audit
   ansible.builtin.include_tasks: timer.yml
   vars:
     scan:
       name: lynis
       description: "Monthly Lynis audit"
-      command: "lynis audit system --cronjob --logfile /var/log/lynis.log"
+      command: "/usr/local/sbin/compliance-scan lynis"
       log: /var/log/lynis-cron.log
       on_calendar: "{{ lynis_scan_schedule }}"
       enabled: true

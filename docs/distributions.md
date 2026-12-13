@@ -70,7 +70,8 @@ A new release of a supported distribution (Debian 14, say) and a new distributio
 2. For a new family: `vars/<Family>.yml` in every role that has one, and its branches in the shared tasks.
 3. A Molecule platform, if a test container exists for it, and a VM for the [kernel tests](../tests/kernel/README.md).
 4. A golden image answer file in `packer/http/`, if images are built for it.
-5. A [CHANGELOG.md](../CHANGELOG.md) entry.
+5. The compliance scans, in `roles/security_scanning/vars/<Family>.yml`: cinc-auditor's platform name for the release, and its SCAP Security Guide content in `security_scanning_openscap_datastreams` if the distribution ships one for it ([Compliance](compliance.md#openscap)). Then scan a VM, and waive with a reason whatever the release does differently by design.
+6. A [CHANGELOG.md](../CHANGELOG.md) entry.
 
 ## Retiring a distribution
 

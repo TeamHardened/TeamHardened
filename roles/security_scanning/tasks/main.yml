@@ -10,7 +10,8 @@
 #
 # Tool overview:
 #   AIDE      — file integrity baseline + daily violation check (email on change)
-#   Lynis     — monthly CIS-benchmark system audit (report log, no alert)
+#   Lynis     — monthly system audit (alert when the hardening index drops)
+#   DevSec baselines, OpenSCAP — monthly compliance scans (alert on new failures)
 #   rkhunter  — weekly rootkit/backdoor scan (email on findings)
 #   chkrootkit— weekly independent rootkit scan (email on findings)
 #   ClamAV    — weekly malware scan with broad signature database
@@ -38,6 +39,11 @@
 - name: Configure Lynis security audit
   ansible.builtin.include_tasks: lynis.yml
   when: lynis_enabled | bool
+
+# Always included: it deploys the script the Lynis timer runs too; its own
+# scans are switched on and off inside.
+- name: Configure the compliance scans
+  ansible.builtin.include_tasks: compliance.yml
 
 - name: Configure rkhunter rootkit scanner
   ansible.builtin.include_tasks: rkhunter.yml

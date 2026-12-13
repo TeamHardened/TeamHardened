@@ -1,0 +1,316 @@
+#!/usr/bin/python3 -I
+# /usr/local/sbin/compliance-scan
+# Managed by Ansible — do not edit manually (security_scanning role).
+{# §doc scan.compliance-script — How a compliance scan decides to alert #}
+#
+# Usage: compliance-scan devsec|openscap|lynis
+#
+# Runs one compliance scan, keeps its report, and compares the result with
+# the previous run's (kept in /var/lib/compliance-scan/state-<scan>.json).
+# An alert is raised with host-alert when
+#   devsec, openscap: a check fails that did not fail last time (the first
+#                     run: every failing check, once);
+#   lynis:            the hardening index is lower than last time, or a
+#                     warning appears that was not there;
+#   any scan:         the scanner cannot run or ends with an error.
+# A check that keeps failing is not raised again each month: it was raised
+# once, and the report lists it every time. A check that passes again is
+# named in the scan's log line.
+#
+# The reports stay in /var/lib/compliance-scan/reports (root only; the
+# newest 12 of each scan): they list what an attacker would look for first.
+#
+# Testing: HOST_ALERT_DRY_RUN=1 makes host-alert print the alert instead of
+# raising it.
+
+import datetime
+import glob
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+STATE_DIR = '/var/lib/compliance-scan'
+REPORT_DIR = STATE_DIR + '/reports'
+KEEP_REPORTS = 12
+HOST = '{{ server_hostname }}' or socket.getfqdn()
+
+DEVSEC_PROFILES = [
+{% for p in security_scanning_devsec_profiles %}
+    '/var/lib/compliance-scan/profiles/{{ p.name }}-{{ p.version }}',
+{% endfor %}
+]
+CINC_AUDITOR = '/usr/bin/cinc-auditor'
+
+OPENSCAP_DATASTREAM = '/usr/share/xml/scap/ssg/content/{{ _openscap_datastream | default("") }}'
+OPENSCAP_PROFILE = 'xccdf_org.ssgproject.content_profile_{{ openscap_profile }}_teamhardened'
+OPENSCAP_TAILORING = '/etc/compliance-scan/openscap-tailoring.xml'
+XCCDF = '{http://checklists.nist.gov/xccdf/1.2}'
+# Container storage OpenSCAP does not walk: the same places AIDE leaves out
+# (tasks/aide.yml, "Container storage left out"). A rootless engine's
+# files belong to the account's subordinate UIDs, which no account in
+# /etc/passwd has, so the rules that look for files without an owner
+# collected every file of every image: on a lab host with three projects
+# oscap's memory grew past 3 GB, and a 4 GB server stopped answering SSH.
+# Skipped, the scan needs about 550 MB. What is in that storage is checked
+# elsewhere (images pinned by digest, roles/projects/README.md).
+OPENSCAP_SKIPPED = [
+    '{{ projects_accounts_home }}/*/.local/share/containers',
+    '{{ projects_accounts_home }}/*/.local/share/docker',
+    '/var/lib/containers', '/var/lib/docker', '/var/lib/containerd',
+    '/var/lib/kubelet/pods', '/var/lib/rancher/k3s/agent/containerd',
+    '/var/lib/rancher/rke2/agent/containerd', '/var/lib/etcd',
+]
+
+LYNIS_REPORT = '/var/log/lynis-report.dat'
+
+
+def now():
+    return datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+
+def log(text):
+    print(f'[{now()}] {text}', flush=True)
+
+
+def alert(subject, advice, lines, report_path, severity='warning'):
+    """Raise one alert. The advice comes first: it is the summary the email
+    carries (the report's first paragraph); the lines follow it."""
+    body = advice.rstrip() + '\n\n' + '\n'.join(lines) + '\n'
+    cmd = ['/usr/local/sbin/host-alert', '--tag', 'compliance-scan',
+           '--severity', severity, '--subject', subject]
+    if report_path:
+        cmd += ['--report', report_path]
+    subprocess.run(cmd, input=body, text=True, check=False)
+
+
+def fail_to_run(scan, why, report_path=None):
+    log(f'{scan}: could not run: {why}')
+    alert(f'Compliance scan "{scan}" could not run on {HOST}',
+          f'The monthly {scan} compliance scan on {HOST} did not finish, so '
+          'nothing was measured this month. Run it by hand to see why:\n'
+          f'  sudo systemctl start security-scan-{scan}.service\n'
+          '  sudo tail -50 /var/log/compliance-scan.log',
+          [why], report_path, severity='err')
+    sys.exit(1)
+
+
+def report_path(scan, ext):
+    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+    return f'{REPORT_DIR}/{scan}-{stamp}.{ext}'
+
+
+def prune_reports(scan):
+    # One run writes several files with the same stamp; keep the newest
+    # KEEP_REPORTS runs.
+    stamps = sorted({re.sub(r'\.[a-z]+$', '', os.path.basename(p))
+                     for p in glob.glob(f'{REPORT_DIR}/{scan}-*')})
+    for stamp in stamps[:-KEEP_REPORTS]:
+        for p in glob.glob(f'{REPORT_DIR}/{stamp}.*'):
+            os.remove(p)
+
+
+def load_state(scan):
+    try:
+        with open(f'{STATE_DIR}/state-{scan}.json', encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def save_state(scan, state):
+    path = f'{STATE_DIR}/state-{scan}.json'
+    with open(path + '.new', 'w', encoding='utf-8') as f:
+        json.dump(state, f, indent=1, sort_keys=True)
+    os.chmod(path + '.new', 0o600)
+    os.replace(path + '.new', path)
+
+
+def compare_failures(scan, label, failed, total, reports, advice):
+    """failed: {check id: title}. Alert on the ones that did not fail last
+    time; remember this run's."""
+    previous = load_state(scan)
+    before = set((previous or {}).get('failed', []))
+    new = sorted(set(failed) - before)
+    fixed = sorted(before - set(failed))
+    log(f'{scan}: {len(failed)} of {total} checks fail; {len(new)} new, '
+        f'{len(fixed)} pass again' + (f' ({", ".join(fixed)})' if fixed else ''))
+    if new:
+        first = previous is None
+        subject = (f'{label}: {len(new)} checks fail on {HOST} (first scan)' if first
+                   else f'{label}: {len(new)} checks newly fail on {HOST}')
+        lines = [f'{"Failing" if first else "Newly failing"} ({len(new)} of {len(failed)} failing, {total} checked):']
+        lines += [f'  {c}  {failed[c]}' for c in new]
+        lines += ['', 'Reports (root only):'] + [f'  {r}' for r in reports]
+        alert(subject, advice, lines, reports[0])
+    save_state(scan, {'failed': sorted(failed), 'when': now()})
+
+
+# -----------------------------------------------------------------------------
+# DevSec baselines (cinc-auditor)
+# -----------------------------------------------------------------------------
+def devsec():
+    if not os.access(CINC_AUDITOR, os.X_OK):
+        fail_to_run('devsec', f'{CINC_AUDITOR} is not installed: the playbook could not '
+                    'install it (its output says why); run it again with --tags security_scanning.')
+    missing = [p for p in DEVSEC_PROFILES if not os.path.isfile(p + '/inspec.yml')]
+    if missing:
+        fail_to_run('devsec', 'Baselines missing: ' + ', '.join(missing))
+    json_report = report_path('devsec', 'json')
+    text_report = json_report[:-4] + 'txt'
+    # Exit codes: 0 every control passed, 100 at least one failed, 101 none
+    # failed but some were skipped (waived ones are). Anything else is an
+    # error of cinc-auditor itself.
+    run = subprocess.run(
+        [CINC_AUDITOR, 'exec', *DEVSEC_PROFILES,
+         '--input-file', '/etc/compliance-scan/devsec-inputs.yml',
+         '--waiver-file', '/etc/compliance-scan/devsec-waivers.yml',
+         '--no-create-lockfile', '--no-color',
+         '--reporter', f'cli:{text_report}', f'json:{json_report}'],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
+        env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': '/root', 'LANG': 'C.UTF-8'})
+    for p in (json_report, text_report):
+        if os.path.exists(p):
+            os.chmod(p, 0o600)
+    if run.returncode not in (0, 100, 101):
+        fail_to_run('devsec', f'cinc-auditor exited with {run.returncode}:\n{run.stdout[-3000:]}',
+                    text_report if os.path.exists(text_report) else None)
+    try:
+        with open(json_report, encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        fail_to_run('devsec', f'cannot read {json_report}: {e}')
+    failed, total = {}, 0
+    for profile in data.get('profiles', []):
+        for control in profile.get('controls', []):
+            total += 1
+            if any(r.get('status') == 'failed' for r in control.get('results', [])):
+                failed[control['id']] = (control.get('title') or '').strip()
+    prune_reports('devsec')
+    compare_failures(
+        'devsec', 'DevSec baselines', failed, total, [text_report, json_report],
+        f'The DevSec Linux and SSH baselines found settings on {HOST} that '
+        'do not meet them. Read the report (sudo less -R <report>) and each '
+        'control in docs/compliance.md; fix the setting, or, if it is a '
+        'deliberate choice, waive the control with its reason in '
+        'devsec_waivers (settings.yml).')
+
+
+# -----------------------------------------------------------------------------
+# OpenSCAP
+# -----------------------------------------------------------------------------
+def openscap():
+    for path in (OPENSCAP_DATASTREAM, OPENSCAP_TAILORING):
+        if not os.path.isfile(path):
+            fail_to_run('openscap', f'{path} is missing; run the playbook again '
+                        '(--tags security_scanning).')
+    results = report_path('openscap', 'xml')
+    html = results[:-3] + 'html'
+    skipped = sorted(p for pattern in OPENSCAP_SKIPPED for p in glob.glob(pattern))
+    # Exit codes: 0 every rule passed, 2 at least one failed, 1 an error.
+    run = subprocess.run(
+        ['oscap', 'xccdf', 'eval', '--profile', OPENSCAP_PROFILE,
+         '--tailoring-file', OPENSCAP_TAILORING,
+         '--results', results, '--report', html, OPENSCAP_DATASTREAM],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
+        env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C.UTF-8',
+             'OSCAP_PROBE_IGNORE_PATHS': ':'.join(skipped)})
+    for p in (results, html):
+        if os.path.exists(p):
+            os.chmod(p, 0o600)
+    if run.returncode not in (0, 2):
+        fail_to_run('openscap', f'oscap exited with {run.returncode}:\n{run.stdout[-3000:]}')
+    titles, failed, total, score = {}, {}, 0, None
+    try:
+        for _, el in ET.iterparse(results):
+            if el.tag == XCCDF + 'Rule':
+                t = el.find(XCCDF + 'title')
+                titles[el.get('id')] = (t.text or '').strip() if t is not None else ''
+            elif el.tag == XCCDF + 'rule-result':
+                result = el.findtext(XCCDF + 'result')
+                if result in ('pass', 'fail', 'error', 'unknown'):
+                    total += 1
+                if result in ('fail', 'error'):
+                    failed[el.get('idref')] = result
+            elif el.tag == XCCDF + 'score' and score is None:
+                score = el.text
+    except (OSError, ET.ParseError) as e:
+        fail_to_run('openscap', f'cannot read {results}: {e}')
+    short = {re.sub(r'^xccdf_org\.ssgproject\.content_rule_', '', r):
+             (titles.get(r, '') + (' (error)' if v == 'error' else '')) for r, v in failed.items()}
+    if score:
+        log(f'openscap: score {float(score):.1f}')
+    prune_reports('openscap')
+    compare_failures(
+        'openscap', 'OpenSCAP {{ openscap_profile }}', short, total, [html, results],
+        f'OpenSCAP found rules of the {{ openscap_profile }} profile that {HOST} '
+        'does not meet. Open the HTML report (copy it off the host: it is '
+        'root only) for each rule\'s rationale and fix, and see '
+        'docs/compliance.md; fix the setting, or, if it is a deliberate '
+        'choice, waive the rule with its reason in openscap_waived_rules '
+        '(settings.yml).')
+
+
+# -----------------------------------------------------------------------------
+# Lynis
+# -----------------------------------------------------------------------------
+def lynis():
+    run = subprocess.run(
+        ['lynis', 'audit', 'system', '--cronjob', '--logfile', '/var/log/lynis.log',
+         '--report-file', LYNIS_REPORT],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
+        env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C.UTF-8'})
+    if run.returncode != 0:
+        fail_to_run('lynis', f'lynis exited with {run.returncode}:\n{run.stdout[-3000:]}')
+    index, warnings = None, {}
+    try:
+        with open(LYNIS_REPORT, encoding='utf-8', errors='replace') as f:
+            for line in f:
+                line = line.rstrip('\n')
+                if line.startswith('hardening_index='):
+                    index = int(line.split('=', 1)[1] or 0)
+                elif line.startswith('warning[]='):
+                    parts = line.split('=', 1)[1].split('|')
+                    warnings[parts[0]] = parts[1] if len(parts) > 1 else ''
+    except (OSError, ValueError) as e:
+        fail_to_run('lynis', f'cannot read {LYNIS_REPORT}: {e}')
+    if index is None:
+        fail_to_run('lynis', f'{LYNIS_REPORT} has no hardening_index')
+    os.chmod(LYNIS_REPORT, 0o600)
+    previous = load_state('lynis')
+    new = sorted(set(warnings) - set((previous or {}).get('warnings', [])))
+    dropped = previous is not None and index < previous.get('index', 0)
+    log(f'lynis: hardening index {index}' +
+        (f' (was {previous.get("index")})' if previous else '') +
+        f'; {len(warnings)} warnings, {len(new)} new')
+    if new or dropped:
+        lines = []
+        if dropped:
+            lines.append(f'Hardening index: {index}, down from {previous["index"]} '
+                         f'on {previous.get("when", "the last run")}.')
+        else:
+            lines.append(f'Hardening index: {index}.')
+        if new:
+            lines += ['', f'New warnings ({len(new)}):'] + [f'  {w}  {warnings[w]}' for w in new]
+        lines += ['', 'Report (root only): /var/log/lynis.log and ' + LYNIS_REPORT]
+        subject = (f'Lynis: hardening index down to {index} on {HOST}' if dropped
+                   else f'Lynis: {len(new)} new warnings on {HOST}')
+        alert(subject,
+              f'Lynis found {HOST} less hardened than at its last audit. Read '
+              'each warning in the report (sudo grep -A3 <ID> /var/log/lynis.log) '
+              'and https://cisofy.com/lynis/controls/<ID>/ ; fix the setting, '
+              'or, if it is a deliberate choice, note why for the next review.',
+              lines, '/var/log/lynis.log')
+    save_state('lynis', {'index': index, 'warnings': sorted(warnings), 'when': now()})
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    scans = {'devsec': devsec, 'openscap': openscap, 'lynis': lynis}
+    if len(sys.argv) != 2 or sys.argv[1] not in scans:
+        sys.exit('usage: compliance-scan devsec|openscap|lynis')
+    log(f'{sys.argv[1]}: starting')
+    scans[sys.argv[1]]()

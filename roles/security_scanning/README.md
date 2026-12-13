@@ -16,7 +16,7 @@ Scheduled scans look for what an intruder leaves behind (changed system files, r
 |---|---|---|---|
 | **Integrity** | Did any monitored file change since the baseline? | AIDE | daily |
 | **Signatures** | Does anything match a known rootkit or malware? | rkhunter, chkrootkit; ClamAV (and maldet, opt-in) | weekly |
-| **Configuration audit** | How far is this server from a hardening benchmark? | Lynis; kube-bench on Kubernetes nodes | monthly |
+| **Configuration audit** | How far is this server from a hardening benchmark, and did it drift? | Lynis, the DevSec baselines, OpenSCAP; kube-bench on Kubernetes nodes | monthly |
 | **Log digest** | What happened yesterday, at a glance? | Logwatch | daily |
 
 They complement each other: a signature scanner recognises only what it already knows, an integrity check notices any change but cannot tell a legitimate one from an attack, and an audit catches a weakness before anyone uses it. Two independent rootkit scanners with different code are harder to evade than one.
@@ -48,10 +48,10 @@ Every scan runs from a **systemd timer**, not cron: no role installs a cron daem
 | A tampered change accepted into the baseline | [rebuilt only when packages changed](tasks/scripts.yml#L33 "§doc scan.package-set"), [after each updater](templates/aide-post-update.sh.j2#L3 "§doc scan.aide-update") |
 | Known rootkits | [rkhunter](tasks/rkhunter.yml#L2 "§doc scan.rkhunter") and [chkrootkit](tasks/chkrootkit.yml#L2 "§doc scan.chkrootkit") in [the weekly scan](templates/security-scan.sh.j2#L3 "§doc scan.weekly") |
 | Malware and web shells | [ClamAV](tasks/clamav.yml#L2 "§doc scan.clamav"), [maldet](tasks/maldet.yml#L2 "§doc scan.maldet") (opt-in) |
-| Settings drifting from a hardened baseline | [Lynis](tasks/lynis.yml#L2 "§doc scan.lynis"), [kube-bench](tasks/kubebench.yml#L2 "§doc scan.kube-bench") |
+| Settings drifting from a hardened baseline | [the compliance scans](tasks/compliance.yml#L2 "§doc scan.compliance") (DevSec baselines, OpenSCAP, Lynis), [alerting on each new failure](templates/compliance-scan.j2#L4 "§doc scan.compliance-script"); [kube-bench](tasks/kubebench.yml#L2 "§doc scan.kube-bench") |
 | A scan that silently never runs | [systemd timers](tasks/timer.yml#L2 "§doc scan.timers"), not cron |
-| A scan that hangs, and so stops every later run | [a time limit on every scan](tasks/timer.yml#L22 "§doc scan.timeout"), with [an alert](templates/scan-timeout-alert.j2#L3 "§doc scan.timeout-alert") |
-| A tampered scanner download | [maldet's tarball checked](tasks/maldet.yml#L68 "§doc scan.maldet-checksum"); [kube-bench verified, auto or pinned](tasks/kubebench.yml#L43 "§doc scan.kube-bench-updates") |
+| A scan that hangs, and so stops every later run | [a time limit on every scan](tasks/timer.yml#L26 "§doc scan.timeout"), with [an alert](templates/scan-timeout-alert.j2#L3 "§doc scan.timeout-alert") |
+| A tampered scanner download | [maldet's tarball checked](tasks/maldet.yml#L68 "§doc scan.maldet-checksum"); [kube-bench](tasks/kubebench.yml#L43 "§doc scan.kube-bench-updates") and [cinc-auditor](tasks/compliance.yml#L43 "§doc scan.cinc-auditor") verified, auto or pinned |
 
 ### Security measures in detail
 
@@ -93,11 +93,26 @@ Every scan runs from a **systemd timer**, not cron: no role installs a cron daem
 <details id="lynis-cis-benchmark-compliance-audit">
 <summary><strong>Lynis configuration audit</strong></summary>
 
-> **A monthly audit scores the server against several hundred hardening checks.**
+> **A monthly audit scores the server against several hundred hardening checks, and an alert says when the score drops.**
 >
-> Lynis checks kernel settings, permissions, services, packages and authentication, and writes a score and its findings to `/var/log/lynis-report.dat`. It sends no alert: the report is a planning tool, for catching drift such as an update that re-enabled a service, before an attacker does.
+> Lynis checks kernel settings, permissions, services, packages and authentication, and writes a hardening index (0 to 100) and its warnings to `/var/log/lynis-report.dat`. The monthly run compares them with the last run's: a lower index, or a warning the last run did not have, raises an alert. That catches drift, such as an update that re-enabled a service, before an attacker does.
 >
-> **Configurable:** `lynis_enabled`, `lynis_scan_schedule`. **In the code:** [Lynis](tasks/lynis.yml#L2 "§doc scan.lynis").
+> **Configurable:** `lynis_enabled`, `lynis_scan_schedule`. **In the code:** [Lynis](tasks/lynis.yml#L2 "§doc scan.lynis"), [the comparison](templates/compliance-scan.j2#L4 "§doc scan.compliance-script").
+
+</details>
+
+<details id="compliance-scans">
+<summary><strong>DevSec baselines and OpenSCAP</strong></summary>
+
+> **Each month the server is measured against two published baselines, and a check that starts failing raises an alert.**
+>
+> A hardening playbook checks its own work only as well as its authors thought of things. A baseline written by others asks the questions they did not. The [DevSec Linux and SSH baselines 🡽](https://dev-sec.io/baselines/) (about 130 checks of kernel settings, file permissions, accounts and sshd's configuration) run on every distribution, through cinc-auditor, the free build of Chef InSpec. Where the distribution publishes SCAP Security Guide content for its own release, OpenSCAP also checks the CIS Benchmark's Level 1 Server profile (several hundred rules); today that is Rocky Linux and AlmaLinux.
+>
+> The first run reports every failing check once: the server's starting point. From then on, an alert names only the checks that newly fail. Checks this project decided not to meet are waived, each with its reason, in [the waiver list](vars/main.yml#L6 "§doc scan.compliance-waivers"); [Compliance](../../docs/compliance.md) explains every one. A deployment adds its own, with a reason, or takes one of the project's back.
+>
+> cinc-auditor follows `standalone_tools_update_policy` like the other downloaded tools, and its package is checked against a SHA256 before it is installed. The baselines are always pinned, with their checksums: a new version brings new checks, which deserve a look before every server alerts on them.
+>
+> **Configurable:** [`devsec_baselines_enabled`, `openscap_enabled`, `openscap_profile`, `devsec_waivers`, `openscap_waived_rules`](defaults/main.yml#L57 "§doc scan.compliance-settings"); the pins in [`updates.yml`](../common/defaults/main/updates.yml#L87 "§doc base.standalone-setting"). **In the code:** [the scans](tasks/compliance.yml#L2 "§doc scan.compliance"), [cinc-auditor](tasks/compliance.yml#L43 "§doc scan.cinc-auditor"), [inputs and waivers](tasks/compliance.yml#L302 "§doc scan.devsec-inputs"), [OpenSCAP](tasks/compliance.yml#L333 "§doc scan.openscap"), [the script](templates/compliance-scan.j2#L4 "§doc scan.compliance-script").
 
 </details>
 
@@ -126,7 +141,7 @@ These commands only read, apart from the second, which runs one AIDE check.
    systemctl list-timers 'security-scan-*' --no-pager
    ```
 
-   One timer per enabled scan (`aide`, `logwatch`, `rootkit`, `malware`, `lynis`, and `kube-bench` on Kubernetes nodes), each with its next run.
+   One timer per enabled scan (`aide`, `logwatch`, `rootkit`, `malware`, `lynis`, `devsec`, `openscap` where the distribution has content for it, and `kube-bench` on Kubernetes nodes), each with its next run.
 
 2. **The integrity check runs and reports:**
 
@@ -152,6 +167,14 @@ These commands only read, apart from the second, which runs one AIDE check.
 
    `hardening_index=<0-100>` and one `warning[]=` line per warning, after the first monthly run.
 
+5. **What the compliance scans found last:**
+
+   ```bash
+   sudo tail -n 6 /var/log/compliance-scan.log
+   ```
+
+   One line per run, such as `devsec: 3 of 130 checks fail; 0 new, 1 pass again`; the reports are in `/var/lib/compliance-scan/reports/`.
+
 ## Running it
 
 ### After a change you made by hand
@@ -171,6 +194,19 @@ sha256sum maldetect-current.tar.gz                # → maldet_tarball_sha256
 
 Compare the MD5 with rfxn's published one before trusting the SHA-256.
 
+### A compliance check that fails
+
+Read the check in the report (`sudo less /var/lib/compliance-scan/reports/<scan>-<date>.txt`, or the OpenSCAP HTML report copied off the server), and its entry in [Compliance](../../docs/compliance.md) if it has one. Then either fix the setting, or, if not meeting it is a decision, waive it with the reason, in `settings.yml`:
+
+```yaml
+devsec_waivers:
+  sshd-48: "Admins log in through a jump host that checks this"
+openscap_waived_rules:
+  accounts_tmout: "A shorter idle timeout is set in /etc/profile.d by our own role"
+```
+
+To run a scan now rather than wait for the month: `sudo systemctl start security-scan-devsec.service` (or `-openscap`, `-lynis`).
+
 ### Removing maldet
 
 `maldet_enabled: false` stops using maldet but does not uninstall it. Review its quarantine (`maldet --report list`), then run `sudo /usr/local/maldetect/uninstall.sh`, which removes its service, files, cron jobs and signatures.
@@ -188,10 +224,11 @@ Set `kube_bench_version`, `kube_bench_sha256_amd64` and `kube_bench_sha256_arm64
 
 ## Where it lives in the code
 
-- **Settings you change:** [the switches](defaults/main.yml#L9 "§doc scan.settings") and [the schedule](defaults/main.yml#L45 "§doc scan.schedule") (`defaults/main.yml`).
-- **Scheduling:** [the timers](tasks/timer.yml#L2 "§doc scan.timers") · [the time limit](tasks/timer.yml#L22 "§doc scan.timeout") · [its alert](templates/scan-timeout-alert.j2#L3 "§doc scan.timeout-alert")
+- **Settings you change:** [the switches](defaults/main.yml#L9 "§doc scan.settings"), [the schedule](defaults/main.yml#L45 "§doc scan.schedule") and [the compliance scans](defaults/main.yml#L57 "§doc scan.compliance-settings") (`defaults/main.yml`).
+- **Scheduling:** [the timers](tasks/timer.yml#L2 "§doc scan.timers") · [the time limit](tasks/timer.yml#L26 "§doc scan.timeout") · [its alert](templates/scan-timeout-alert.j2#L3 "§doc scan.timeout-alert")
 - **Integrity:** [AIDE](tasks/aide.yml#L2 "§doc scan.aide") · [one check](tasks/aide.yml#L20 "§doc scan.aide-one-check") · [root-only at boot](tasks/aide.yml#L48 "§doc scan.aide-tmpfiles") · [container storage left out](tasks/aide.yml#L80 "§doc scan.aide-skip") · [logs and queues left out](tasks/aide.yml#L115 "§doc scan.aide-skip-data") · [one worker thread](tasks/aide.yml#L151 "§doc scan.aide-workers") · [baseline](tasks/aide.yml#L194 "§doc scan.aide-baseline") · [daily check](templates/aide-check.sh.j2#L3 "§doc scan.aide-check") · [refresh](templates/aide-post-update.sh.j2#L3 "§doc scan.aide-update") · [only when packages changed](tasks/scripts.yml#L33 "§doc scan.package-set")
 - **Rootkits and malware:** [rkhunter](tasks/rkhunter.yml#L2 "§doc scan.rkhunter") · [its baseline](tasks/rkhunter.yml#L67 "§doc scan.rkhunter-baseline") · [its refresh](templates/rkhunter-post-update.sh.j2#L3 "§doc scan.rkhunter-update") · [chkrootkit](tasks/chkrootkit.yml#L2 "§doc scan.chkrootkit") · [ClamAV](tasks/clamav.yml#L2 "§doc scan.clamav") · [one updater](tasks/clamav.yml#L83 "§doc scan.freshclam-one") · [maldet](tasks/maldet.yml#L2 "§doc scan.maldet"), [its checksum](tasks/maldet.yml#L68 "§doc scan.maldet-checksum") · [the weekly scan](templates/security-scan.sh.j2#L3 "§doc scan.weekly")
+- **Compliance:** [the scans](tasks/compliance.yml#L2 "§doc scan.compliance") · [cinc-auditor](tasks/compliance.yml#L43 "§doc scan.cinc-auditor") · [inputs and waivers](tasks/compliance.yml#L302 "§doc scan.devsec-inputs"), [the project's](vars/main.yml#L6 "§doc scan.compliance-waivers") · [OpenSCAP](tasks/compliance.yml#L333 "§doc scan.openscap") · [the script](templates/compliance-scan.j2#L4 "§doc scan.compliance-script")
 - **Audits and digest:** [Lynis](tasks/lynis.yml#L2 "§doc scan.lynis") · [kube-bench](tasks/kubebench.yml#L2 "§doc scan.kube-bench"), [its updates](tasks/kubebench.yml#L43 "§doc scan.kube-bench-updates") · [Logwatch](tasks/logwatch.yml#L2 "§doc scan.logwatch")
 
 ## Trade-offs
@@ -200,12 +237,14 @@ Set `kube_bench_version`, `kube_bench_sha256_amd64` and `kube_bench_sha256_arm64
 - **AIDE does not watch container storage**, so it does not notice a change to a project's images or volumes; a project account can make such changes anyway. To watch them too, set `aide_skip_container_storage: false`, and expect an alert after every image update until the next package update refreshes the baseline.
 - **AIDE does not read logs, queues or runtime directories** (the audit logs, sudo's recordings, rotated logs, saved alert reports, the mail queue, `/run/user`): it would report them changed every day. It still notices when their directories' owner or permissions change; edits to a log are what the remote syslog copy is for. To scan them too, set `aide_skip_changing_data: false`, and expect thousands of changes in every report.
 - **Signature scanners miss what they do not know**; integrity checks and the [ids](../ids/README.md) role cover some of that.
-- **Lynis sends no alert**: its report needs reading.
+- **A failing check alerts once.** A check that keeps failing is in every month's report but not in a new alert, so the first alert needs acting on: fix it or waive it.
+- **OpenSCAP runs only where the distribution has content for its own release** (Rocky Linux and AlmaLinux today; [why](../../docs/compliance.md#openscap)). Debian, Ubuntu and openSUSE have the DevSec baselines and Lynis.
 - **Full scans take time and I/O**: they run at low priority, at night.
 - **AIDE hashes in one thread**, even on Rocky and AlmaLinux, whose own configuration asks for four: AIDE's threads share memory that must not be shared, and a check can then crash or never finish ([why](tasks/aide.yml#L151 "§doc scan.aide-workers")). A check takes about a fifth longer on a 2-CPU host. There is nothing to switch back until a fixed AIDE ships.
 - **maldet's supply chain** cannot be verified beyond a checksum you pin yourself.
 
 ## Going further
 
-- [AIDE 🡽](https://aide.github.io/) · [rkhunter 🡽](https://rkhunter.sourceforge.net/) · [ClamAV 🡽](https://www.clamav.net/) · [Lynis 🡽](https://cisofy.com/lynis/) · [kube-bench 🡽](https://github.com/aquasecurity/kube-bench) · [Logwatch 🡽](https://sourceforge.net/projects/logwatch/)
+- [AIDE 🡽](https://aide.github.io/) · [rkhunter 🡽](https://rkhunter.sourceforge.net/) · [ClamAV 🡽](https://www.clamav.net/) · [Lynis 🡽](https://cisofy.com/lynis/) · [DevSec baselines 🡽](https://dev-sec.io/baselines/) · [cinc-auditor 🡽](https://cinc.sh/start/auditor/) · [OpenSCAP 🡽](https://www.open-scap.org/) · [ComplianceAsCode 🡽](https://github.com/ComplianceAsCode/content) · [kube-bench 🡽](https://github.com/aquasecurity/kube-bench) · [Logwatch 🡽](https://sourceforge.net/projects/logwatch/)
 - [CIS Benchmarks 🡽](https://www.cisecurity.org/cis-benchmarks): the hardening guides the audits follow.
+- [Compliance](../../docs/compliance.md): what each scan measures, and every check this project leaves out, with why.
