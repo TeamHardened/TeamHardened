@@ -202,19 +202,24 @@ Run by hand on the four lab VMs, each provisioned by this playbook with its defa
 
 **What changed in the design because of it:** F1 mounts a directory per service instead of single files (a renamed file is invisible behind a single-file mount), and F2 notes that a refused link looks like a timeout. Prometheus' image runs as `nonroot` (65532), not `nobody`.
 
-**Not checked:** rootless Docker (no lab host runs `container_platform: docker`); the real alert path to email and chat, which needs the built role.
+**Not checked:** the design's links and guards under rootless Docker (its daemons map the host's loopback differently; the Docker run above stopped at the hidepid fault); the real alert path to email and chat, which needs the built role.
 
 ### Found: `/proc` hidepid stops every rootless container on openSUSE Leap
 
 Not caused by this design, and blocking it on Leap: **with the base role's `proc_hidepid_enabled` (the default), no rootless container starts on Leap 16.1**, a one-line `echo` included. Leap ships only runc (1.4.3 since its 2026-12-10 update; no crun in 16.1). Inside the account's user namespace runc asks `busctl --user status` for the user manager's owner (`OwnerUID`), which sd-bus reads from the manager's `/proc/<pid>/cgroup`. hidepid hides the account's own user manager from inside its user namespace, so no owner is found, runc assumes it is root, asks the system's systemd for the container's cgroup, and polkit refuses ("Interactive authentication required"). Remounting `/proc` without hidepid made the same container start, and restoring it broke it again. Debian, Ubuntu and Rocky use crun, which does not make this lookup, and are not affected. The lab missed it because its Leap VM runs no projects.
 
-Probably affected too, not yet checked: **rootless Docker on every distribution**, whose daemons run containers with runc and, on cgroup v2, through systemd ([its daemon.json](../../roles/projects/templates/dockerd-daemon.json.j2) sets no cgroup driver).
+**Rootless Docker is affected too, confirmed on Leap.** With `container_platform: docker` and a one-service test project, the project's own dockerd failed the same way ("Interactive authentication required"); with `/proc` remounted without hidepid the same project started and served, and with hidepid back it failed again. Docker runs its containers with runc on every distribution (Docker CE bundles it; [its daemon.json](../../roles/projects/templates/dockerd-daemon.json.j2) sets no cgroup driver, so cgroup v2 hosts use systemd's), so Debian, Ubuntu and Rocky Docker hosts are most likely affected as well; not yet run there.
+
+Two smaller faults the Docker run showed, both in the projects role:
+
+- **Switching a host back from `docker` to `podman` fails**, even with no projects left: Docker mode leaves root-owned `~/.config` and `~/.docker/contexts` trees (and a Docker store) in `ct-pull`'s home, and Podman refuses to run while `~/.config` is not the account's own ("exists and it is not owned by the current user"). Removing those Docker-only paths made the Podman run pass. Docker mode's masks on `docker.service`, `docker.socket` and `containerd.service` also stay behind.
+- **The project unit's description says "Podman Compose project"** on a Docker host.
 
 Also seen: a `restorecon -R` over a project account's home relabels Podman's image store to `var_lib_t` (the policy default for that path), after which images with dynamically linked programs fail under SELinux ("cannot apply additional memory protection after relocation"). Podman labels the store itself when it creates it, and nothing in the playbook relabels it, but a full relabel (`/.autorelabel`, `fixfiles`) would. A file-context rule for `<projects_accounts_home>/[^/]+/\.local/share/containers` (as the policy has for `/home`) would keep it; still to be checked on Rocky.
 
 ## 8. Phases
 
-0. **First, the hidepid blocker** (§7): rootless containers must start on Leap with `/proc` hidepid, and rootless Docker must be checked on every distribution. It affects every project on those hosts, not only this design.
+0. **First, the hidepid blocker** (§7): rootless containers must start on Leap with `/proc` hidepid, and rootless Docker on every distribution (confirmed broken on Leap, likely elsewhere). It affects every project on those hosts, not only this design.
 1. **Generic features, F1–F5,** in the projects role, each with a Molecule assertion in the `podman` scenario and the rootless Docker one. Each is a plain project feature with its own CHANGELOG entry and a section in the projects README.
 2. **The three samples,** with READMEs and templates, run as ordinary projects in a Molecule scenario (like `first_site`).
 3. **The monitoring_server role as a provider of internal projects,** the bridge and self-scrape on loopback, and `docker_rootful` without its monitoring clause. The `monitoring_server` Molecule scenario moves from Docker-in-Docker to the Podman scenario's systemd containers and keeps its checks: healthy services, every target scraped, an alert to email and chat, removal with data kept.
