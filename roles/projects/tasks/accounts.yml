@@ -232,6 +232,43 @@
   loop_control:
     label: "{{ item.name }}"
 
+# After a switch from container_platform: docker. Docker mode gives each
+# account a root-owned ~/.config (its daemon's configuration and unit, which
+# the account must not change) and ~/.docker, and its daemon keeps images in
+# ~/.local/share/docker. Podman refuses to run while ~/.config is not the
+# account's own, so a host switched back would stop here. Only an account
+# whose home outlives the switch has them (ct-pull: project and builder
+# accounts go with their projects, which a switch requires). A root-owned
+# ~/.config can only be Docker mode's: Podman never wrote there. The
+# account's daemon is stopped first, in case it still runs.
+- name: Remove Docker's files from the accounts' homes (Podman engine)
+  ansible.builtin.shell: |
+    set -eu
+    home={{ (projects_accounts_home ~ '/' ~ item.name) | quote }}
+    if [ -e "$home/.config/systemd/user/docker.service" ]; then
+      runuser -u {{ item.name | quote }} -- env -i XDG_RUNTIME_DIR=/run/user/{{ ansible_facts.getent_passwd[item.name][1] }} \
+        systemctl --user stop docker.service > /dev/null 2>&1 || true
+    fi
+    if [ -d "$home/.config" ] && [ "$(stat -c %u "$home/.config")" = 0 ]; then
+      rm -rf --one-file-system "$home/.config"
+      echo "removed ~/.config"
+    fi
+    for p in .docker .local/share/docker; do
+      if [ -e "$home/$p" ]; then
+        rm -rf --one-file-system "${home:?}/$p"
+        echo "removed ~/$p"
+      fi
+    done
+  args:
+    executable: /bin/bash
+    chdir: /
+  register: _projects_docker_leftovers
+  changed_when: _projects_docker_leftovers.stdout | length > 0
+  loop: "{{ projects_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: container_platform == 'podman'
+
 # Proves the whole rootless chain for each account: the user manager runs,
 # newuidmap/newgidmap work (they need setuid or a file capability, which a
 # broken package install can lose), and the account's range is mapped.

@@ -27,10 +27,18 @@
     path: "{{ monitoring_server_dir }}/compose.yml"
   register: _monitoring_server_compose_file
 
-- name: Check whether Docker is installed
-  ansible.builtin.stat:
-    path: /usr/bin/docker
-  register: _monitoring_server_docker_bin
+# The stack ran on Docker's root daemon. A host whose Compose projects run
+# on rootless Docker (container_platform: docker) has the docker command but
+# its root daemon masked (roles/projects/tasks/install.yml), and its socket
+# file can outlive it: there nothing below can reach a daemon, and nothing
+# of the stack is left to remove. LoadState is "masked" there, "not-found"
+# without Docker, "loaded" where the root daemon can run.
+- name: Check whether Docker's root daemon can run here
+  ansible.builtin.command:
+    argv: [systemctl, show, --property=LoadState, --value, docker.service]
+  register: _monitoring_server_docker_state
+  changed_when: false
+  check_mode: false
 
 # `systemctl stop` runs `docker compose down` (ExecStopPost): containers and
 # networks go, the external data volumes stay.
@@ -57,7 +65,7 @@
   changed_when: "'Removed' in _monitoring_server_down.stderr or 'Removed' in _monitoring_server_down.stdout"
   when:
     - _monitoring_server_compose_file.stat.exists
-    - _monitoring_server_docker_bin.stat.exists
+    - _monitoring_server_docker_state.stdout == 'loaded'
 
 - name: Remove the monitoring stack's files, units and scripts
   ansible.builtin.file:
@@ -97,7 +105,7 @@
   register: _monitoring_server_volumes_left
   changed_when: false
   check_mode: false
-  when: _monitoring_server_docker_bin.stat.exists
+  when: _monitoring_server_docker_state.stdout == 'loaded'
 
 - name: Note that the monitoring data volumes were kept
   ansible.builtin.debug:
@@ -108,7 +116,7 @@
       monitoring on this host reuses them. To delete them, set
       monitoring_server_data_purge_enabled: true and run the playbook again.
   when:
-    - _monitoring_server_docker_bin.stat.exists
+    - _monitoring_server_docker_state.stdout == 'loaded'
     - not (monitoring_server_data_purge_enabled | bool)
     - _monitoring_server_volumes_left.stdout_lines | default([]) | length > 0
 
@@ -118,5 +126,5 @@
   loop: "{{ _monitoring_server_volumes_left.stdout_lines | default([]) }}"
   changed_when: true
   when:
-    - _monitoring_server_docker_bin.stat.exists
+    - _monitoring_server_docker_state.stdout == 'loaded'
     - monitoring_server_data_purge_enabled | bool

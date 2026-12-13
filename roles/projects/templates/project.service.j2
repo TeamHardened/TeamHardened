@@ -7,7 +7,7 @@
 # the containers live under the account's user manager, not under this unit.
 
 [Unit]
-Description=Podman Compose project — {{ item.name }} (account {{ item.account }})
+Description={{ 'Podman' if projects_engine == 'podman' else 'Docker (rootless)' }} Compose project — {{ item.name }} (account {{ item.account }})
 Documentation=file://{{ item.dir or (projects_dir ~ '/' ~ item.name) }}
 # The account's user manager owns the containers; its firewall rules come
 # from UFW, which must be up before a container can talk to anything.

@@ -39,9 +39,15 @@
   # (its docker package runs containerd under dockerd).
 
 # The package started the root daemon once, which left its bridge and its
-# rules in the host's network namespace (with its nftables backend, tables
-# docker-bridges; with iptables, DOCKER chains). Nothing uses them; removed
-# so `ip link` and the firewall show only what this host runs.
+# rules in the host's network namespace: with its nftables backend, tables
+# docker-bridges; with iptables, its DOCKER* chains, the jumps to them from
+# FORWARD, PREROUTING and OUTPUT, and a MASQUERADE rule for its bridge, in
+# IPv4 and IPv6. Nothing uses them: the accounts' daemons keep their rules
+# in their own network namespaces. Removed, jumps first (a chain something
+# still jumps to cannot be deleted), so `ip link` and the firewall show
+# only what this host runs. The docker role's DOCKER-USER block in UFW's
+# after.rules, left from a host that ran the root daemon, keeps its chain:
+# UFW would create it again at every reload.
 - name: Remove what the root daemon left in the host's network (Docker engine)
   ansible.builtin.shell: |
     set -u -o pipefail
@@ -51,11 +57,23 @@
         nft delete table $fam docker-bridges && echo removed $fam docker-bridges
       fi
     done
-    for t in filter nat; do
-      for c in DOCKER DOCKER-ISOLATION-STAGE-1 DOCKER-ISOLATION-STAGE-2 DOCKER-FORWARD DOCKER-CT DOCKER-BRIDGE; do
-        if iptables -t $t -S $c >/dev/null 2>&1 && ! iptables -t $t -S | grep -q -- "-j $c"; then
-          iptables -t $t -F $c && iptables -t $t -X $c && echo removed $t/$c
-        fi
+    keep='^DOCKER-NONE$'
+    if grep -qs 'UFW owns DOCKER-USER' /etc/ufw/after.rules; then keep='^DOCKER-USER$'; fi
+    for ipt in iptables ip6tables; do
+      for t in filter nat; do
+        # Rules outside Docker's chains that jump to them or masquerade its
+        # bridge. Docker's rules carry no quoted text, so splitting a rule
+        # on spaces gives its arguments back.
+        while read -r -a rule; do
+          [ -n "${rule[0]:-}" ] || continue
+          rule[0]=-D
+          $ipt -t $t "${rule[@]}" && echo "removed $ipt $t: ${rule[*]:1}"
+        done < <($ipt -t $t -S 2>/dev/null | grep -E -e '^-A [A-Z]+ ' | grep -v -e '^-A DOCKER' \
+                 | grep -E -e ' -j DOCKER' -e ' ! -o docker0 -j MASQUERADE' \
+                 | grep -v -E -e " -j ${keep#^}" || true)
+        chains=$($ipt -t $t -S 2>/dev/null | awk '$1 == "-N" && $2 ~ /^DOCKER/ {print $2}' | grep -v -E -e "$keep")
+        for c in $chains; do $ipt -t $t -F "$c"; done
+        for c in $chains; do $ipt -t $t -X "$c" && echo "removed $ipt $t/$c"; done
       done
     done
     true
@@ -67,12 +85,29 @@
     - container_platform == 'docker'
     - not (docker_rootful | default(false) | bool)
 
+# On Debian and Ubuntu the distribution's docker-compose and Docker CE's
+# docker-compose-plugin install the same file
+# (/usr/libexec/docker/cli-plugins/docker-compose) without declaring it, so
+# dpkg refuses the second. A host that keeps Docker CE (docker_rootful: the
+# monitoring server) has Podman's projects use Docker's plugin, which talks
+# to Podman like any Compose; on any other Podman host the plugin is what a
+# Docker engine left behind, and it makes way for the distribution's.
+- name: Remove Docker's Compose plugin left from the Docker engine (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: docker-compose-plugin
+    state: absent
+  when:
+    - container_platform == 'podman' and ansible_facts.os_family == 'Debian'
+    - not (docker_rootful | default(false) | bool)
+
 - name: Install docker-compose from the distribution (Debian/Ubuntu)
   ansible.builtin.apt:
     name: "{{ projects_compose_package[ansible_facts.distribution] | default(projects_compose_package['Debian']) }}"
     state: present
     install_recommends: false
-  when: container_platform == 'podman' and ansible_facts.os_family == 'Debian'
+  when:
+    - container_platform == 'podman' and ansible_facts.os_family == 'Debian'
+    - not (docker_rootful | default(false) | bool)
   # install_recommends: false — Ubuntu's docker-compose-v2 recommends
   # docker.io, which would install and START the Docker engine: a root-
   # equivalent daemon this role exists to avoid.
@@ -102,6 +137,7 @@
     projects_compose_bin: >-
       {{ projects_docker_compose_bin_path[ansible_facts.os_family]
          if container_platform == 'docker'
+            or (ansible_facts.os_family == 'Debian' and docker_rootful | default(false) | bool)
          else projects_compose_bin_path[ansible_facts.distribution]
               | default(projects_compose_bin_path[ansible_facts.os_family]) }}
 
