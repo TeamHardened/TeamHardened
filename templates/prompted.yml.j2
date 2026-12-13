@@ -5,17 +5,24 @@
 # file, which loads after it and wins; to be asked again, delete its line
 # here. It holds email addresses and SSH keys: keep it out of public
 # repositories.
-{# Only when asked for (or saved before): a host name set in hosts.yml is
-   that host's, and saved here it would apply to every host. #}
-{% if server_hostname != "server.example.com"
-      and (server_hostname_input.user_input is defined or 'server_hostname' in _saved_raw | default({})) %}
+{# The host name, the sender address and the subject prefix can be set per
+   host in hosts.yml. Only an answer is saved here: one asked for in this run,
+   or the one saved before, carried forward unchanged. Writing the current
+   host's value would give it to every host that sets none of its own, and
+   would rewrite this file whenever the run's first host changes. #}
+{% set _saved = _saved_raw | default({}) %}
+{% if server_hostname_input.user_input is defined and server_hostname != "server.example.com" %}
 server_hostname: "{{ server_hostname }}"
+{% elif 'server_hostname' in _saved %}
+server_hostname: {{ _saved.server_hostname | to_json }}
 {% endif %}
 {% if server_timezone != "UTC" %}
 server_timezone: "{{ server_timezone }}"
 {% endif %}
-{% if alert_email_from != "server@example.com" %}
+{% if _from_email_input.user_input is defined and alert_email_from != "server@example.com" %}
 alert_email_from: "{{ alert_email_from }}"
+{% elif 'alert_email_from' in _saved %}
+alert_email_from: {{ _saved.alert_email_from | to_json }}
 {% endif %}
 {% if mail_relay_provider != "gmail" %}
 mail_relay_provider: "{{ mail_relay_provider }}"
@@ -25,8 +32,10 @@ mail_relay_smtp_host: "{{ mail_relay_smtp_host }}"
 mail_relay_smtp_port: {{ mail_relay_smtp_port }}
 mail_relay_smtp_tls: "{{ mail_relay_smtp_tls }}"
 {% endif %}
-{% if alert_email_subject_prefix != "[SERVER]" %}
+{% if _prefix_input.user_input is defined and alert_email_subject_prefix != "[SERVER]" %}
 alert_email_subject_prefix: {{ alert_email_subject_prefix | to_json }}
+{% elif 'alert_email_subject_prefix' in _saved %}
+alert_email_subject_prefix: {{ _saved.alert_email_subject_prefix | to_json }}
 {% endif %}
 {% if fail2ban_ignoreip != "127.0.0.1/8 ::1" %}
 fail2ban_ignoreip: {{ fail2ban_ignoreip | to_json }}
