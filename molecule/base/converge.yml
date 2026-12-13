@@ -1,0 +1,60 @@
+---
+# =============================================================================
+# molecule/base/converge.yml — run the parts of the base role a container
+# can hold
+#
+# The whole role is not run: its kernel settings (sysctl, refused modules,
+# boot options) would change the kernel shared with the machine running the
+# test. These parts change only the container's own files and services, in
+# the order main.yml runs them. main.yml loads the family's variables first,
+# so this does too.
+# =============================================================================
+
+- name: Converge — run the base role's accounts, PAM, services and setuid parts
+  hosts: all
+  become: true
+  vars:
+    test_vars: &test_vars
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      alert_email_from: alerts@molecule.test
+      alert_email: ops@molecule.test
+      alert_email_ops: ""
+      alert_email_subject_prefix: "[MOLECULE]"
+      # services.yml applies the kernel settings again when a crash handler
+      # stopped; in a container that would set them on the shared kernel.
+      sysctl_hardening_enabled: false
+
+  tasks:
+    - name: Include OS-family-specific variables (base role)
+      ansible.builtin.include_vars: "../../roles/base/vars/{{ ansible_facts.os_family }}.yml"
+
+    - name: Disable unused services (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: services
+      vars: *test_vars
+
+    - name: Set account defaults, cron and at access (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: accounts
+      vars: *test_vars
+
+    - name: Remove setuid and setgid from programs no account needs (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: setuid
+      vars: *test_vars
+
+    - name: Configure password quality, history and lockout (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: pam
+      vars: *test_vars
+
+    - name: Take weak algorithms out of the crypto policy (base role, Rocky)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: crypto_policy
+      vars: *test_vars
+      when: base_crypto_policy_modules | default({}) | length > 0

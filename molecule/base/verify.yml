@@ -1,0 +1,362 @@
+---
+# =============================================================================
+# molecule/base/verify.yml — the base role's account, PAM, service, setuid
+# and crypto policy measures, checked by what they do
+#
+#   1. a new account gets a home only it can enter, and what it creates in
+#      a login session other accounts cannot read; login.defs holds the
+#      rest of the account defaults
+#   2. only root may use cron and at, and cron's own files are root's
+#   3. an account with an empty password cannot get past a password prompt
+#   4. wrong passwords lock the password; a reset unlocks it
+#   5. a new password may not be an earlier one
+#   6. an unused service is stopped and masked: it cannot be started again;
+#      Ctrl-Alt-Del and the debug shell are masked
+#   7. the programs on the list lose setuid and setgid, and stay without
+#      them when their package is installed again; sudo, su and passwd keep
+#      theirs
+#   8. Rocky: the crypto policy has no CBC ciphers or weak MACs left
+#
+# The password prompts are tested through sudo's PAM stack (files/pamauth.py
+# says why that one), as a sudo or console login would use them.
+# =============================================================================
+
+- name: Verify — base
+  hosts: all
+  become: true
+  # The shared settings' defaults and the password standards derived from
+  # them (roles/common), which the assertions compare against.
+  roles:
+    - common
+  vars:
+    # Test accounts and passwords. The passwords pass password_standard's
+    # rules (pam_pwquality checks them as they are set).
+    _user: thtest-user
+    _empty: thtest-empty
+    _locked: thtest-locked
+    _history: thtest-history
+    _first: Wk4-river-Tq9-lantern
+    _second: Pz7-meadow-Hc2-copper
+    _wrong: Xn5-gravel-Jd8-pebble
+  tasks:
+    - name: Include OS-family-specific variables (base role)
+      ansible.builtin.include_vars: "../../roles/base/vars/{{ ansible_facts.os_family }}.yml"
+
+    - name: Copy the PAM login helper
+      ansible.builtin.copy:
+        src: files/pamauth.py
+        dest: /root/pamauth.py
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Create the test accounts
+      ansible.builtin.user:
+        name: "{{ item }}"
+        create_home: true
+        shell: /bin/bash
+      loop: ["{{ _user }}", "{{ _empty }}", "{{ _locked }}", "{{ _history }}"]
+
+    # -------------------------------------------------------------------------
+    # 1. Account defaults
+    # -------------------------------------------------------------------------
+    # A file the account creates in a login session, which another account
+    # then tries to read.
+    - name: Read the new account's home and its login session's umask, and try its file as another account
+      ansible.builtin.shell: |
+        set -eu
+        stat -c '%a' /home/{{ _user }}
+        su -l {{ _user }} -c 'umask; echo private > /tmp/umask-test'
+        if su {{ _locked }} -c 'cat /tmp/umask-test' >/dev/null 2>&1; then echo readable; else echo refused; fi
+        rm -f /tmp/umask-test
+      register: _account
+      changed_when: false
+
+    - name: Read login.defs
+      ansible.builtin.command: grep -E '^[A-Z_]+[[:space:]]' {{ base_login_defs_file }}
+      register: _login_defs
+      changed_when: false
+
+    - name: Assert new accounts get a private home, umask 027 and login's limits
+      ansible.builtin.assert:
+        that:
+          - _account.stdout_lines[0] == '700'
+          # 0027; Debian's and Ubuntu's pam_umask gives the group the
+          # owner's bits when the group is the account's own (USERGROUPS_ENAB),
+          # which only that account is in: 0007.
+          - _account.stdout_lines[1] in ['0027', '0007']
+          - _account.stdout_lines[2] == 'refused'
+          - _login_defs.stdout is search('(?m)^HOME_MODE\s+0700$')
+          - _login_defs.stdout is search('(?m)^UMASK\s+027$')
+          - _login_defs.stdout is search('(?m)^ENV_PATH\s+PATH=/usr/local/bin:/usr/bin:/bin$')
+          - _login_defs.stdout is search('(?m)^ENV_SUPATH\s+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin$')
+          - _login_defs.stdout is search('(?m)^LOGIN_RETRIES\s+5$')
+          - _login_defs.stdout is search('(?m)^LOGIN_TIMEOUT\s+60$')
+          - _login_defs.stdout is search('(?m)^PASS_WARN_AGE\s+7$')
+        fail_msg: "home and umask: {{ _account.stdout_lines }}; login.defs: {{ _login_defs.stdout_lines }}"
+
+    - name: Read the password hash files' modes
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: [/etc/shadow, /etc/gshadow]
+      register: _hash_files
+
+    - name: Assert other accounts cannot read the password hashes
+      ansible.builtin.assert:
+        that:
+          - item.stat.pw_name == 'root'
+          - not item.stat.roth and not item.stat.woth and not item.stat.xoth
+        fail_msg: "{{ item.item }}: {{ item.stat.mode }} {{ item.stat.pw_name }}"
+        quiet: true
+      loop: "{{ _hash_files.results | selectattr('stat.exists') | list }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    # -------------------------------------------------------------------------
+    # 2. cron and at
+    # -------------------------------------------------------------------------
+    - name: Ask cron for the test account's crontab
+      ansible.builtin.command: su {{ _user }} -c 'crontab -l'
+      register: _crontab
+      changed_when: false
+      failed_when: false
+
+    - name: Read cron's and at's files
+      ansible.builtin.shell: |
+        for f in /etc/cron.allow /etc/at.allow /etc/cron.deny /etc/at.deny /etc/crontab \
+                 /etc/cron.d /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly /etc/cron.yearly; do
+          if [ ! -e "$f" ]; then printf '%s absent\n' "$f"
+          elif [ "${f%.allow}" != "$f" ]; then printf '%s %s %s\n' "$f" "$(stat -c '%a:%U' "$f")" "$(tr '\n' ',' < "$f")"
+          else printf '%s %s\n' "$f" "$(stat -c '%a:%U' "$f")"; fi
+        done
+      register: _cron_files
+      changed_when: false
+
+    - name: Assert only root may use cron and at, and cron's files are root's
+      ansible.builtin.assert:
+        that:
+          - _crontab.rc != 0
+          - (_crontab.stdout ~ _crontab.stderr) is search('not allowed')
+          - "'/etc/cron.allow 640:root root,' in _cron_files.stdout"
+          - "'/etc/at.allow 640:root root,' in _cron_files.stdout"
+          - "'/etc/cron.deny absent' in _cron_files.stdout"
+          - "'/etc/at.deny absent' in _cron_files.stdout"
+          - _cron_files.stdout is search('(?m)^/etc/crontab 600:root$')
+          - _cron_files.stdout is search('(?m)^/etc/cron\.d 700:root$')
+          - _cron_files.stdout is not search('(?m)^/etc/cron\.(hourly|daily|weekly|monthly|yearly) (?!700:root)[0-9]')
+        fail_msg: "crontab -l: {{ _crontab.stdout }} {{ _crontab.stderr }}; files: {{ _cron_files.stdout_lines }}"
+
+    # -------------------------------------------------------------------------
+    # 3. No login with an empty password (nullok)
+    # -------------------------------------------------------------------------
+    - name: Empty the empty-password account's password
+      ansible.builtin.command: passwd -d {{ _empty }}
+      changed_when: true
+
+    - name: Log in with the empty password
+      ansible.builtin.command: /root/pamauth.py sudo {{ _empty }}
+      args:
+        stdin: ""
+      register: _nullok_login
+      changed_when: false
+
+    - name: Assert an empty password opens nothing
+      ansible.builtin.assert:
+        that: _nullok_login.stdout != '0'
+        fail_msg: "PAM accepted an empty password (nullok is still in the stack): {{ _nullok_login.stdout }}"
+
+    # -------------------------------------------------------------------------
+    # 4. Lockout after wrong passwords (pam_faillock)
+    # -------------------------------------------------------------------------
+    - name: Set the lockout test account's password
+      ansible.builtin.command: chpasswd
+      args:
+        stdin: "{{ _locked }}:{{ _first }}"
+      changed_when: true
+
+    # The right password, then as many wrong ones as lock it, then the right
+    # one again (refused: locked), then a superuser's reset and the right one.
+    - name: Log in, fail until locked, log in again, reset, log in
+      ansible.builtin.shell: |
+        set -euo pipefail
+        login() { printf '%s\n' "$1" | /root/pamauth.py sudo {{ _locked }}; }
+        echo "first=$(login '{{ _first }}')"
+        wrong=""
+        for i in $(seq {{ password_policy_effective.lockout_attempts | int }}); do
+          wrong="$wrong$(login '{{ _wrong }}')"
+        done
+        echo "wrong=$wrong"
+        echo "locked=$(login '{{ _first }}')"
+        faillock --user {{ _locked }} --reset
+        echo "reset=$(login '{{ _first }}')"
+      args:
+        executable: /bin/bash
+      register: _lockout
+      changed_when: false
+
+    - name: Assert wrong passwords lock the password until a reset
+      ansible.builtin.assert:
+        that:
+          - password_policy_effective.lockout_attempts | int > 0
+          - "'first=0' in _lockout.stdout_lines"
+          # Each a refusal: 7 (AUTH_ERR) or, where the stack ends a wrong
+          # one with die (Debian's, Ubuntu's), 6 (PERM_DENIED).
+          - _lockout.stdout is search('(?m)^wrong=[67]{' ~ (password_policy_effective.lockout_attempts | int) ~ '}$')
+          - _lockout.stdout is search('(?m)^locked=[67]$')
+          - "'reset=0' in _lockout.stdout_lines"
+        fail_msg: "{{ _lockout.stdout_lines }}"
+
+    # -------------------------------------------------------------------------
+    # 5. Earlier passwords refused (pam_pwhistory)
+    # -------------------------------------------------------------------------
+    # The way set-first-password sets a password (roles/users): chpasswd
+    # where PAM has a chpasswd service, passwd --stdin on Rocky, whose
+    # chpasswd bypasses PAM. enforce_for_root (pwhistory.conf) makes root's
+    # changes count too. That passwd can exit 0 when PAM refused, so the
+    # hash tells whether the password changed.
+    - name: Set a first, then a second, then the first password again
+      ansible.builtin.shell: |
+        set -uo pipefail
+        setpw() {
+          if [ -e /etc/pam.d/chpasswd ]; then printf '%s:%s\n' {{ _history }} "$1" | chpasswd
+          else printf '%s\n' "$1" | passwd --stdin {{ _history }}; fi
+        }
+        hash() { getent shadow {{ _history }} | cut -d: -f2; }
+        setpw '{{ _first }}' >/dev/null 2>&1; first=$(hash)
+        setpw '{{ _second }}' >/dev/null 2>&1; second=$(hash)
+        out=$(setpw '{{ _first }}' 2>&1)
+        [ "$first" != "$second" ] && echo "second=changed"
+        [ "$(hash)" = "$second" ] && echo "reused=refused" || echo "reused=accepted"
+        printf '%s\n' "$out"
+      args:
+        executable: /bin/bash
+      register: _reused
+      changed_when: false
+
+    - name: Assert an earlier password is refused
+      ansible.builtin.assert:
+        that:
+          - password_policy_effective.history | int > 0
+          - "'second=changed' in _reused.stdout_lines"
+          - "'reused=refused' in _reused.stdout_lines"
+          - _reused.stdout is search('(?i)already used')
+        fail_msg: "{{ _reused.stdout_lines }}"
+
+    # -------------------------------------------------------------------------
+    # 6. Unused services and masked units
+    # -------------------------------------------------------------------------
+    - name: Read the units' states, and try to start the unused service
+      ansible.builtin.shell: |
+        set -o pipefail
+        for u in avahi-daemon.service ctrl-alt-del.target debug-shell.service; do
+          printf '%s %s %s\n' "$u" "$(systemctl is-enabled "$u" 2>&1 | head -1)" "$(systemctl is-active "$u" 2>&1 | head -1)"
+        done
+        if systemctl start avahi-daemon.service 2>/dev/null; then echo started; else echo refused; fi
+      args:
+        executable: /bin/bash
+      register: _units
+      changed_when: false
+
+    - name: Assert the unused service and the console's shortcuts cannot start
+      ansible.builtin.assert:
+        that:
+          - "'avahi-daemon.service masked inactive' in _units.stdout_lines"
+          - _units.stdout is search('(?m)^ctrl-alt-del\.target masked ')
+          - _units.stdout is search('(?m)^debug-shell\.service masked ')
+          - "'refused' in _units.stdout_lines"
+        fail_msg: "{{ _units.stdout_lines }}"
+
+    - name: Read the Ctrl-Alt-Del burst setting
+      ansible.builtin.command: systemctl show -P CtrlAltDelBurstAction # noqa: command-instead-of-module (a manager setting, which the module cannot read)
+      register: _cad_burst
+      changed_when: false
+
+    - name: Assert pressing Ctrl-Alt-Del repeatedly does nothing either
+      ansible.builtin.assert:
+        that: _cad_burst.stdout == 'none'
+        fail_msg: "CtrlAltDelBurstAction={{ _cad_burst.stdout }}"
+
+    # -------------------------------------------------------------------------
+    # 7. setuid and setgid
+    # -------------------------------------------------------------------------
+    - name: Find the package that installs mount
+      ansible.builtin.shell: |
+        set -o pipefail
+        {% if ansible_facts.os_family == 'Debian' %}
+        dpkg-query -S /usr/bin/mount | cut -d: -f1
+        {% else %}
+        rpm -qf --qf '%{NAME}\n' /usr/bin/mount
+        {% endif %}
+      args:
+        executable: /bin/bash
+      register: _mount_package
+      changed_when: false
+
+    # A package update puts the bits back unless the family's keeper (dpkg's
+    # statoverride, dnf's post-transaction action) removes them again.
+    # dnf reinstalls only a version its repositories still have; an image
+    # older than them gets the newer one, as an update would install it.
+    - name: Install mount's package again, as an update would
+      ansible.builtin.shell: |
+        {% if ansible_facts.os_family == 'Debian' %}
+        apt-get install --reinstall -y {{ _mount_package.stdout }}
+        {% else %}
+        dnf reinstall -y {{ _mount_package.stdout }} || dnf distro-sync -y {{ _mount_package.stdout }}
+        {% endif %}
+      changed_when: true
+
+    - name: Read the programs' modes
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: true
+      loop:
+        - /usr/bin/sudo
+        - /usr/bin/su
+        - /usr/bin/passwd
+        - /usr/bin/mount
+        - /usr/bin/umount
+        - /usr/bin/chfn
+        - /usr/bin/chsh
+        - /usr/bin/chage
+        - /usr/bin/gpasswd
+        - /usr/bin/newgrp
+        - /usr/bin/crontab
+      register: _programs
+
+    - name: Assert sudo, su and passwd keep setuid, the others lost both bits
+      ansible.builtin.assert:
+        that: >-
+          (item.stat.isuid) if item.item in ['/usr/bin/sudo', '/usr/bin/su', '/usr/bin/passwd']
+          else (not item.stat.isuid and not item.stat.isgid)
+        fail_msg: "{{ item.item }}: mode {{ item.stat.mode }}"
+        quiet: true
+      loop: "{{ _programs.results | selectattr('stat.exists') | list }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Assert mount was there to test
+      ansible.builtin.assert:
+        that: _programs.results | selectattr('item', 'equalto', '/usr/bin/mount') | map(attribute='stat.exists') | first
+
+    # -------------------------------------------------------------------------
+    # 8. Crypto policy (Rocky)
+    # -------------------------------------------------------------------------
+    - name: Read the crypto policy and what it gives OpenSSH and OpenSSL
+      ansible.builtin.shell: |
+        set -eo pipefail
+        update-crypto-policies --show
+        grep -h -i -E '^(Ciphers|MACs)' /etc/crypto-policies/back-ends/openssh.config
+      args:
+        executable: /bin/bash
+      register: _crypto
+      changed_when: false
+      when: ansible_facts.os_family == 'RedHat'
+
+    - name: Assert the policy has no CBC ciphers, SHA-1 or 128-bit MACs left
+      ansible.builtin.assert:
+        that:
+          - _crypto.stdout_lines[0] == 'DEFAULT:NO-SSHCBC:NO-SSHWEAKCIPHERS:NO-SSHWEAKMACS:NO-WEAKMAC'
+          - _crypto.stdout is not search('(?i)-cbc')
+          - _crypto.stdout is not search('(?i)hmac-sha1|umac-(64|128)|hmac-md5')
+        fail_msg: "{{ _crypto.stdout_lines }}"
+      when: ansible_facts.os_family == 'RedHat'

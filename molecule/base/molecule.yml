@@ -1,0 +1,124 @@
+---
+# =============================================================================
+# molecule/base/molecule.yml — Molecule test configuration for the base role
+#
+# Tests the parts of the base role a container can hold (accounts, PAM,
+# unused services, setuid removal, the crypto policy) on Debian 13, Ubuntu
+# 26.04 and Rocky Linux 10. The kernel's own settings (sysctl, refused
+# modules, boot options, /proc and /tmp) need a host of their own:
+# tests/kernel/base-hardening.yml checks those.
+#
+# Images: geerlingguy/docker-*-ansible images are purpose-built for Ansible
+# testing inside Docker. They include Python, systemd, and sudo pre-installed.
+# privileged: true and a private cgroup namespace let systemd run as PID 1
+# inside each container (see the platform comments below).
+#
+# Run from the project root (Molecule 25+ cannot find scenarios when started
+# inside molecule/base/ — it fails with "glob failed"):
+#   molecule test -s base
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: base-debian13
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    # Its anonymous volumes (/var/lib/docker and the like) are deleted with
+    # it: Molecule keeps them by default, a few GB left behind per run.
+    keep_volumes: false
+    privileged: true
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
+
+  - name: base-ubuntu2604
+    image: "geerlingguy/docker-ubuntu2604-ansible:latest"
+    pre_build_image: true
+    keep_volumes: false
+    privileged: true
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
+
+  - name: base-rockylinux10
+    image: "geerlingguy/docker-rockylinux10-ansible:latest"
+    pre_build_image: true
+    keep_volumes: false
+    privileged: true
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /usr/lib/systemd/systemd'
+
+provisioner:
+  name: ansible
+  inventory:
+    # Connect as root inside the test containers. ansible.cfg names no remote_user, so
+    # Ansible would connect as the local user name (each admin's own account
+    # on real servers), which the geerlingguy/docker-*-ansible images do not
+    # have; the community.docker connection plugin honours it (`docker exec -u`).
+    group_vars:
+      all:
+        ansible_user: root
+    host_vars:
+      base-debian13:
+        ansible_python_interpreter: /usr/bin/python3
+      base-ubuntu2604:
+        ansible_python_interpreter: /usr/bin/python3
+      base-rockylinux10:
+        ansible_python_interpreter: /usr/bin/python3
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+    # Molecule runs ansible-playbook with its own generated config, not the
+    # project's ansible.cfg, so fact injection is switched off here too: a
+    # top-level fact variable (ansible_os_family) left anywhere fails the
+    # scenario instead of breaking in ansible-core 2.24.
+    ANSIBLE_INJECT_FACT_VARS: "False"
+
+verifier:
+  name: ansible

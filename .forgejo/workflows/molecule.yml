@@ -25,14 +25,14 @@
 #
 # molecule.yml — Molecule role tests, on a runner of your own
 #
-# Tests the roles (ssh, firewall, mail_relay, ids, gui, docker_root, webhook,
-#   monitoring_exporter, monitoring_server, projects_podman, projects_docker,
-#   honeypot, first_site, bunkerweb_k8s, security_scanning, knockd,
-#   wazuh_agent, wireguard, tailscale, backup, updates) against Debian 13,
+# Tests the roles (base, ssh, firewall, mail_relay, ids, gui, docker_root,
+#   webhook, monitoring_exporter, monitoring_server, projects_podman,
+#   projects_docker, honeypot, first_site, bunkerweb_k8s, security_scanning,
+#   knockd, wazuh_agent, wireguard, tailscale, backup, updates) against Debian 13,
 # Ubuntu 26.04 and Rocky Linux 10, in Docker containers running systemd.
 #
 # WHERE IT RUNS (ci/README.md, "Where Molecule runs", sets it up):
-#   All 21 scenarios take about ten hours of runner time and pull about
+#   All 22 scenarios take about ten hours of runner time and pull about
 #   25 GB, more than a hosted plan's monthly allowance in one run, and most
 #   hosted runners cannot start the privileged containers they need. So:
 #   - push to main/master: the scenarios the push's changes need
@@ -152,7 +152,7 @@ on:
         description: >-
           own = your runner (repository variable MOLECULE_RUNNER), no CI
           minutes used. hosted = the forge's runners. WARNING, hosted: about
-          30 CI minutes and 1 GB of downloads per scenario (all 21: about
+          30 CI minutes and 1 GB of downloads per scenario (all 22: about
           10 hours and 25 GB, likely more than a month's allowance), and
           many hosted runners cannot run them at all (privileged containers).
         type: choice

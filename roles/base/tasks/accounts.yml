@@ -24,6 +24,9 @@
 # account, only by its group. Login sessions take it from here (pam_umask),
 # the projects' user services included, and so does useradd for new home
 # directories. Admins' shells get the same from /etc/profile.d/admin-env.sh.
+# On Debian and Ubuntu pam_umask gives the group the owner's bits when the
+# group is the account's own (USERGROUPS_ENAB), so such a session has 007:
+# only that account is in its group, and other accounts still get nothing.
 # The other four are Debian's own values, written out on every family so
 # they do not depend on what each login and su were built with: the PATH
 # su gives root and other accounts (no current directory, no writable

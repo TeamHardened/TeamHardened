@@ -9,7 +9,9 @@
 #   1. sshd service is running
 #   2. sshd is listening on the configured port (22)
 #   3. PasswordAuthentication is disabled (key-only login)
-#   4. PermitRootLogin is disabled
+#   4. PermitRootLogin is disabled; the banner names no distribution
+#      package; the drop-in directory is root's alone, without the
+#      installer's PermitRootLogin yes
 #   5. X11Forwarding is disabled
 #   6. AllowGroups is set (restricts SSH access to admin group members)
 #   7. No CBC-mode ciphers (vulnerable to POODLE/BEAST)
@@ -24,6 +26,8 @@
 #      command; key + code succeeds with testadmin's audit UID; a wrong code
 #      or a lost secret is refused; a reset opens a window, which expires;
 #      sudo totp-enroll enrolls again; each step raises its alert
+#  13. The SSH client, for connections from this server, uses the server's
+#      algorithms, never a password, and forwards no agent
 # =============================================================================
 
 - name: Verify — ssh role security assertions
@@ -296,6 +300,80 @@
           policy. `sshd -T` reflects what the daemon will actually enforce
           (including any /etc/ssh/sshd_config.d/ drop-ins), so a mismatch here
           means a drop-in or Match block is overriding the role's template.
+
+    # The first line sshd sends, before any login, names its version; on
+    # Debian and Ubuntu it adds the package's release (DebianBanner), which
+    # tells a scanner which security fixes the host has. Read as a client
+    # would, from the port.
+    - name: Read the banner sshd sends a client
+      ansible.builtin.shell: |
+        set -o pipefail
+        exec 3<>/dev/tcp/127.0.0.1/{{ ssh_port }}
+        head -1 <&3 | tr -d '\r'
+      args:
+        executable: /bin/bash
+      register: _sshd_banner
+      changed_when: false
+
+    - name: Assert the banner names OpenSSH's version alone, not the distribution's package
+      ansible.builtin.assert:
+        that:
+          - _sshd_banner.stdout is match('^SSH-2\.0-OpenSSH_[0-9.p]+ molecule-test$')
+        fail_msg: >-
+          sshd's banner is '{{ _sshd_banner.stdout }}': it should be OpenSSH's
+          version and the VersionAddendum only. A Debian or Ubuntu release in it
+          means DebianBanner no (templates/sshd_config.j2) is missing.
+
+    - name: Read the drop-in directory and the installer's root-login drop-in
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /etc/ssh/sshd_config.d
+        - /etc/ssh/sshd_config.d/01-permitrootlogin.conf
+      register: _sshd_dropins
+
+    - name: Assert the drop-ins are root's alone and the root-login one is gone
+      ansible.builtin.assert:
+        that:
+          - _sshd_dropins.results[0].stat.mode == '0700'
+          - _sshd_dropins.results[0].stat.pw_name == 'root'
+          - not _sshd_dropins.results[1].stat.exists
+        fail_msg: >-
+          /etc/ssh/sshd_config.d is {{ _sshd_dropins.results[0].stat.mode }}
+          (wanted 0700, root's), and 01-permitrootlogin.conf (prepare.yml wrote
+          PermitRootLogin yes into it, as Rocky's installer does)
+          {{ 'is still there' if _sshd_dropins.results[1].stat.exists else 'is gone' }}.
+
+    # -------------------------------------------------------------------------
+    # The SSH client, for connections from this server
+    # -------------------------------------------------------------------------
+
+    # ssh -G prints what the client would use for a host, after every file
+    # it reads: the distribution's own ssh_config and drop-ins included.
+    - name: Read the settings the SSH client would use for another host
+      ansible.builtin.command: ssh -G backup.example.org
+      register: _ssh_client
+      changed_when: false
+
+    - name: Assert the client offers the server's algorithms and never a password
+      ansible.builtin.assert:
+        that:
+          - "'passwordauthentication no' in _ssh_client.stdout_lines"
+          - "'forwardagent no' in _ssh_client.stdout_lines"
+          - "'forwardx11 no' in _ssh_client.stdout_lines"
+          - "'hashknownhosts yes' in _ssh_client.stdout_lines"
+          - "'stricthostkeychecking ask' in _ssh_client.stdout_lines"
+          - "'hostbasedauthentication no' in _ssh_client.stdout_lines"
+          - "'enablesshkeysign no' in _ssh_client.stdout_lines"
+          - (sshd_effective.stdout_lines | select('match', '^ciphers ') | first) in _ssh_client.stdout_lines
+          - (sshd_effective.stdout_lines | select('match', '^macs ') | first) in _ssh_client.stdout_lines
+          - (sshd_effective.stdout_lines | select('match', '^kexalgorithms ') | first) in _ssh_client.stdout_lines
+        fail_msg: >-
+          The SSH client does not use /etc/ssh/ssh_config.d/00-teamhardened.conf
+          (templates/ssh_client_config.j2), or something read before it sets
+          other values: {{ _ssh_client.stdout_lines
+          | select('match', '^(passwordauthentication|forwardagent|forwardx11|hashknownhosts|stricthostkeychecking|ciphers|macs|kexalgorithms) ')
+          | list }}
 
     # -------------------------------------------------------------------------
     # PAM stack — the shape of the TOTP step. The login round-trips further

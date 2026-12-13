@@ -1,0 +1,75 @@
+---
+# =============================================================================
+# molecule/base/prepare.yml — make the containers look like a provisioned host
+#
+#   * refresh package caches (playbook.yml's pre_tasks do this on a host)
+#   * install what the base role's packages task installs on a host and the
+#     parts under test read: pam_pwquality, sudo (whose PAM stack verify.yml
+#     logs in through), cron (whose files get root-only modes) and, on Rocky,
+#     passwd, authselect with its local profile and the crypto policy tools,
+#     which a minimal image lacks
+#   * give the containers a service from the list of unused ones: a stand-in
+#     avahi-daemon that runs, so verify.yml can see it stopped and masked
+# =============================================================================
+
+- name: Prepare — packages and an unused service
+  hosts: all
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Install what a provisioned host has (Debian/Ubuntu)
+      ansible.builtin.apt:
+        name: [libpam-pwquality, sudo, cron]
+        state: present
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Install what a provisioned host has (RHEL family)
+      ansible.builtin.dnf:
+        name: [authselect, libpwquality, passwd, sudo, cronie, crypto-policies-scripts]
+        state: present
+        update_cache: true
+      when: ansible_facts.os_family == 'RedHat'
+
+    # A Rocky server starts with authselect's local profile; the image has
+    # none, and authselect refuses to turn on a feature without one.
+    - name: Read authselect's profile (RHEL family)
+      ansible.builtin.command: authselect current --raw
+      register: _authselect
+      changed_when: false
+      failed_when: false
+      when: ansible_facts.os_family == 'RedHat'
+
+    - name: Select authselect's local profile (RHEL family)
+      ansible.builtin.command: authselect select local --force
+      changed_when: true
+      when:
+        - ansible_facts.os_family == 'RedHat'
+        - _authselect.rc != 0
+
+    # In /usr/lib/systemd/system, where a package puts its units: systemd
+    # cannot mask a unit whose file is in /etc/systemd/system.
+    - name: Install a stand-in avahi-daemon service
+      ansible.builtin.copy:
+        dest: /usr/lib/systemd/system/avahi-daemon.service
+        content: |
+          [Unit]
+          Description=Stand-in for avahi-daemon (Molecule)
+          [Service]
+          ExecStart=/bin/sleep infinity
+          [Install]
+          WantedBy=multi-user.target
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Start the stand-in avahi-daemon
+      ansible.builtin.systemd_service:
+        name: avahi-daemon
+        state: started
+        enabled: true
+        daemon_reload: true

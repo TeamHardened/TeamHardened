@@ -317,7 +317,7 @@ gitleaks:
 #   to manage services inside the container — required for `systemctl status sshd`.
 #
 # WHERE IT RUNS (ci/README.md, "Where Molecule runs", sets it up):
-#   All 21 scenarios take about ten hours of runner time and pull about
+#   All 22 scenarios take about ten hours of runner time and pull about
 #   25 GB, more than a hosted plan's monthly allowance in one run. So:
 #   - push to main/master: the scenarios the push's changes need
 #     (ci/molecule-ci.py), on YOUR runner: the one whose tag is in the CI/CD
@@ -335,7 +335,7 @@ gitleaks:
 #   One job per scenario (parallel: matrix); ci/molecule-run.sh ends the
 #   ones the selection leaves out within seconds. On hosted runners each of
 #   those still starts a machine and its Docker service: name the scenarios
-#   rather than leave most of the 21 to skip.
+#   rather than leave most of the 22 to skip.
 #
 # RUNNER MEMORY:
 #   A runner with `concurrent` above 1 (config.toml) runs several scenarios
@@ -356,7 +356,7 @@ variables:
       Molecule: own = your runner (CI/CD variable MOLECULE_RUNNER), no compute
       minutes used. hosted = GitLab's shared runners. WARNING, hosted: about
       30 compute minutes (times the runner's cost factor) and 1 GB of
-      downloads per scenario; all 21 take about 10 hours and 25 GB.
+      downloads per scenario; all 22 take about 10 hours and 25 GB.
   MOLECULE_SCENARIOS:
     value: "changed"
     description: >-
@@ -374,11 +374,11 @@ variables:
   stage: test
   parallel:
     matrix:
-      - SCENARIO: [ssh, firewall, mail_relay, ids, gui, docker_root, webhook,
-                   monitoring_exporter, monitoring_server, projects_podman,
-                   projects_docker, honeypot, first_site, bunkerweb_k8s,
-                   security_scanning, knockd, wazuh_agent, wireguard, tailscale,
-                   backup, updates]
+      - SCENARIO: [base, ssh, firewall, mail_relay, ids, gui, docker_root,
+                   webhook, monitoring_exporter, monitoring_server,
+                   projects_podman, projects_docker, honeypot, first_site,
+                   bunkerweb_k8s, security_scanning, knockd, wazuh_agent,
+                   wireguard, tailscale, backup, updates]
   variables:
     # "changed" compares commits, and fetches the default branch to do so.
     GIT_DEPTH: "0"

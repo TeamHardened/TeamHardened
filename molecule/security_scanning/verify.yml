@@ -12,17 +12,24 @@
 #      recordings and the audit logs (aide_skip_changing_data)
 #   4. the weekly rootkit scan runs to its end from its service
 #   5. Logwatch hands its digest to host-alert (--message)
+#   6. the compliance scans (DevSec baselines, Lynis) run, raise their
+#      first findings, keep their reports root's, and never count a waived
+#      check as a failure; on Rocky the OpenSCAP tailoring switches off every
+#      waived rule, and a scan that checks nothing (OpenSCAP in a container)
+#      raises its could-not-run alert
 # =============================================================================
 
 - name: Verify — security_scanning
   hosts: all
   become: true
   # The shared settings' defaults (roles/common: no tasks), and this role's
-  # own (its scan schedules), which the assertions below compare against.
+  # own (its scan schedules, the waivers), which the assertions below compare
+  # against.
   roles:
     - common
   vars_files:
     - ../../roles/security_scanning/defaults/main.yml
+    - ../../roles/security_scanning/vars/main.yml # the waivers in force
   tasks:
     # -------------------------------------------------------------------------
     # 1. Timers
@@ -248,3 +255,118 @@
           Logwatch must hand its email to host-alert (logwatch.conf's mailer),
           which logs it on local3 with the configured summary. Got:
           {{ logwatch.stdout_lines }}
+
+    # -------------------------------------------------------------------------
+    # 6. Compliance scans: each runs, keeps its report root's, and never
+    #    counts a waived check as a failure
+    # -------------------------------------------------------------------------
+    - name: Read the compliance scans' timers and files
+      ansible.builtin.shell: |
+        set -o pipefail
+        for t in devsec openscap; do
+          printf '%s %s\n' "$t" "$(systemctl is-enabled security-scan-$t.timer 2>/dev/null | head -1)"
+        done
+        for f in /usr/local/sbin/compliance-scan /etc/compliance-scan /var/lib/compliance-scan \
+                 /etc/compliance-scan/devsec-inputs.yml /etc/compliance-scan/devsec-waivers.yml; do
+          printf '%s %s\n' "$f" "$(stat -c '%a:%U' "$f")"
+        done
+      args:
+        executable: /bin/bash
+      register: compliance_files
+      changed_when: false
+
+    # OpenSCAP runs only where the distribution publishes content for its
+    # release (Rocky here, not Debian 13).
+    - name: Assert the scans are scheduled and their files are root's alone
+      ansible.builtin.assert:
+        that:
+          - "'devsec enabled' in compliance_files.stdout_lines"
+          - >-
+            compliance_files.stdout is search('(?m)^openscap enabled$')
+            if ansible_facts.os_family == 'RedHat'
+            else compliance_files.stdout is search('(?m)^openscap (not-found|disabled)?$')
+          - "'/usr/local/sbin/compliance-scan 700:root' in compliance_files.stdout_lines"
+          - "'/etc/compliance-scan 700:root' in compliance_files.stdout_lines"
+          - "'/var/lib/compliance-scan 700:root' in compliance_files.stdout_lines"
+          - "'/etc/compliance-scan/devsec-inputs.yml 600:root' in compliance_files.stdout_lines"
+          - "'/etc/compliance-scan/devsec-waivers.yml 600:root' in compliance_files.stdout_lines"
+        fail_msg: "{{ compliance_files.stdout_lines }}"
+
+    - name: Read the DevSec waivers
+      ansible.builtin.slurp:
+        src: /etc/compliance-scan/devsec-waivers.yml
+      register: devsec_waivers_file
+
+    # A first scan raises every failing check once, as one alert.
+    - name: Run the DevSec baselines scan and the Lynis scan
+      ansible.builtin.shell: |
+        set -e
+        HOST_ALERT_DRY_RUN=1 /usr/local/sbin/compliance-scan devsec
+        HOST_ALERT_DRY_RUN=1 /usr/local/sbin/compliance-scan lynis
+        stat -c '%a %n' /var/lib/compliance-scan/state-*.json /var/lib/compliance-scan/reports/*
+      register: devsec_scan
+      changed_when: false
+
+    - name: Read what the scans remembered
+      ansible.builtin.slurp:
+        src: "/var/lib/compliance-scan/state-{{ item }}.json"
+      loop: [devsec, lynis]
+      register: devsec_state
+
+    - name: Assert the scans ran, raised their findings, and left waived checks out
+      vars:
+        _waived: "{{ (devsec_waivers_file.content | b64decode | from_yaml).keys() | list }}"
+        _state: "{{ devsec_state.results[0].content | b64decode | from_json }}"
+        _lynis: "{{ devsec_state.results[1].content | b64decode | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - _waived | length > 10
+          - _state.failed | intersect(_waived) | length == 0
+          - devsec_scan.stdout is search('DevSec baselines. [0-9]+ checks fail on .* .first scan.')
+          - _lynis.index | int > 0
+          - devsec_scan.stdout is search('(?m)^600 /var/lib/compliance-scan/reports/devsec-.*\.json$')
+          - devsec_scan.stdout is search('(?m)^600 /var/lib/compliance-scan/state-devsec\.json$')
+          - devsec_scan.stdout is not search('(?m)^(?!600 )[0-7]+ /var/lib/compliance-scan/')
+        fail_msg: >-
+          failing waived checks: {{ _state.failed | default([]) | intersect(_waived) }};
+          output: {{ devsec_scan.stdout_lines[-40:] }}
+
+    - name: Read the rules the OpenSCAP tailoring file switches off
+      ansible.builtin.command: grep -o 'idref="[^"]*" selected="false"' /etc/compliance-scan/openscap-tailoring.xml
+      register: openscap_waived
+      changed_when: false
+      when: ansible_facts.os_family == 'RedHat'
+
+    - name: Assert the tailoring file switches off every waived rule
+      vars:
+        _off: >-
+          {{ openscap_waived.stdout_lines
+             | map('regex_replace', '^idref="xccdf_org\.ssgproject\.content_rule_([^"]*)".*$', '\1') | list }}
+      ansible.builtin.assert:
+        that:
+          - security_scanning_openscap_waivers | length > 10
+          - security_scanning_openscap_waivers.keys() | difference(_off) | length == 0
+        fail_msg: "waived but still selected: {{ security_scanning_openscap_waivers.keys() | difference(_off) }}"
+      when: ansible_facts.os_family == 'RedHat'
+
+    # The SCAP content marks nearly every rule as applying to a machine, not
+    # a container, so in this container OpenSCAP checks nothing: the scan
+    # must say it could not measure, not log a clean result.
+    - name: Run the OpenSCAP scan
+      ansible.builtin.shell: |
+        HOST_ALERT_DRY_RUN=1 /usr/local/sbin/compliance-scan openscap 2>&1
+        echo "exit=$?"
+        test -e /var/lib/compliance-scan/state-openscap.json && echo state=kept || echo state=none
+      register: openscap_scan
+      changed_when: false
+      when: ansible_facts.os_family == 'RedHat'
+
+    - name: Assert a scan that checked nothing raises its could-not-run alert
+      ansible.builtin.assert:
+        that:
+          - "'exit=1' in openscap_scan.stdout_lines"
+          - "'state=none' in openscap_scan.stdout_lines"
+          - openscap_scan.stdout is search('Compliance scan .?openscap.? could not run')
+          - openscap_scan.stdout is search('checked nothing')
+        fail_msg: "{{ openscap_scan.stdout_lines[-40:] }}"
+      when: ansible_facts.os_family == 'RedHat'

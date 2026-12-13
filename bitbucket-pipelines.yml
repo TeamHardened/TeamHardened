@@ -500,6 +500,7 @@ pipelines:
           - name: MOLECULE_SCENARIOS
             default: "changed"
       - parallel:
+          - step: {<<: *molecule-own, name: "Molecule: base", script: [ci/molecule-run.sh base]}
           - step: {<<: *molecule-own, name: "Molecule: ssh", script: [ci/molecule-run.sh ssh]}
           - step: {<<: *molecule-own, name: "Molecule: firewall", script: [ci/molecule-run.sh firewall]}
           - step: {<<: *molecule-own, name: "Molecule: mail_relay", script: [ci/molecule-run.sh mail_relay]}
