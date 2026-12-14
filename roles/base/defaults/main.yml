@@ -143,17 +143,27 @@ base_kernel_modules_allowed: []
 base_tmp_in_memory: true
 base_tmp_size: "50%"
 
-# §doc base.var-tmp-setting — /var/tmp without setuid, devices or programs
+# §doc base.var-tmp-setting — /var/tmp, /var/log and /home without setuid, devices or programs
 # The options /var/tmp is mounted with, onto itself (a bind mount: the same
 # folder, on the same disk): any of nodev (device files there cannot be
 # opened), nosuid (setuid programs and file capabilities there give no
 # rights) and noexec (programs there cannot be run directly). A program
 # that must run something from /var/tmp fails with "Permission denied":
 # take noexec out of the list. An empty list leaves /var/tmp as the
-# distribution has it. A host whose /etc/fstab gives /var/tmp its own file
-# system keeps it, and a run warns about each option it lacks.
-# Learn: roles/base/README.md#vartmp-without-setuid-devices-or-programs
+# distribution has it. A host whose /etc/fstab gives /var/tmp a file
+# system of its own gets the options it lacks added to that line; options
+# the line already has are never taken away.
+# Learn: roles/base/README.md#vartmp-varlog-and-home-without-setuid-devices-or-programs
 base_var_tmp_options: [nodev, nosuid, noexec]
+
+# The same for /var/log, which services running as root write from what
+# others send them: nothing there is a device or a program to run.
+base_var_log_options: [nodev, nosuid, noexec]
+
+# The same for /home, the admins' homes: no device files or setuid programs
+# there, but programs may run (admins run their own scripts). Add noexec to
+# forbid that too.
+base_home_options: [nodev, nosuid]
 
 # §doc base.kernel-cmdline-setting — The kernel's boot options
 # The kernel's boot options the playbook sets (vars/main.yml,

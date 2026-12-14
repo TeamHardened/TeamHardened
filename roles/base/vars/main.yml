@@ -181,14 +181,16 @@ base_storage_containers_path: >-
 # storage_layout: cis — the volumes the cis installers make besides root,
 # audit (made and mounted as in volumes) and swap, each with its logical
 # volume's name (as the installers name it), its size setting and CIS's
-# mount options for it. /var is nosuid but not noexec: /var/lib holds
+# mount options for it (for /var/tmp, /var/log and /home, the settings that
+# give the same folders their options in the other layouts). /var is nosuid
+# but not noexec: /var/lib holds
 # programs that run (package scripts, container layers); /home is not
 # noexec, as admins run their own scripts.
 base_storage_cis_volumes:
   - {lv: var, path: /var, options: [nodev, nosuid]}
   - {lv: var_tmp, path: /var/tmp, options: "{{ base_var_tmp_options }}"}
-  - {lv: var_log, path: /var/log, options: [nodev, nosuid, noexec]}
-  - {lv: home, path: /home, options: [nodev, nosuid]}
+  - {lv: var_log, path: /var/log, options: "{{ base_var_log_options }}"}
+  - {lv: home, path: /home, options: "{{ base_home_options }}"}
 
 # The logical volume the Debian cis recipe makes only to keep the rest of
 # the volume group free (partman gives what is left to its last volume):

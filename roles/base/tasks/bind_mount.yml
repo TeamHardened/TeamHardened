@@ -1,0 +1,144 @@
+---
+# One folder mounted with nodev, nosuid or noexec (mounts.yml):
+# base_bind is {path, options, setting}.
+#
+# A folder of /: mounted onto itself, recursively (rbind: what is mounted
+# below it, the audit volume under /var/log above all, stays visible; a
+# plain bind would cover it, and auditd would go on writing to /), with
+# the options. A folder that /etc/fstab already gives a file system of its
+# own (an installer's partition, openSUSE's /home subvolume): the options
+# it lacks are added to its own line, which keeps everything else (its
+# source, its subvol=, its fsck order), and it is remounted with them. An
+# option that line already has is never taken away: an admin may have put
+# it there.
+
+- name: Find how /etc/fstab mounts {{ base_bind.path }}
+  ansible.builtin.command: >-
+    findmnt --fstab --noheadings --output SOURCE,FSTYPE,OPTIONS,FREQ,PASSNO --mountpoint {{ base_bind.path | quote }}
+  register: base_bind_fstab
+  changed_when: false
+  failed_when: base_bind_fstab.rc not in [0, 1]
+  check_mode: false
+
+- name: Read the options mounted now at {{ base_bind.path }}
+  ansible.builtin.command: findmnt --noheadings --output OPTIONS --mountpoint {{ base_bind.path | quote }}
+  register: base_bind_now
+  changed_when: false
+  failed_when: base_bind_now.rc not in [0, 1]
+  check_mode: false
+
+# ours: the playbook's own line, "<path> <path> none rbind,...".
+- name: Note what /etc/fstab and the mount hold for {{ base_bind.path }}
+  ansible.builtin.set_fact:
+    base_bind_line: "{{ _line }}"
+    base_bind_ours: >-
+      {{ _line | length == 5 and _line[0] == base_bind.path
+         and (_line[2].split(',') | intersect(['bind', 'rbind'])) | length > 0 }}
+    base_bind_options_now: "{{ base_bind_now.stdout.split(',') | select | list }}"
+  vars:
+    _line: "{{ base_bind_fstab.stdout.split() if base_bind_fstab.rc == 0 else [] }}"
+
+# The flags a remount names: each one either way (noexec or exec), since a
+# remount changes only the options it is given.
+- name: Mount the folder onto itself, {{ base_bind.path }}
+  when:
+    - base_bind.options | length > 0
+    - base_bind_line | length == 0 or (base_bind_ours | bool)
+  vars:
+    _flags:
+      - "{{ 'nodev' if 'nodev' in base_bind.options else 'dev' }}"
+      - "{{ 'nosuid' if 'nosuid' in base_bind.options else 'suid' }}"
+      - "{{ 'noexec' if 'noexec' in base_bind.options else 'exec' }}"
+  block:
+    - name: Keep the bind mount in /etc/fstab, {{ base_bind.path }}
+      ansible.posix.mount:
+        path: "{{ base_bind.path }}"
+        src: "{{ base_bind.path }}"
+        fstype: none
+        opts: "rbind,{{ base_bind.options | join(',') }}"
+        state: present
+      register: base_bind_written
+
+    # systemd makes its mount units from /etc/fstab, and warns until it
+    # reads the file again.
+    - name: Reload systemd for the changed /etc/fstab
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when:
+        - base_bind_written is changed
+        - ansible_facts.service_mgr | default('systemd') == 'systemd'
+
+    - name: Mount the folder onto itself now, {{ base_bind.path }}
+      ansible.builtin.command: mount {{ base_bind.path | quote }} # noqa: command-instead-of-module
+      when: base_bind_options_now | length == 0
+      changed_when: true
+
+    # A fresh rbind takes the folder's own mount's options; these are its own.
+    - name: Apply the options to the bind mount of {{ base_bind.path }}
+      ansible.builtin.command: mount -o remount,bind,{{ _flags | join(',') }} {{ base_bind.path | quote }} # noqa: command-instead-of-module
+      when: >-
+        base_bind_options_now | length == 0
+        or (['nodev', 'nosuid', 'noexec'] | select('in', base_bind_options_now) | sort)
+           != (base_bind.options | sort)
+      changed_when: true
+
+- name: Remove the bind mount of {{ base_bind.path }}
+  when:
+    - base_bind.options | length == 0
+    - base_bind_ours | bool
+  block:
+    - name: Remove the bind mount from /etc/fstab, {{ base_bind.path }}
+      ansible.posix.mount:
+        path: "{{ base_bind.path }}"
+        state: absent_from_fstab
+
+    - name: Reload systemd for the changed /etc/fstab
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: ansible_facts.service_mgr | default('systemd') == 'systemd'
+
+    # Lazily: a program with files open there keeps them, and the folder
+    # under the mount is the same one, with what is mounted below it.
+    - name: Unmount the bind mount of {{ base_bind.path }}
+      ansible.builtin.command: umount --lazy {{ base_bind.path | quote }} # noqa: command-instead-of-module
+      when: base_bind_options_now | length > 0
+      changed_when: true
+
+- name: Add the missing options to the file system of {{ base_bind.path }}
+  when:
+    - base_bind.options | length > 0
+    - base_bind_line | length == 5
+    - not (base_bind_ours | bool)
+    - _missing | length > 0
+  vars:
+    _missing: "{{ base_bind.options | reject('in', base_bind_line[2].split(',')) | list }}"
+  block:
+    - name: Add the missing options to the /etc/fstab line of {{ base_bind.path }}
+      ansible.posix.mount:
+        path: "{{ base_bind.path }}"
+        src: "{{ base_bind_line[0] }}"
+        fstype: "{{ base_bind_line[1] }}"
+        opts: "{{ (base_bind_line[2].split(',') + _missing) | join(',') }}"
+        dump: "{{ base_bind_line[3] }}"
+        passno: "{{ base_bind_line[4] }}"
+        state: present
+      register: base_bind_amended
+
+    - name: Reload systemd for the changed /etc/fstab
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when:
+        - base_bind_amended is changed
+        - ansible_facts.service_mgr | default('systemd') == 'systemd'
+
+- name: Remount with the added options the file system of {{ base_bind.path }}
+  ansible.builtin.command: mount -o remount,{{ _missing | join(',') }} {{ base_bind.path | quote }} # noqa: command-instead-of-module
+  vars:
+    _missing: "{{ base_bind.options | reject('in', base_bind_options_now) | list }}"
+  when:
+    - base_bind.options | length > 0
+    - base_bind_line | length == 5
+    - not (base_bind_ours | bool)
+    - base_bind_options_now | length > 0
+    - _missing | length > 0
+  changed_when: true

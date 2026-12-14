@@ -27,7 +27,7 @@ Today every host has one root file system that holds all of it:
 
 | `storage_layout` | What it does | Security | Maintenance |
 |---|---|---|---|
-| `single` | One root file system. `/var/tmp` bind-mounted onto itself with `nodev,nosuid,noexec`, like `/tmp` and `/dev/shm`. | Mount options everywhere they matter; no protection from a full disk beyond the alerts. | Nothing to size or grow. Works on any host. |
+| `single` | One root file system. `/var/tmp` and `/var/log` bind-mounted onto themselves with `nodev,nosuid,noexec`, `/home` with `nodev,nosuid`, like `/tmp` and `/dev/shm`. | Mount options everywhere they matter; no protection from a full disk beyond the alerts. | Nothing to size or grow. Works on any host. |
 | `volumes` (default) | `single`, plus an LVM volume for container storage and one for `/var/log/audit`, from free space the host was built with. | A project cannot fill the disk auditd, syslog-ng and Postfix write to; auditing cannot be stopped by filling the disk from a container. | Two volume sizes to choose; volumes grow by a setting and a run. |
 | `cis` | The CIS layout: `/var`, `/var/tmp`, `/var/log`, `/var/log/audit` and `/home` each a volume, with CIS's mount options, plus the container storage's volume. ISO installs only (built). | Every CIS 1.1 partition check met. Each area fills on its own. | Fixed sizes, each grown by a setting when it runs short, and four more installer files to keep, checked against their base files. |
 
@@ -46,7 +46,7 @@ A host that cannot have the layout asked for (no free space, a provider image no
 | container storage | `nodev` | `noexec`: every container's programs run from there. `nosuid`: overlayfs ignores it, see [Container storage and nosuid](#container-storage-and-nosuid) |
 | `/boot` | unchanged | only root writes there, and root can remount it (as [docs/compliance.md](../compliance.md) says) |
 
-In `single` and `volumes`, a path that is not its own file system (`/var/log`, `/home`) gets its options from a bind mount onto itself in `/etc/fstab`. In `cis`, it is a volume with the same options.
+In `single` and `volumes`, a path that is not its own file system (`/var/tmp`, `/var/log`, `/home`) gets its options from a recursive bind mount onto itself in `/etc/fstab` (built, [tasks/bind_mount.yml](../../roles/base/tasks/bind_mount.yml)): recursive, so the audit volume mounted under `/var/log` stays visible through it. A path that already has a file system of its own (an installer's partition, openSUSE's `/home` subvolume) gets the missing options added to its own line instead, and keeps any it already had. In `cis`, each is a volume with the same options.
 
 ### Where the free space comes from
 
@@ -179,7 +179,7 @@ storage_autogrow: false          # with a maximum per volume
 
 ## Building it, in order
 
-1. `single`: the `/var/tmp` bind mount in the base role's [mounts.yml](../../roles/base/tasks/mounts.yml) (built, 2026-12-13: `base_var_tmp_options`, which `storage_layout` will set). The `/var/log` and `/home` bind mounts for `single` and `volumes` are still to come. Useful on its own, and every other layout builds on it.
+1. `single`: the `/var/tmp` bind mount in the base role's [mounts.yml](../../roles/base/tasks/mounts.yml) (built, 2026-12-13: `base_var_tmp_options`, which `storage_layout` will set). The `/var/log` and `/home` bind mounts followed (built, 2026-12-13: `base_var_log_options`, `base_home_options`), all three through one task file. Useful on its own, and every other layout builds on it.
 2. The volumes in the base role ([storage.yml](../../roles/base/tasks/storage.yml), planned by [storage-probe.py](../../roles/base/files/storage-probe.py)), sources 1 to 3, with the audit move, `restorecon`, growth by setting and the alerts (built, 2026-12-13). Tested on loop devices in a privileged container: an LVM root with free extents, the same disk grown by 10 GB (GPT backup moved, a partition added, the container volume grown while mounted), a root not on LVM, and a named disk refused while it held a file system; each second run changed nothing. Still to test in the Hyper-V lab, with a template that leaves free space, and with SELinux enforcing.
 3. The four installer recipes (built, 2026-12-13, with 50 GB build disks and no volumes in the image; to verify in the lab with [tests/kernel/storage.yml](../../tests/kernel/storage.yml)), then the launch role (Linode disks, Proxmox and vSphere disk growth), then Hetzner after open question 1.
 4. ~~The `storage_containers_nosuid` option~~: not offered, overlayfs ignores `nosuid` ([why](#container-storage-and-nosuid)). Then `cis` (built, 2026-12-13, [as built](#the-cis-layout-as-built)), then the compliance results and waivers.
