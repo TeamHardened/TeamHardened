@@ -1,6 +1,6 @@
 # Storage: separate volumes for what can fill the disk
 
-**Status:** proposed (2026-12-13); steps 1 and 2 built (the `/var/tmp` bind mount; the volumes in the base role, tested on loop devices, not yet on the lab's VMs), and the installers of step 3 (not yet built in the lab). The lab test is [tests/kernel/storage.yml](../../tests/kernel/storage.yml). Decided so far: three layouts are offered as one setting, separate volumes are the default, and `/var/log/audit` gets a volume of its own in that default. `nosuid` on container storage is the admins' choice, off by default. A golden image's build makes no volumes: each server makes its own on its first run. The [open questions](#open-questions) need answers before building.
+**Status:** proposed (2026-12-13); steps 1 and 2 built (the `/var/tmp` bind mount; the volumes in the base role, tested on loop devices, not yet on the lab's VMs), and the installers of step 3 (not yet built in the lab). The lab test is [tests/kernel/storage.yml](../../tests/kernel/storage.yml). Decided so far: three layouts are offered as one setting, separate volumes are the default, and `/var/log/audit` gets a volume of its own in that default. `nosuid` on container storage is not offered: overlayfs ignores it (tested 2026-12-13), and `no-new-privileges` already does what it would. A golden image's build makes no volumes: each server makes its own on its first run. The [open questions](#open-questions) need answers before building.
 
 ## The problem
 
@@ -43,7 +43,7 @@ A host that cannot have the layout asked for (no free space, a provider image no
 | `/var/log`, `/var/log/audit` | `nodev,nosuid,noexec` | |
 | `/home` | `nodev,nosuid` | `noexec`: admins run their own scripts |
 | `/var` | `nodev,nosuid` | `noexec`: `/var/lib` holds programs that run (container layers, package scripts) |
-| container storage | `nodev`; `nosuid` only if the admins choose it | `noexec`: every container's programs run from there. `nosuid` by default: see [Container storage and nosuid](#container-storage-and-nosuid) |
+| container storage | `nodev` | `noexec`: every container's programs run from there. `nosuid`: overlayfs ignores it, see [Container storage and nosuid](#container-storage-and-nosuid) |
 | `/boot` | unchanged | only root writes there, and root can remount it (as [docs/compliance.md](../compliance.md) says) |
 
 In `single` and `volumes`, a path that is not its own file system (`/var/log`, `/home`) gets its options from a bind mount onto itself in `/etc/fstab`. In `cis`, it is a volume with the same options.
@@ -112,11 +112,13 @@ Every volume can grow while mounted: `community.general.lvol` with `resizefs: tr
 
 `nosuid` on the container storage would make setuid programs and file capabilities inside every container do nothing. Many images never use them, but some do (`ping` with a file capability, `su` or `sudo` inside an image), and which ones a deployment runs is known only to its admins. No test of the samples can answer that for them: the samples are examples, not the images a deployment will run.
 
-So `nosuid` there is an option, `storage_containers_nosuid: false` by default. A superuser who has checked their own projects' images turns it on in `settings.yml`. The setting's comment says what breaks (a program inside a container that needs a setuid bit or a file capability fails, often with "Operation not permitted"), how to tell (`find / -xdev -perm /6000` and `getcap -r /` inside each image), and how to turn it off again. A run that changes it remounts the volume and restarts the projects.
+So `nosuid` there was to be an option, `storage_containers_nosuid: false` by default, for a superuser who had checked their own projects' images, provided the option itself worked: that with it on, a setuid program and a file capability inside a container give no extra rights.
 
-What is tested is the option itself, not the images: a Molecule check that with it on, a setuid program and a file capability inside a container give no extra rights, with native overlay and with fuse-overlayfs. Whether overlayfs applies the underlying mount's `nosuid` to the files it shows is not assumed; if it does not, the option would promise what it cannot do, and it is not offered.
+**It does not, and it is not offered** (tested 2026-12-13, kernel 6.18). With the storage on a `nosuid` mount, a setuid-root copy of `id` run by an ordinary account through a kernel overlay mount still reported euid 0, and a copy of `capsh` with `cap_net_raw` still gained it; fuse-overlayfs behaved the same. Run straight from the `nosuid` mount, the same `id` reported the account's own euid. The kernel checks `nosuid` on the mount a program is run from, and a container's root file system is the overlay mount, not the volume beneath it. The option would only reach what is bind-mounted into a container from the volume (named volumes), not the image's own programs: it would promise what it cannot do.
 
-Under `cis`, the container storage stays its own volume: otherwise it would inherit `/var`'s `nosuid` without anyone choosing it.
+What it was meant to do is done already, per process rather than per mount: `no-new-privileges` on every container (`containers_no_new_privileges_enabled: true`, [the projects role](../../roles/projects/README.md); the root Docker daemon's `daemon.json` alike). Under it, a setuid bit or a file capability gives no rights wherever the program lives, overlay or volume.
+
+Under `cis`, the container storage stays its own volume: otherwise it would inherit `/var`'s `nosuid`, which does nothing for the overlays and would only break named volumes' setuid programs without anyone choosing it.
 
 ### Compliance
 
@@ -144,7 +146,6 @@ To come:
 ```yaml
 storage_root_gb: 20              # root's size wherever the playbook sets it
 storage_autogrow: false          # with a maximum per volume
-storage_containers_nosuid: false # only after checking your own images
 # cis: sizes for var, var_tmp, var_log, home
 ```
 
@@ -172,5 +173,5 @@ The `cis` sizes, and whether `storage_root_gb` means the same there (where `/var
 1. `single`: the `/var/tmp` bind mount in the base role's [mounts.yml](../../roles/base/tasks/mounts.yml) (built, 2026-12-13: `base_var_tmp_options`, which `storage_layout` will set). The `/var/log` and `/home` bind mounts follow with `cis`. Useful on its own, and every other layout builds on it.
 2. The volumes in the base role ([storage.yml](../../roles/base/tasks/storage.yml), planned by [storage-probe.py](../../roles/base/files/storage-probe.py)), sources 1 to 3, with the audit move, `restorecon`, growth by setting and the alerts (built, 2026-12-13). Tested on loop devices in a privileged container: an LVM root with free extents, the same disk grown by 10 GB (GPT backup moved, a partition added, the container volume grown while mounted), a root not on LVM, and a named disk refused while it held a file system; each second run changed nothing. Still to test in the Hyper-V lab, with a template that leaves free space, and with SELinux enforcing.
 3. The four installer recipes (built, 2026-12-13, with 50 GB build disks and no volumes in the image; to verify in the lab with [tests/kernel/storage.yml](../../tests/kernel/storage.yml)), then the launch role (Linode disks, Proxmox and vSphere disk growth), then Hetzner after open question 1.
-4. The `storage_containers_nosuid` option and its Molecule check, then `cis`, then the compliance results and waivers.
+4. ~~The `storage_containers_nosuid` option~~: not offered, overlayfs ignores `nosuid` ([why](#container-storage-and-nosuid)). Then `cis`, then the compliance results and waivers.
 5. The base role's README: what each layout protects against and what it costs, linked to the code section by section.
