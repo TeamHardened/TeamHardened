@@ -61,7 +61,7 @@
       {%- for r in _projects_compose_models.results -%}
         {%- set m = r.stdout | from_json -%}
         {%- set ns = namespace(build=false, low=[], host=[], sock=[], published=[], loopback=[],
-                               services=[]) -%}
+                               services=[], netopts=[]) -%}
         {#- BunkerWeb's own services (its documentation's examples include
             them) are ignored on this host, which runs its own WAF (the
             internal project bunkerweb, which runs those images): never
@@ -71,7 +71,11 @@
               or not (s.image | default('') | string) is search('(^|/)bunkerity/bunkerweb(-[a-z-]+)?([:@]|$)') -%}
           {%- set ns.services = ns.services + [svc] -%}
           {%- if s.build is defined -%}{%- set ns.build = true -%}{%- endif -%}
-          {%- if s.network_mode | default('') == 'host' -%}{%- set ns.host = ns.host + [svc] -%}{%- endif -%}
+          {%- if s.network_mode | default('') == 'host' -%}{%- set ns.host = ns.host + [svc] -%}
+          {%- elif s.network_mode | default('') | length > 0 and r.item.name != 'bunkerweb'
+                   and not (s.network_mode | string) is match(projects_network_mode_re) -%}
+            {%- set ns.netopts = ns.netopts + [svc ~ ': ' ~ s.network_mode] -%}
+          {%- endif -%}
           {%- for v in s.volumes | default([]) -%}
             {%- if (v.source | default('')) is search('(docker|podman)\.sock$') -%}
               {%- set ns.sock = ns.sock + [svc] -%}
@@ -109,6 +113,7 @@
           'low_published': ns.low,
           'host_network': ns.host,
           'socket_mounts': ns.sock,
+          'network_mode_options': ns.netopts,
           'published': ns.published,
           'loopback_published': ns.loopback,
           'waf': r.item.waf | default({}),
@@ -167,6 +172,29 @@
       project reach every service bound to the host's loopback, including
       other projects; on rootless Docker it would share the daemon's own
       network namespace. Publish the ports it needs instead.
+    quiet: true
+  loop: "{{ projects_running }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# §doc projects.network-modes — No options to the network program
+# Options in network_mode go to the program that connects the container to
+# the host: pasta's -T and --map-host-loopback, slirp4netns's
+# allow_host_loopback forward it to services that listen on the host's
+# loopback only, and ns:<path> joins another network namespace. The
+# firewall refuses a project's account almost all of loopback anyway; no
+# project needs them, and links (connects_to) are how one reaches another.
+# The WAF, which the playbook writes, is exempt: it reaches its upstreams
+# with pasta's -T.
+- name: Refuse network modes with options
+  ansible.builtin.assert:
+    that: item.network_mode_options | length == 0
+    fail_msg: >-
+      Project '{{ item.name }}' sets network_mode to
+      {{ item.network_mode_options | join('; ') }}. Only bridge, none, pasta,
+      slirp4netns, service:<name> and container:<name> are allowed, without
+      options: options can forward the project's containers to services on
+      the host's loopback. To reach another project's port, use connects_to.
     quiet: true
   loop: "{{ projects_running }}"
   loop_control:

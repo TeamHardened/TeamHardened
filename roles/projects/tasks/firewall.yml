@@ -26,6 +26,8 @@
                                 'egress_any': eg | selectattr('port', 'equalto', 'any') | list | length > 0,
                                 'egress': eg,
                                 'loopback_only': a.host_loopback | default([]),
+                                'loopback_restricted': true,
+                                'loopback_public': _public,
                                 'dns': a.egress_dns | default(true)}) -%}
       {%- endfor -%}
       {{ out }}
@@ -68,6 +70,19 @@
                                    'label': (group | map(attribute='label') | unique | join('; ')) ~ ': only these'}) -%}
       {%- endfor -%}
       {{ merged }}
+  vars:
+    # Every project's public ports (WAF: 80, 443): each account may reach
+    # them on the host's own addresses too, which anyone on the internet
+    # can, so a site that calls its own public address (WordPress's cron and
+    # its loopback requests) keeps working. Not a port limited to some
+    # interfaces (a VPN or a LAN), which the internet cannot reach.
+    _public: >-
+      {%- set out = [] -%}
+      {%- for pp in projects_running | map(attribute='public_ports') | flatten
+            if pp.interfaces | default([]) | length == 0 -%}
+        {%- set _ = out.append({'port': pp.port | int, 'proto': pp.proto | default('tcp') | lower}) -%}
+      {%- endfor -%}
+      {{ out | unique }}
 
 - name: Apply the per-account egress rules, redirect and loopback guards
   ansible.builtin.include_role:

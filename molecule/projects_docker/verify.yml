@@ -380,6 +380,43 @@
           - "'waf-ns-6070: refused' in waf.stdout"
         fail_msg: "{{ waf.stdout }} / client address lines in the peer's WAF log: {{ client_ip.stdout }}"
 
+
+    # ---- the host's loopback: DNS, links and public ports only --------------
+    # A service on loopback that no guard names (here a throwaway listener)
+    # is refused to every project account: a project's containers, or a
+    # project-admin's `podman run`, could otherwise reach it. A public port
+    # on the host's own address stays open, as it is from the internet.
+    - name: Connect to the host's loopback as the project accounts
+      ansible.builtin.shell: |
+        d=$(mktemp -d); echo loopback-open > "$d/index.html"
+        python3 -m http.server --bind 127.0.0.1 18099 --directory "$d" >/dev/null 2>&1 & srv=$!
+        trap 'kill $srv; rm -rf "$d"' EXIT
+        for i in $(seq 20); do curl -s -m 1 -o /dev/null http://127.0.0.1:18099/ && break; sleep 0.5; done
+        u() { molecule-as "$1" curl -s -m 5 "$2" || echo blocked; }
+        printf 'root: %s\n' "$(curl -s -m 5 http://127.0.0.1:18099/ || echo blocked)"
+        for a in ct-webtest ct-second ct-pull ct-build-webtest; do printf '%s: %s\n' "$a" "$(u $a http://127.0.0.1:18099/)"; done
+        # A public port, through the low-port redirect: on loopback, and on
+        # the host address as far as root reaches it there (rootless
+        # Docker on Rocky in Molecule does not answer even root there).
+        site() { "$@" curl -s -m 5 -H 'Host: webtest.molecule.test' "$url" || echo blocked; }
+        url=http://127.0.0.1:80/; printf 'own-site: %s\n' "$(site molecule-as ct-second)"
+        url=http://{{ ansible_facts.default_ipv4.address }}:80/
+        acct=$(site molecule-as ct-second); root=$(site env)
+        if [ "$acct" = "$root" ]; then echo own-address: same-as-root; else echo "own-address: differs ($acct, root $root)"; fi
+      register: loopback
+      changed_when: false
+
+    - name: Assert no project account reaches an unguarded loopback port, and each its public sites
+      ansible.builtin.assert:
+        that:
+          - "'root: loopback-open' in loopback.stdout"
+          - "'ct-webtest: blocked' in loopback.stdout"
+          - "'ct-second: blocked' in loopback.stdout"
+          - "'ct-pull: blocked' in loopback.stdout"
+          - "'ct-build-webtest: blocked' in loopback.stdout"
+          - "'own-site: webtest-ok' in loopback.stdout"
+          - "'own-address: same-as-root' in loopback.stdout"
+        fail_msg: "{{ loopback.stdout }}"
     # ---- the WAF's database (Rocky: mariadb with no network, and the UI) ------
     - name: Check the managed database and the admin UI (Rocky)
       ansible.builtin.shell: |

@@ -715,6 +715,10 @@ def move_checkout(name, commit):
     return True
 
 
+# A network_mode a project may use: none of them with options.
+NETWORK_MODE_RE = re.compile(r"^(bridge|none|pasta|slirp4netns|(service|container):[A-Za-z0-9_.-]+)$")
+
+
 # §doc projects.compose-checks — What no Compose file may do
 def compose_problems(name, cfg):
     """The playbook's refusals (the projects role's inspect.yml), checked
@@ -724,10 +728,19 @@ def compose_problems(name, cfg):
     waf_port = str(project(name).get("waf_upstream_port") or "")
     problems = []
     for svc, scfg in sorted(cfg.get("services", {}).items()):
-        if scfg.get("network_mode") == "host":
+        mode = str(scfg.get("network_mode") or "")
+        if mode == "host":
             # The host's network namespace: every service on its loopback.
             problems.append("%s: network_mode: host (it would reach every service on the "
                             "host's loopback, other projects' included)" % svc)
+        elif mode and name != WAF_PROJECT and not NETWORK_MODE_RE.match(mode):
+            # Options to the network program (pasta's -T or
+            # --map-host-loopback, slirp4netns's allow_host_loopback) can
+            # forward the container to the host's loopback, or another
+            # namespace (ns:) can be joined. The firewall would still refuse
+            # the account most of that loopback, but no project needs them.
+            problems.append("%s: network_mode: %s (only bridge, none, pasta, slirp4netns, "
+                            "service:<name> or container:<name>, without options)" % (svc, mode))
         for vol in scfg.get("volumes") or []:
             src = str(vol.get("source") or "") if isinstance(vol, dict) else ""
             if src.endswith(("docker.sock", "podman.sock")):

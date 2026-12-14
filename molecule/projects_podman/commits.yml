@@ -10,7 +10,8 @@
 #      no new image. The health check fails, so the commit is rolled back
 #      and held; web serves again from the commit before
 #   5. that commit reverted: applied, and it changes no service
-#   6. probe on the host's network: refused before anything runs, held; a
+#   6. probe on the host's network, and app forwarded to the host's
+#      loopback (a pasta option): refused before anything runs, held; a
 #      project-admin's restart still runs the commit applied before
 #   7. probe's command changed: probe alone is recreated, web keeps running
 #   8. backups on (projects.json as the playbook writes it with
@@ -134,7 +135,8 @@
 - name: Put probe on the host's network, and update
   ansible.builtin.shell: |
     sed -i '/^  probe:$/a\    network_mode: host' /srv/webtest/docker-compose.yml
-    set -- "probe: host networking"
+    sed -i '/^  app:$/a\    network_mode: "pasta:-T,18099"' /srv/webtest/docker-compose.yml
+    set -- "probe: host networking, app: a pasta option"
     {{ _commit }}
     /usr/local/sbin/projectctl update webtest
   register: c6_out
@@ -154,6 +156,7 @@
     that:
       - "'REFUSED commit' in c6_out.stdout"
       - "'network_mode: host' in c6_out.stdout"
+      - "'app: network_mode: pasta:-T,18099' in c6_out.stdout"
       - "'alert raised: Project update REFUSED' in c6_out.stdout"
       - "'updating' not in c6_out.stdout"
       - _c.state.held_commit == _c.origin

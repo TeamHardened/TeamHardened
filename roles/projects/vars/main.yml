@@ -59,6 +59,9 @@ projects_configs_subdir: project-configs
 # Not Podman's own 169.254.1.2 (host.containers.internal), which pasta
 # maps to the host's other addresses.
 projects_podman_host_loopback: 169.254.1.3
+# A network_mode a project may use (inspect.yml; projectctl.py's
+# NETWORK_MODE_RE is the same): none with options.
+projects_network_mode_re: '^(bridge|none|pasta|slirp4netns|(service|container):[A-Za-z0-9_.-]+)$'
 
 # A projects entry's repo is a Git repository when it matches this (cloned),
 # else a sample shipped with this playbook, by its path (samples/<name>,

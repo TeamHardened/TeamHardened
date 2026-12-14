@@ -91,20 +91,27 @@ COMMIT
 -A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -p udp -m conntrack --ctorigdstport 53 -j REJECT
 -A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -p tcp -m conntrack --ctorigdstport 53 -j REJECT
 {% endfor %}
-{% for a in firewall_owner_rules_accounts if a.loopback_only | default([]) | length > 0 %}
-# {{ a.name }} reaches the host's loopback for a few ports only: its
-# upstreams ({{ a.loopback_only | join(', ') }}, accepted by the guards above when guarded) and
-# DNS (the resolver may listen on loopback). Such an account's containers
-# can be forwarded to ANY loopback port (rootless Docker maps the whole of
-# the host's loopback to its gateway address, and a linked Podman project's
-# pasta to its host-loopback address), where services listen that
-# trust their callers to be local: CrowdSec's API, projects' loopback-only
-# ports. Everything else on loopback, and on the host's own addresses
+{# §doc firewall.loopback-only — Each account's few ports on loopback #}
+{% for a in firewall_owner_rules_accounts if a.loopback_restricted | default(false) or a.loopback_only | default([]) | length > 0 %}
+# {{ a.name }} reaches the host's loopback for DNS (the resolver may listen
+# there){{ (' and these ports only: ' ~ (a.loopback_only | join(', ')) ~ ' (its upstreams or links, accepted by the guards above when guarded)') if a.loopback_only | default([]) | length > 0 else ' only' }}.
+# On loopback listen services that trust their callers to be local
+# (CrowdSec's API, projects' loopback-only ports), and an account's
+# containers can be forwarded there: rootless Docker maps the whole of the
+# host's loopback to its gateway address for an account with upstreams or
+# links, pasta does for a linked Podman project, and anything the account
+# runs itself (a project-admin's `podman run`) is on the host already.
+# The projects' public ports{{ (' (' ~ (a.loopback_public | map(attribute='port') | unique | join(', ')) ~ ')') if a.loopback_public | default([]) | length > 0 else '' }} are allowed, which anyone
+# on the internet reaches anyway, so a site may call its own public
+# address. Everything else on loopback, and on the host's own addresses
 # (also routed over lo), is logged and refused.
 -A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -p udp -m conntrack --ctorigdstport 53 -j RETURN
 -A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -p tcp -m conntrack --ctorigdstport 53 -j RETURN
 {%   for port in a.loopback_only %}
 -A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -p tcp --dport {{ port }} -j RETURN
+{%   endfor %}
+{%   for pp in a.loopback_public | default([]) %}
+-A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -p {{ pp.proto | default('tcp') }} -m conntrack --ctorigdstport {{ pp.port }} -j RETURN
 {%   endfor %}
 -A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[{{ p | upper | replace('-', ' ') }} EGRESS BLOCK] "
 -A {{ p }}-output -o lo -m owner --uid-owner {{ a.uid }} -j REJECT
