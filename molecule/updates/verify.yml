@@ -81,7 +81,7 @@
         set -u
         before() { systemctl show -P MainPID "$1.service"; }
         s0=$(before molecule-stale) k0=$(before molecule-kept)
-        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        sleep 1; t=$(date '+%Y-%m-%d %H:%M:%S')   # --since counts whole seconds
         systemctl start restart-check.service
         sleep 2
         printf 'stale: %s\n' "$([ "$(before molecule-stale)" != "$s0" ] && echo restarted || echo same)"
@@ -110,7 +110,7 @@
     # -------------------------------------------------------------------------
     - name: Run the check again
       ansible.builtin.shell: |
-        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        sleep 1; t=$(date '+%Y-%m-%d %H:%M:%S')   # --since counts whole seconds
         systemctl start restart-check.service
         sleep 2
         journalctl -t restart-check SYSLOG_FACILITY=19 --since "$t" -o cat --no-pager | grep -c '^ALERT id=' || true
@@ -160,7 +160,7 @@
         d=/run/systemd/system/{{ updater }}.d
         mkdir -p "$d"; printf '[Service]\nExecStart=\nExecStart=/bin/true\n' > "$d/molecule.conf"
         systemctl daemon-reload
-        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        sleep 1; t=$(date '+%Y-%m-%d %H:%M:%S')   # --since counts whole seconds
         systemctl start {{ updater }}
         for i in $(seq 30); do
           journalctl -u restart-check.service --since "$t" -o cat --no-pager | grep -q 'Finished\|Deactivated' && break
@@ -197,7 +197,7 @@
         set -u
         rm -f /run/reboot-required /run/reboot-required.pkgs
         systemctl restart molecule-kept.service
-        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        sleep 1; t=$(date '+%Y-%m-%d %H:%M:%S')   # --since counts whole seconds
         systemctl start restart-check.service
         sleep 2
         printf 'alerts: %s\n' "$(journalctl -t restart-check SYSLOG_FACILITY=19 --since "$t" -o cat --no-pager | grep -c '^ALERT id=')"

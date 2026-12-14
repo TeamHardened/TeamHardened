@@ -635,7 +635,7 @@
     # alert facility) and reports each ban once.
     - name: Run the ban digest twice
       ansible.builtin.shell: |
-        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        sleep 1; t=$(date '+%Y-%m-%d %H:%M:%S')   # --since counts whole seconds
         /usr/local/sbin/crowdsec-digest.sh
         /usr/local/sbin/crowdsec-digest.sh
         sleep 1

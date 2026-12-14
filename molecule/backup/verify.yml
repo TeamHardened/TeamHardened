@@ -85,7 +85,7 @@
     - name: Make a backup fail, then let a stale backup alert
       ansible.builtin.shell: |
         set -u
-        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        sleep 1; t=$(date '+%Y-%m-%d %H:%M:%S')   # --since counts whole seconds
         cp -p /etc/restic/password /root/password.keep
         echo wrong > /etc/restic/password
         systemctl start restic-backup.service; echo "backup rc=$?"

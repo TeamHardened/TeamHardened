@@ -618,7 +618,7 @@
       ansible.builtin.shell: |
         set -eu
         /usr/local/sbin/falco-digest.sh   # the events written so far count as already seen
-        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        sleep 1; t=$(date '+%Y-%m-%d %H:%M:%S')   # --since counts whole seconds
         logger -t falco -p user.warning 'Warning Molecule test: sensitive file opened (file=/etc/shadow)'
         logger -t falco -p user.crit 'Critical Molecule test: shell in a container (container=web)'
         setpriv --reuid=65534 --regid=65534 --clear-groups \

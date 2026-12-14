@@ -825,7 +825,7 @@
     - name: Run the failure notifier for a project unit
       ansible.builtin.shell: |
         u='project-notify@project-second.service.service'
-        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        sleep 1; t=$(date '+%Y-%m-%d %H:%M:%S')   # --since counts whole seconds
         systemctl start "$u"
         printf 'warnings: %s\n' "$(journalctl -u "$u" --since "$t" --no-pager -o cat | grep -ciE 'unset environment|invalid environment')"
         journalctl -t project SYSLOG_FACILITY=19 --since "$t" --no-pager -o cat | grep -m1 '^ALERT id='
@@ -845,12 +845,12 @@
     - name: Fail the project again, then let it recover
       ansible.builtin.shell: |
         u='project-notify@project-second.service.service'
-        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        sleep 1; t=$(date '+%Y-%m-%d %H:%M:%S')   # --since counts whole seconds
         systemctl start "$u"
         printf 'repeat alerts: %s\n' "$(journalctl -t project SYSLOG_FACILITY=19 --since "$t" --no-pager -o cat | grep -c '^ALERT id=')"
         journalctl -t project SYSLOG_FACILITY=19 --since "$t" --no-pager -o short-iso-precise | grep 'ALERT id=' | sed 's/^/repeat: /' || true
         printf 'state: %s\n' "$(cat /var/lib/project-notify/project-second.service)"
-        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        sleep 1; t=$(date '+%Y-%m-%d %H:%M:%S')   # --since counts whole seconds
         /usr/local/sbin/project-notify recovered project-second.service
         journalctl -t project SYSLOG_FACILITY=19 --since "$t" --no-pager -o cat | grep '^ALERT id=' || true
         printf 'state after: %s\n' "$([ -e /var/lib/project-notify/project-second.service ] && echo kept || echo gone)"
@@ -886,7 +886,7 @@
         printf 'containers were up: %s\n' "$(journalctl -u project-second.service -n 40 --no-pager -o cat | grep -c 'second started$')"
         printf 'after failed start: %s %s\n' "$(systemctl show -P ActiveState project-second.service)" "$(running)"
         rm -f "$d/fail.conf"; systemctl daemon-reload
-        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        sleep 1; t=$(date '+%Y-%m-%d %H:%M:%S')   # --since counts whole seconds
         systemctl start project-second.service
         printf 'after start: %s %s\n' "$(systemctl show -P ActiveState project-second.service)" "$(running)"
         journalctl -t project SYSLOG_FACILITY=19 --since "$t" --no-pager -o cat | grep '^ALERT id=' || true
@@ -1071,7 +1071,7 @@
     # alert facility) and reports each ban once.
     - name: Run the ban digest twice
       ansible.builtin.shell: |
-        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        sleep 1; t=$(date '+%Y-%m-%d %H:%M:%S')   # --since counts whole seconds
         /usr/local/sbin/crowdsec-digest.sh
         /usr/local/sbin/crowdsec-digest.sh
         sleep 1

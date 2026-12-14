@@ -108,7 +108,7 @@
         mkdir -p "$d"; printf 'layer\n' > "$d/molecule-planted-layer"
         mkdir -p /var/log/sudo-io/molecule; printf 'x\n' > /var/log/sudo-io/molecule/molecule-planted-log
         printf 'x\n' > /var/log/audit/molecule-planted-log.1
-        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        sleep 1; t=$(date '+%Y-%m-%d %H:%M:%S')   # --since counts whole seconds
         systemctl start security-scan-aide.service || true
         journalctl -t security-scan SYSLOG_FACILITY=19 --since "$t" -o cat --no-pager | grep '^ALERT id='
       register: aide_alert
@@ -194,7 +194,7 @@
         d=/run/systemd/system/security-scan-aide.service.d
         mkdir -p "$d"; printf '[Service]\nTimeoutStartSec=3s\n' > "$d/molecule.conf"
         systemctl daemon-reload
-        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        sleep 1; t=$(date '+%Y-%m-%d %H:%M:%S')   # --since counts whole seconds
         systemctl start security-scan-aide.service
         printf 'result: %s\n' "$(systemctl show -P Result security-scan-aide.service)"
         rm -rf "$d"; systemctl daemon-reload
@@ -241,7 +241,7 @@
     - name: Run the Logwatch service, then its digest for today
       ansible.builtin.shell: |
         systemctl start security-scan-logwatch.service
-        t=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+        sleep 1; t=$(date '+%Y-%m-%d %H:%M:%S')   # --since counts whole seconds
         /usr/sbin/logwatch --output mail --range today
         sleep 2
         journalctl -t logwatch SYSLOG_FACILITY=19 --since "$t" -o cat --no-pager | grep '^ALERT id=' || true
