@@ -440,12 +440,32 @@ def write_override(name, images, services, cfg):
         # account, which the provider's firewall guard admits. Not for a
         # service that shares another's network (service:, container:) or
         # has none: the engines refuse host entries there.
+        # A link to a project on another host (address: its VPN address,
+        # F6) resolves to that address instead.
         links = project(name).get("links") or []
         mode = str(cfg.get("services", {}).get(svc, {}).get("network_mode") or "")
         if links and mode.split(":")[0] in ("", "bridge", "pasta", "slirp4netns"):
-            addr = HOST_LOOPBACK[ENGINE]
-            entry["extra_hosts"] = ["%s:%s" % (h, addr)
-                                    for h in ["host-loopback"] + sorted({str(lk["project"]) for lk in links})]
+            hosts = {str(lk["project"]): str(lk.get("address") or HOST_LOOPBACK[ENGINE]) for lk in links}
+            if any(not lk.get("address") for lk in links):
+                hosts["host-loopback"] = HOST_LOOPBACK[ENGINE]
+            entry["extra_hosts"] = ["%s:%s" % (h, hosts[h]) for h in sorted(hosts)]
+        # §doc projects.vpn-ports — A port other hosts link to, on the VPN
+        # A port that projects on other hosts link to (F6) is published on
+        # this host's VPN address too, beside the project's own 127.0.0.1
+        # publication, so the project's file stays the same on every host.
+        # The firewall admits the linked hosts' VPN addresses to it alone.
+        # Compose adds these to the file's own ports.
+        vpn = {int(v["port"]): str(v["address"]) for v in project(name).get("vpn_ports") or []}
+        extra = []
+        for port in cfg.get("services", {}).get(svc, {}).get("ports") or []:
+            if not isinstance(port, dict) or str(port.get("host_ip") or "") != "127.0.0.1":
+                continue
+            pub = str(port.get("published") or "")
+            if pub.isdigit() and int(pub) in vpn and str(port.get("protocol") or "tcp") == "tcp":
+                extra.append({"target": port.get("target"), "published": pub,
+                              "host_ip": vpn[int(pub)], "protocol": "tcp"})
+        if extra:
+            entry["ports"] = extra
         out["services"][svc] = entry
     dropped = cfg.get("x-dropped-deps", {})
 

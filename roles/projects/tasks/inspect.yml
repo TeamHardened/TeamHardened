@@ -94,6 +94,14 @@
             {%- endif -%}
           {%- endfor -%}
         {%- endfor -%}
+        {#- Links: to a project this host runs, on loopback (F2); to one on
+            another host (host:), over the VPN (F6). -#}
+        {%- set local = r.item.connects_to | default([]) | selectattr('project', 'in', _local_names) | list -%}
+        {%- set remote = [] -%}
+        {%- for lk in r.item.connects_to | default([]) if lk.project not in _local_names -%}
+          {%- set _ = remote.append({'project': lk.project, 'port': lk.port | int, 'host': lk.host,
+                                     'address': projects_link_vpn[lk.host].address}) -%}
+        {%- endfor -%}
         {%- set _ = out.append({
           'name': r.item.name,
           'dir': r.item.dir | default(''),
@@ -122,11 +130,21 @@
           'configs': r.item.configs | default([]),
           'config_mounts': r.item.configs | default([]) | map('dict2items')
                            | map('selectattr', 'key', 'in', ['service', 'mount']) | map('items2dict') | list,
-          'connects_to': r.item.connects_to | default([]),
+          'connects_to': local,
+          'remote_links': remote,
+          'links_json': (local | map('dict2items') | map('selectattr', 'key', 'in', ['project', 'port'])
+                         | map('items2dict') | list)
+                        + (remote | map('dict2items') | map('selectattr', 'key', 'in', ['project', 'port', 'host', 'address'])
+                           | map('items2dict') | list),
+          'remote_consumers': projects_remote_consumers | selectattr('project', 'equalto', r.item.name) | list,
+          'vpn_address': projects_link_vpn[inventory_hostname].address | default(''),
+          'vpn_ports': projects_remote_consumers | selectattr('project', 'equalto', r.item.name)
+                       | map(attribute='port') | unique | list,
+          'admin_ports': r.item.admin_ports | default([]) | map('int') | list,
           'host_loopback': (r.item.host_loopback | default([])
-                            + (r.item.connects_to | default([]) | map(attribute='port') | map('int') | list)
+                            + (local | map(attribute='port') | map('int') | list)
                             + ((ns.loopback | select('match', '^[0-9]+/tcp$') | map('regex_replace', '/tcp$', '')
-                                | map('int') | list) if r.item.connects_to | default([]) | length > 0 else []))
+                                | map('int') | list) if local | length > 0 else []))
                            | unique | list,
           'egress_dns': r.item.egress_dns | default(true) | bool,
           'secrets': (r.item.secrets | default([]) | select('string') | list)
@@ -140,6 +158,8 @@
         }) -%}
       {%- endfor -%}
       {{ out }}
+  vars:
+    _local_names: "{{ (host_projects + (projects_internal_projects | default([]))) | map(attribute='name') | list }}"
 
 # §doc projects.no-low-ports — No ports below 1024
 # An unprivileged account cannot bind ports below 1024. The firewall
@@ -255,6 +275,42 @@
   loop: "{{ projects_running | subelements('connects_to') }}"
   loop_control:
     label: "{{ item.0.name }} → {{ item.1.project }}:{{ item.1.port }}"
+
+# A port another host links to (F6) is published by the host on its VPN
+# address as well (projectctl's override), and on loopback by the project:
+# on no other address, where the firewall's narrowing would not cover it.
+- name: Require each port linked from another host to be published on loopback only
+  ansible.builtin.assert:
+    that:
+      - (item.1.port | string ~ '/tcp') in item.0.loopback_published
+      - (item.0.published | select('equalto', item.1.port | string ~ '/tcp') | list | length)
+        == (item.0.loopback_published | select('equalto', item.1.port | string ~ '/tcp') | list | length)
+    fail_msg: >-
+      Project '{{ item.1.consumer }}' on {{ item.1.host }} links to port
+      {{ item.1.port }} of project '{{ item.0.name }}', so its Compose file
+      must publish it on loopback only, e.g. "127.0.0.1:{{ item.1.port }}:<container
+      port>": this host adds its VPN address itself.
+    quiet: true
+  loop: "{{ projects_running | subelements('remote_consumers') }}"
+  loop_control:
+    label: "{{ item.0.name }}:{{ item.1.port }} ← {{ item.1.consumer }} on {{ item.1.host }}"
+
+# An admin port (admin_ports) is guarded the same way, so it too must be
+# published on loopback only, by the project itself.
+- name: Require each admin port to be published on loopback only
+  ansible.builtin.assert:
+    that:
+      - (item.1 | string ~ '/tcp') in item.0.loopback_published
+      - (item.0.published | select('equalto', item.1 | string ~ '/tcp') | list | length)
+        == (item.0.loopback_published | select('equalto', item.1 | string ~ '/tcp') | list | length)
+    fail_msg: >-
+      Project '{{ item.0.name }}' lists admin port {{ item.1 }}, so its
+      Compose file must publish it on loopback only, e.g. "127.0.0.1:{{ item.1 }}:<container
+      port>", and on no other address, where the guard would not cover it.
+    quiet: true
+  loop: "{{ projects_running | subelements('admin_ports') }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1 }}"
 
 - name: Require each configuration to name a service of its project
   ansible.builtin.assert:

@@ -98,9 +98,12 @@
       # test the removal of a project (its data kept, then purged with
       # purge_second: true).
       projects_purge_kept_data: "{{ ['second'] if purge_second | default(false) | bool else [] }}"
-      projects: >-
+      projects: "{{ _host_projects }}"
+      # A name of its own: the fact below would otherwise read itself.
+      _host_projects: >-
         {{ [_webtest, _plain] + ([] if remove_second | default(false) | bool else [_second])
-           + ([_extdb] if inventory_hostname == 'podman-rockylinux10' else []) }}
+           + ([_extdb] if inventory_hostname == 'podman-rockylinux10' else [])
+           + ([_linked] if inventory_hostname == _rocky else []) }}
     _webtest:
       name: webtest
       repo: "file:///srv/webtest"
@@ -111,6 +114,7 @@
       update_enabled: true
       rollback_wait_seconds: 40
       project_admins: [padmin]
+      admin_ports: [20004]               # F5: reached through an admin's SSH tunnel
       # Configuration files from the host (F1): web's pages, each checked
       # before it replaces the live one, reloaded when one changes.
       # side_effect.yml changes the page (webtest_page), then gives probe
@@ -161,9 +165,18 @@
         - token
         - { name: given, var: molecule_second_given }
       keep_data_on_removal: true
-      # Reaches webtest's second loopback port (F2), as webtest:20003.
+      # Reaches webtest's second loopback port (F2), as webtest:20003, and
+      # linked on Rocky: over the hosts' addresses from Debian (F6), on
+      # loopback on Rocky itself (loopback first).
       connects_to:
         - { project: webtest, port: 20003 }
+        - { project: linked, port: 20005, host: "{{ _rocky }}" }
+    _rocky: "{{ groups['all'] | select('search', 'rockylinux') | first }}"
+    _linked:
+      name: linked
+      repo: "file:///srv/linked"
+      branch: main
+      update_enabled: false
     # A second site behind the WAF whose Compose file never mentions
     # BunkerWeb: only the inventory's settings below (its template's under
     # them) and the host's defaults apply to it, and webtest's labels never
@@ -188,6 +201,17 @@
     - name: Resolve each host's address for its peers (as playbook.yml does)
       ansible.builtin.set_fact:
         _vpn_ip: "{{ ansible_facts.default_ipv4.address }}"
+
+    # Links to another host (F6) read the other hosts' projects and VPN
+    # settings, which a deployment keeps in its inventory; here they are
+    # play variables, which other hosts cannot see, so they become facts.
+    # Each host's own address stands in for its WireGuard address.
+    - name: Give each host's projects and VPN address to the others
+      ansible.builtin.set_fact:
+        projects: "{{ _host_projects }}"
+        wireguard_enabled: true
+        wireguard_ip: "{{ ansible_facts.default_ipv4.address }}"
+      vars: *test_vars
 
     - name: Install the alert helper (base role)
       ansible.builtin.include_role:

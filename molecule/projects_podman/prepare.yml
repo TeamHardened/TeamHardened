@@ -94,7 +94,7 @@
         path: "{{ item }}"
         state: directory
         mode: "0755"
-      loop: [/srv/webtest/www, /srv/webtest/app, /srv/second, /srv/plain/www, /srv/extdb/tls]
+      loop: [/srv/webtest/www, /srv/webtest/app, /srv/second, /srv/plain/www, /srv/extdb/tls, /srv/linked/www]
 
     - name: Write the test projects
       ansible.builtin.copy:
@@ -149,6 +149,8 @@
                   # A second port, for second's link (F2): 20001 stays
                   # the WAF's alone.
                   - "127.0.0.1:20003:8080"
+                  # An admin port (F5): superusers and padmin only.
+                  - "127.0.0.1:20004:8080"
         - dest: /srv/webtest/www/index.html
           content: "webtest-ok\n"
         - dest: /srv/webtest/app/Dockerfile
@@ -157,6 +159,22 @@
             RUN echo built-by-the-builder > /built
         # second's probe is pinned by digest: updates must not ask the
         # registry about it again once ct-pull has it.
+        # linked: runs on Rocky only; Debian's second links to it over the
+        # hosts' addresses, standing in for a VPN (F6), Rocky's on loopback.
+        - dest: /srv/linked/docker-compose.yml
+          content: |
+            services:
+              web:
+                image: docker.io/library/busybox:1.37
+                command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+                ports:
+                  - "127.0.0.1:20005:8080"
+                volumes:
+                  - ./www:/www:ro
+                read_only: true
+                cap_drop: [ALL]
+        - dest: /srv/linked/www/index.html
+          content: "linked-ok\n"
         - dest: /srv/second/docker-compose.yml
           content: |
             services:
@@ -257,4 +275,4 @@
         echo created
       register: _git_init
       changed_when: "'created' in _git_init.stdout"
-      loop: "{{ ['/srv/webtest', '/srv/second', '/srv/plain'] + (['/srv/extdb'] if inventory_hostname == 'podman-rockylinux10' else []) }}"
+      loop: "{{ ['/srv/webtest', '/srv/second', '/srv/plain', '/srv/linked'] + (['/srv/extdb'] if inventory_hostname == 'podman-rockylinux10' else []) }}"

@@ -42,6 +42,12 @@
           {%- endfor -%}
         {%- endif -%}
       {%- endfor -%}
+      {#- Links from projects on other hosts (connects_to with host:, F6):
+          the consumer host's VPN address, to the linked port alone. -#}
+      {%- for c in projects_remote_consumers | default([]) -%}
+        {%- set _ = rules.append({'src': c.address, 'port': c.port | string, 'proto': 'tcp',
+                                  'comment': c.project ~ ' linked from ' ~ c.consumer ~ ' on ' ~ c.host ~ ' [auto]'}) -%}
+      {%- endfor -%}
       {{ rules }}
 
 - name: Merge auto-generated and manual cross-host rules

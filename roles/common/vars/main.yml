@@ -43,6 +43,52 @@ bunkerweb_active: >-
   {{ container_platform != 'docker_root'
      and (host_projects | selectattr('waf', 'defined') | list | length > 0) }}
 
+# Links to a project on another host (connects_to with host:, F6) travel
+# over the VPN only. Each inventory host's VPN address for them (derived; do
+# not set it): its wireguard_ip, or its Tailscale address once Tailscale is
+# enrolled (read from its gathered facts, so that host must be in the run).
+# A host with neither is missing here, and a link to or from it is refused.
+projects_link_vpn: >-
+  {%- set out = {} -%}
+  {%- for h in groups['all'] -%}
+    {%- set hv = hostvars[h] -%}
+    {%- if hv.wireguard_enabled | default(false) | bool and hv.wireguard_ip is defined -%}
+      {%- set _ = out.update({h: {'mode': 'wireguard', 'address': (hv.wireguard_ip | string).split('/') | first}}) -%}
+    {%- elif hv.tailscale_enabled | default(false) | bool
+             and 'tailscale0' in (hv.ansible_facts.interfaces | default([])) -%}
+      {%- set _ = out.update({h: {'mode': 'tailscale', 'address': hv.ansible_facts.tailscale0.ipv4.address}}) -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {{ out }}
+
+# The other hosts' projects that link to this host's (derived; do not set
+# it): [{project, port, host, consumer, address}], one per link whose
+# consumer host and this one share a VPN mode, address being the consumer
+# host's VPN address. A link to a project the consumer's own host also runs
+# stays on that host (loopback first). Empty on a Docker host, whose
+# projects cannot be linked from another (projects.remote-links-check).
+projects_remote_consumers: >-
+  {%- set out = [] -%}
+  {%- set mine = host_projects | map(attribute='name') | list -%}
+  {%- set me = projects_link_vpn[inventory_hostname] | default({}) -%}
+  {%- for h in groups['all'] if h != inventory_hostname and me and container_platform | default('podman') == 'podman' -%}
+    {%- set hv = hostvars[h] -%}
+    {%- set them = projects_link_vpn[h] | default({}) -%}
+    {%- if hv.container_platform | default('podman') in ['podman', 'docker'] and them.mode | default('') == me.mode -%}
+      {%- set theirs = hv.projects | default([]) | selectattr('repo', 'defined') | list -%}
+      {%- for p in theirs -%}
+        {%- for lk in p.connects_to | default([])
+              if lk is mapping and lk.host | default('') == inventory_hostname
+              and lk.project | default('') in mine
+              and lk.project not in (theirs | map(attribute='name') | list) -%}
+          {%- set _ = out.append({'project': lk.project, 'port': lk.port | int, 'host': h,
+                                  'consumer': p.name, 'address': them.address}) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {{ out }}
+
 # The password rules of each standard (password_standard), as pwquality.conf
 # settings (derived; do not set them: choose a standard, and change single
 # rules with password_rules). roles/common/defaults/main/passwords.yml says

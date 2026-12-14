@@ -9,6 +9,11 @@
 # rest of UFW's files stay exactly as the package ships them.
 # =============================================================================
 
+# The groups an admin port admits (F5): their IDs, for the guard rules.
+- name: Read the group IDs
+  ansible.builtin.getent:
+    database: group
+
 - name: Build the firewall data for each account
   ansible.builtin.set_fact:
     projects_fw_accounts: >-
@@ -20,6 +25,12 @@
           {%- set _ = eg.append({'port': e.port | string, 'proto': e.proto | default('tcp') | string | lower,
                                  'dest': e.dest | default('any') | string,
                                  'comment': p.name ~ ' - ' ~ (e.comment | default(e.port | string))}) -%}
+        {%- endfor -%}
+        {#- A link to a project on another host (F6): that host's VPN
+            address, on the linked port alone. -#}
+        {%- for lk in (p.remote_links | default([]) if a.kind == 'project' else []) -%}
+          {%- set _ = eg.append({'port': lk.port | string, 'proto': 'tcp', 'dest': lk.address,
+                                 'comment': p.name ~ ' - link to ' ~ lk.project ~ ' on ' ~ lk.host}) -%}
         {%- endfor -%}
         {%- set _ = out.append({'name': a.name, 'kind': a.kind,
                                 'uid': ansible_facts.getent_passwd[a.name][1],
@@ -45,8 +56,14 @@
     # own account (its health checks) and root may connect.
     # §doc projects.link-guards — A linked port admits its linked projects only
     # Each linked port (connects_to) likewise: the project that publishes it,
-    # each project linked to it, and root. One guard per port, so a port
-    # that is both an upstream and linked admits all of them.
+    # each project linked to it, and root.
+    # §doc projects.admin-port-guards — An admin port admits the admins' tunnels
+    # Each admin port (admin_ports): the project's own account, root, and
+    # the superusers' and the project's project-admins' groups, by
+    # supplementary group too. An SSH tunnel's connection is made by the
+    # admin's own sshd session process, which runs as the admin with their
+    # groups. One guard per port, so a port that is an upstream, linked and
+    # an admin port admits all of them.
     projects_fw_guards: >-
       {%- set out = [] -%}
       {%- for p in projects_running -%}
@@ -60,13 +77,23 @@
           {%- set _ = out.append({'port': lk.port | int,
                                   'allowed_uids': [ansible_facts.getent_passwd['ct-' ~ lk.project][1],
                                                    ansible_facts.getent_passwd[p.account][1], '0'],
+                                  'allowed_gids': [],
                                   'label': 'port of ' ~ lk.project ~ ' linked to ' ~ p.name}) -%}
+        {%- endfor -%}
+        {%- for port in p.admin_ports -%}
+          {%- set _ = out.append({'port': port,
+                                  'allowed_uids': [ansible_facts.getent_passwd[p.account][1], '0'],
+                                  'allowed_gids': [ansible_facts.getent_group[projects_group][1]]
+                                                  + ([ansible_facts.getent_group['project-' ~ p.name][1]]
+                                                     if ('project-' ~ p.name) in ansible_facts.getent_group else []),
+                                  'label': 'admin port of ' ~ p.name}) -%}
         {%- endfor -%}
       {%- endfor -%}
       {%- set merged = [] -%}
       {%- for port, group in out | groupby('port') -%}
         {%- set _ = merged.append({'port': port,
                                    'allowed_uids': group | map(attribute='allowed_uids') | flatten | unique | list,
+                                   'allowed_gids': group | map(attribute='allowed_gids', default=[]) | flatten | unique | list,
                                    'label': (group | map(attribute='label') | unique | join('; ')) ~ ': only these'}) -%}
       {%- endfor -%}
       {{ merged }}
@@ -83,6 +110,31 @@
         {%- set _ = out.append({'port': pp.port | int, 'proto': pp.proto | default('tcp') | lower}) -%}
       {%- endfor -%}
       {{ out | unique }}
+
+# §doc projects.vpn-bind — The VPN address bound before it exists
+# A port other hosts link to (F6) is published on this host's VPN address,
+# which may not exist yet when the project starts at boot (WireGuard comes
+# up with its own unit, Tailscale's address arrives once it has logged in).
+# ip_nonlocal_bind lets the port be bound anyway; it answers once the
+# address is there. The port then never listens on a public address, even
+# with the firewall off. Set back to 0 when no project needs it.
+# Minimal images (Rocky's container image) ship without the folder.
+- name: Create the sysctl settings folder
+  ansible.builtin.file:
+    path: /etc/sysctl.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Let ports be bound on the VPN address before it exists ({{ 'needed' if _needed else 'not needed' }})
+  ansible.posix.sysctl:
+    name: net.ipv4.ip_nonlocal_bind
+    value: "{{ '1' if _needed else '0' }}"
+    sysctl_file: /etc/sysctl.d/60-projects-vpn-links.conf
+    reload: true
+  vars:
+    _needed: "{{ projects_running | map(attribute='vpn_ports') | flatten | length > 0 }}"
 
 - name: Apply the per-account egress rules, redirect and loopback guards
   ansible.builtin.include_role:

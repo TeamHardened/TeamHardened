@@ -114,22 +114,37 @@ c "sudo -u ct-$P podman secret create NAME FILE" "a secret, kept out of the repo
 printf '  %sCONTAINER: a name from ps above, <project>-<service>-1. Logs are in the\n' "$D"
 printf '  system journal: use project-logs, not %s logs.%s\n' "$ENGINE" "$N"
 
-{# §doc users.help-links — Links and configuration files in the guide #}
-# The projects $P reaches on loopback (its connects_to), and the files the
-# host writes for it (its configs), from projects.json.
+{# §doc users.help-links — Links, admin ports and configuration files in the guide #}
+# The projects $P reaches on loopback (its connects_to), its admin ports
+# (admin_ports), and the files the host writes for it (its configs), from
+# projects.json.
 LINKS=$(python3 -I -c '
 import json, sys
 p = json.load(open("/etc/projects/projects.json"))["projects"].get(sys.argv[1]) or {}
-print(" ".join("%s:%s" % (lk["project"], lk["port"]) for lk in p.get("links") or []))' "$P" 2>/dev/null)
+print(" ".join("%s:%s%s" % (lk["project"], lk["port"], " (on %s, over the VPN)" % lk["host"] if lk.get("host") else "")
+               for lk in p.get("links") or []))' "$P" 2>/dev/null)
+ADMIN_PORTS=$(python3 -I -c '
+import json, sys
+p = json.load(open("/etc/projects/projects.json"))["projects"].get(sys.argv[1]) or {}
+print(" ".join(str(port) for port in p.get("admin_ports") or []))' "$P" 2>/dev/null)
 CONFIGS=$(python3 -I -c '
 import json, sys
 p = json.load(open("/etc/projects/projects.json"))["projects"].get(sys.argv[1]) or {}
 print(" ".join("%s:%s" % (c["service"], c["mount"]) for c in p.get("configs") or []))' "$P" 2>/dev/null)
 if [ -n "$LINKS" ]; then
-    h "Links to other projects on this host"
+    h "Links to other projects"
     t "$P reaches these, as http://PROJECT:PORT (or host-loopback:PORT): $LINKS"
     t "Any other port on the host is refused: a service that cannot reach one may"
     t "be missing from connects_to (a superuser's setting)."
+fi
+if [ -n "$ADMIN_PORTS" ]; then
+    h "Admin ports, through an SSH tunnel"
+    t "$P listens for its admins on 127.0.0.1 here: $ADMIN_PORTS. From your own"
+    t "computer, forward one and open it there (http://localhost:PORT):"
+    for port in $ADMIN_PORTS; do
+        c "ssh -p {{ ssh_port }} -L $port:127.0.0.1:$port $(id -un)@{{ server_hostname | default(inventory_hostname) }}" "port $port"
+    done
+    t "Only superusers and this project's project-admins get through."
 fi
 if [ -n "$CONFIGS" ]; then
     h "Configuration files from the host"

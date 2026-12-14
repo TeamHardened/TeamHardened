@@ -13,8 +13,9 @@
 #   firewall_owner_rules_owner      who writes it, for comments ("projects role")
 #   firewall_owner_rules_title      first comment line of the block
 #   firewall_owner_rules_redirects  [{port, proto, target}]   public port -> local port
-#   firewall_owner_rules_guards     [{port, allowed_uids, label}] loopback services for
-#                          the listed accounts only
+#   firewall_owner_rules_guards     [{port, allowed_uids, allowed_gids, label}] loopback services for
+#                          the listed accounts, and members of the listed
+#                          groups (supplementary ones too), only
 #   firewall_owner_rules_accounts   [{name, uid, kind, egress_any, egress, loopback_only,
 #                                     loopback_restricted, loopback_public}]
 #                          loopback_restricted (or a loopback_only list): DNS,

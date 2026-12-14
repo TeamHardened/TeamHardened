@@ -123,6 +123,8 @@
                   # A second port, for second's link (F2): 20001 stays
                   # the WAF's alone.
                   - "127.0.0.1:20003:8080"
+                  # An admin port (F5): superusers and padmin only.
+                  - "127.0.0.1:20004:8080"
         - dest: /srv/webtest/www/index.html
           content: "webtest-ok\n"
         - dest: /srv/webtest/app/Dockerfile

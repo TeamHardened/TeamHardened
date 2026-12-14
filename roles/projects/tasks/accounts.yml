@@ -214,9 +214,10 @@
     mode: "0644"
     validate: "python3 -c \"import json; json.load(open('%s'))\""
 
-# A project whose links (connects_to) or configuration mounts (configs)
-# changed gets a new network or new mounts, which only a recreated container
-# has: it restarts (services.yml). A new project simply starts.
+# A project whose links (connects_to), configuration mounts (configs) or
+# ports published for other hosts' links (F6) changed gets new host names,
+# mounts or ports, which only a recreated container has: it restarts
+# (services.yml). A new project simply starts.
 - name: Note the projects whose links or configuration mounts changed
   ansible.builtin.set_fact:
     projects_override_changed: >-
@@ -224,8 +225,9 @@
                     if _projects_current_config.content is defined else {} -%}
       {%- set out = [] -%}
       {%- for p in projects_running if p.name in old -%}
-        {%- if (old[p.name].links | default([])) != (p.connects_to | map('dict2items')
-                 | map('selectattr', 'key', 'in', ['project', 'port']) | map('items2dict') | list)
+        {%- if (old[p.name].links | default([])) != p.links_json
+               or (old[p.name].vpn_ports | default([])) != (p.vpn_ports | map('community.general.dict_kv', 'port')
+                                                            | map('combine', {'address': p.vpn_address}) | list)
                or (old[p.name].configs | default([])) != p.config_mounts -%}
           {%- set _ = out.append(p.name) -%}
         {%- endif -%}

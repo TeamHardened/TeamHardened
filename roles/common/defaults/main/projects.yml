@@ -129,10 +129,17 @@ projects: []
 #           content: "{{ app_config }}"            # or src: a template in the deployment directory
 #           check: [app, check-config, /check/file]   # run in the service's own image
 #       on_change: reload              # reload (SIGHUP) | restart (default) | none
-#   connects_to:                       # projects on this host whose 127.0.0.1 ports this one
+#   connects_to:                       # projects whose 127.0.0.1 ports this one reaches: on this
+#                                      # host, or with host: <inventory host> on another one,
+#                                      # over a shared VPN (WireGuard or Tailscale) only,
+#                                      # to a project on a Podman host.
+#                                      # On this host:
 #     - { project: db, port: 5432 }    # reaches, as http://db:5432 or host-loopback:5432; the
 #                                      # port admits the projects linked to it alone
 #                                      # (roles/projects/README.md, "Links between projects").
+#   admin_ports: [3000]                # 127.0.0.1 ports its admins reach through an SSH tunnel:
+#                                      # only superusers and its project-admins get through
+#                                      # (roles/projects/README.md, "Admin ports through an SSH tunnel").
 #   exposed_to_attackers: false       # true for a honeypot: warned when it shares a host
 #   crowdsec: cowrie                   # a honeypot's events feed CrowdSec bans
 #   log_alerts: {mode: immediate, source_field: src_host}   # alerts from its JSON events

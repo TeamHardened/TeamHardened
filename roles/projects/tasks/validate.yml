@@ -293,8 +293,11 @@
     that:
       - _links is sequence and _links is not string and _links is not mapping
       - _links | reject('mapping') | list | length == 0
-      - _links | map('list') | flatten | difference(['project', 'port']) | length == 0
-      - _links | map(attribute='project', default='') | map('string') | reject('in', _names) | list | length == 0
+      - _links | map('list') | flatten | difference(['project', 'port', 'host']) | length == 0
+      - _links | rejectattr('host', 'defined') | map(attribute='project', default='') | map('string')
+        | reject('in', _names) | list | length == 0
+      - _links | map(attribute='host', default='') | map('string') | reject('equalto', '')
+        | reject('in', groups['all']) | list | length == 0
       - _links | map(attribute='project', default='') | select('equalto', item.name) | list | length == 0
       - _links | map(attribute='port', default='') | map('string') | reject('match', '^[0-9]{1,5}$') | list | length == 0
       - _links | map(attribute='port', default=0) | map('int') | select('lt', 1024) | list | length == 0
@@ -302,13 +305,72 @@
       - _links | map(attribute='port', default=0) | map('int') | unique | length == _links | length
     fail_msg: >-
       projects entry '{{ item.name }}': connects_to is a list of {project:
-      <another project on this host>, port: <the TCP port it publishes on
-      127.0.0.1, 1024-65535>}, each port once. Links reach projects on this
-      host only (a host: key is not supported). Got {{ _links | to_json }}.
+      <another project>, port: <the TCP port it publishes on 127.0.0.1,
+      1024-65535>, host: <the inventory host that runs it, when not this
+      one>}, each port once. Got {{ _links | to_json }}.
     quiet: true
   vars:
     _links: "{{ item.connects_to | default([]) }}"
     _names: "{{ (host_projects + (projects_internal_projects | default([]))) | map(attribute='name') | list }}"
+  loop: "{{ host_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# §doc projects.remote-links-check — Links to another host, checked
+# A link with host: reaches a project that runs on that inventory host
+# (F6), over the VPN only: both hosts need the same VPN (WireGuard, or
+# Tailscale once enrolled), or the link's traffic, and the passwords in it,
+# would cross the internet in plain text. A project this host runs itself
+# is always linked on loopback (F2), host: or not. The project linked to
+# must run on Podman: a rootless Docker daemon binds its ports inside its
+# own network namespace, where the host's VPN address does not exist, and
+# its port forwarder passes outside traffic to the namespace's address,
+# not to a publication on loopback, so it has no way to publish on the VPN
+# address alone. A Docker project may link to a Podman one.
+- name: Validate each project's links to projects on other hosts
+  ansible.builtin.assert:
+    that:
+      - item.1.host != inventory_hostname
+      - hostvars[item.1.host].container_platform | default('podman') == 'podman'
+      - item.1.project in (hostvars[item.1.host].projects | default([]) | selectattr('repo', 'defined')
+                            | map(attribute='name') | list)
+      - inventory_hostname in projects_link_vpn
+      - item.1.host in projects_link_vpn
+      - projects_link_vpn[item.1.host].mode == projects_link_vpn[inventory_hostname].mode
+    fail_msg: >-
+      Project '{{ item.0.name }}' links to project '{{ item.1.project }}' on
+      host '{{ item.1.host }}'. That host must be another one in the
+      inventory, run the project with Podman (container_platform: podman; a
+      rootless Docker daemon cannot publish on the VPN address), and share a VPN with
+      this one: wireguard_enabled with a wireguard_ip on both, or
+      tailscale_enabled on both, enrolled, and both in this run (Tailscale's
+      address is read from the host). Found here: {{ projects_link_vpn[inventory_hostname].mode
+      | default('no VPN') }}; there: {{ projects_link_vpn[item.1.host].mode | default('no VPN') }}.
+    quiet: true
+  loop: "{{ host_projects | subelements('connects_to', skip_missing=true)
+            | selectattr('1.host', 'defined')
+            | rejectattr('1.project', 'in', host_projects | map(attribute='name') | list) | list }}"
+  loop_control:
+    label: "{{ item.0.name }} → {{ item.1.project }} on {{ item.1.host }}"
+
+# §doc projects.admin-ports-check — Admin ports, checked
+# admin_ports: loopback ports of this project that its admins reach through
+# an SSH tunnel (F5). The rest is checked against the Compose files.
+- name: Validate each project's admin ports
+  ansible.builtin.assert:
+    that:
+      - _ports is sequence and _ports is not string and _ports is not mapping
+      - _ports | map('string') | reject('match', '^[0-9]{1,5}$') | list | length == 0
+      - _ports | map('int') | select('lt', 1024) | list | length == 0
+      - _ports | map('int') | select('gt', 65535) | list | length == 0
+      - _ports | map('int') | unique | length == _ports | length
+    fail_msg: >-
+      projects entry '{{ item.name }}': admin_ports is a list of TCP ports
+      (1024-65535, each once) that the project publishes on 127.0.0.1, for
+      its admins' SSH tunnels. Got {{ _ports | to_json }}.
+    quiet: true
+  vars:
+    _ports: "{{ item.admin_ports | default([]) }}"
   loop: "{{ host_projects }}"
   loop_control:
     label: "{{ item.name }}"

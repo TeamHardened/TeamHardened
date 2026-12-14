@@ -191,6 +191,69 @@
           - "'other-account: blocked' in f1f2.stdout"
         fail_msg: "{{ f1f2.stdout }}"
 
+    # An SSH tunnel's connection is made by the admin's own session process,
+    # with their groups, as runuser makes it here.
+    - name: Connect to webtest's admin port as admins and others
+      ansible.builtin.shell: |
+        for a in opsadmin padmin nobody ct-second ct-webtest root; do
+          printf 'admin-port %s: %s\n' "$a" "$(runuser -u $a -- curl -s -m 5 http://127.0.0.1:20004/ 2>/dev/null || echo blocked)"
+        done
+      args:
+        chdir: /
+      register: admin_ports
+      changed_when: false
+
+    - name: Assert the admin port admits the superusers, its project-admins, its account and root only
+      ansible.builtin.assert:
+        that:
+          - "'admin-port opsadmin: webtest-ok' in admin_ports.stdout"
+          - "'admin-port padmin: webtest-ok' in admin_ports.stdout"
+          - "'admin-port nobody: blocked' in admin_ports.stdout"
+          - "'admin-port ct-second: blocked' in admin_ports.stdout"
+          - "'admin-port ct-webtest: webtest-ok' in admin_ports.stdout"
+          - "'admin-port root: webtest-ok' in admin_ports.stdout"
+        fail_msg: "{{ admin_ports.stdout }}"
+
+    # ---- a link to another host (F6) ------------------------------------------
+    # linked runs on Rocky alone. Debian's second reaches it at Rocky's
+    # address (standing in for its VPN address), where Rocky publishes it
+    # for Debian alone; Rocky's own second reaches it on loopback.
+    - name: Reach linked from second, and look at how Rocky publishes it
+      ansible.builtin.shell: |
+        printf 'remote-link: %s\n' "$(molecule-as ct-second podman exec second-probe-1 wget -q -T 5 -O - http://linked:20005/ 2>/dev/null || echo blocked)"
+        printf 'linked-resolves: %s\n' "$(molecule-as ct-second podman exec second-probe-1 grep -w linked /etc/hosts | awk '{print $1}')"
+        printf 'other-account: %s\n' "$(molecule-as ct-webtest curl -s -m 5 http://{{ _rocky_ip }}:20005/ || echo blocked)"
+        printf 'nonlocal-bind: %s\n' "$(sysctl -n net.ipv4.ip_nonlocal_bind)"
+        printf 'listening: %s\n' "$(ss -Hltn 'sport = :20005' | awk '{print $4}' | sort | tr '\n' ' ')"
+        printf 'ufw: %s\n' "$(ufw status | grep -c '^20005/tcp .*ALLOW.*{{ _debian_ip }}')"
+      args:
+        chdir: /
+      register: f6
+      changed_when: false
+      vars:
+        _rocky: "{{ groups['all'] | select('search', 'rockylinux') | first }}"
+        _rocky_ip: "{{ hostvars[_rocky].ansible_facts.default_ipv4.address }}"
+        _debian_ip: "{{ hostvars[groups['all'] | select('search', 'debian') | first].ansible_facts.default_ipv4.address }}"
+
+    - name: Assert second reaches linked on either host, and Rocky publishes it on loopback and for Debian only
+      ansible.builtin.assert:
+        that:
+          - "'remote-link: linked-ok' in f6.stdout"
+          - "'other-account: blocked' in f6.stdout"
+          - >-
+            ('linked-resolves: ' ~ (_rocky_ip if inventory_hostname != _rocky else _loopback)) in f6.stdout
+          - "('nonlocal-bind: ' ~ ('1' if inventory_hostname == _rocky else '0')) in f6.stdout"
+          - >-
+            inventory_hostname != _rocky
+            or ('listening: 127.0.0.1:20005 ' ~ _rocky_ip ~ ':20005 ') in f6.stdout
+            or ('listening: ' ~ _rocky_ip ~ ':20005 127.0.0.1:20005 ') in f6.stdout
+          - "('ufw: ' ~ ('1' if inventory_hostname == _rocky else '0')) in f6.stdout"
+        fail_msg: "{{ f6.stdout }}"
+      vars:
+        _rocky: "{{ groups['all'] | select('search', 'rockylinux') | first }}"
+        _rocky_ip: "{{ hostvars[_rocky].ansible_facts.default_ipv4.address }}"
+        _loopback: "169.254.1.3"
+
     - name: Show how the links behaved
       ansible.builtin.debug:
         msg: "{{ f1f2.stdout_lines }}"
@@ -830,6 +893,7 @@
           - "'https://docs.bunkerweb.io/latest/' in _g[0]"
           - "'sudo waf-log webtest --request ID' in _g[0]"
           - "'sudo waf-unban webtest ADDR' in _g[0]"
+          - "'-L 20004:127.0.0.1:20004 padmin@' in _g[0]"           # its admin port (F5)
           - "'Day to day on this server (superusers)' not in _g[0]"   # padmin is no superuser
           - "_g[1] | trim == 'Projects you manage here: webtest (active).\nCommands and tips for this server (logs, the WAF, bans, alerts): project-help'"
           - "'Projects you manage here: webtest' in _g[2]"

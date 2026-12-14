@@ -203,6 +203,29 @@
           - "'other-account: blocked' in f1f2.stdout"
         fail_msg: "{{ f1f2.stdout }}"
 
+    # An SSH tunnel's connection is made by the admin's own session process,
+    # with their groups, as runuser makes it here.
+    - name: Connect to webtest's admin port as admins and others
+      ansible.builtin.shell: |
+        for a in opsadmin padmin nobody ct-second ct-webtest root; do
+          printf 'admin-port %s: %s\n' "$a" "$(runuser -u $a -- curl -s -m 5 http://127.0.0.1:20004/ 2>/dev/null || echo blocked)"
+        done
+      args:
+        chdir: /
+      register: admin_ports
+      changed_when: false
+
+    - name: Assert the admin port admits the superusers, its project-admins, its account and root only
+      ansible.builtin.assert:
+        that:
+          - "'admin-port opsadmin: webtest-ok' in admin_ports.stdout"
+          - "'admin-port padmin: webtest-ok' in admin_ports.stdout"
+          - "'admin-port nobody: blocked' in admin_ports.stdout"
+          - "'admin-port ct-second: blocked' in admin_ports.stdout"
+          - "'admin-port ct-webtest: webtest-ok' in admin_ports.stdout"
+          - "'admin-port root: webtest-ok' in admin_ports.stdout"
+        fail_msg: "{{ admin_ports.stdout }}"
+
     - name: Show how the links behaved
       ansible.builtin.debug:
         msg: "{{ f1f2.stdout_lines }}"

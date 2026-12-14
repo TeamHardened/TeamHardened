@@ -23,8 +23,10 @@
         'log_alerts': p.log_alerts,
         'secrets': p.secrets,
         'configs': p.config_mounts,
-        'links': p.connects_to | map('dict2items') | map('selectattr', 'key', 'in', ['project', 'port'])
-                 | map('items2dict') | list
+        'links': p.links_json,
+        'vpn_ports': p.vpn_ports | map('community.general.dict_kv', 'port')
+                     | map('combine', {'address': p.vpn_address}) | list,
+        'admin_ports': p.admin_ports
       }}) -%}
 {%- endfor -%}
 {{ {

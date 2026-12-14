@@ -61,7 +61,7 @@ A host can make a container safe to run (its own unprivileged account, the WAF i
 
 2. **Log in.** The run ends by naming the file with your password. Read it with `sudo cat`, keep it in your password manager, and log in at `https://blog.example.com/wp-admin/` with your own user name.
 
-The host reads [template.json](template.json) with every update, under the same rules as a project's labels ([projects role](../../roles/projects/README.md#waf-settings-from-the-projects-template)). Its host name and upstream come from the entry above, never from the template. To use another sample or your own repository instead, replace the entry ([the entry, explained](../../roles/common/defaults/main/projects.yml#L163 "§doc projects.wordpress-sample")).
+The host reads [template.json](template.json) with every update, under the same rules as a project's labels ([projects role](../../roles/projects/README.md#waf-settings-from-the-projects-template)). Its host name and upstream come from the entry above, never from the template. To use another sample or your own repository instead, replace the entry ([the entry, explained](../../roles/common/defaults/main/projects.yml#L170 "§doc projects.wordpress-sample")).
 
 ### Why it is installed for you
 
