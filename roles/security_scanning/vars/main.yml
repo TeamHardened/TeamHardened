@@ -229,7 +229,16 @@ security_scanning_openscap_waivers_project: >-
        } if (password_policy_effective.max_age_days | int) == 0 else {})
      | combine({
          'grub2_password': security_scanning_why_grub,
-       } if not (grub_password_enabled | default(false) | bool) else {}) }}
+       } if not (grub_password_enabled | default(false) | bool) else {})
+     | combine({
+         'partition_for_var': security_scanning_why_no_var,
+         'partition_for_var_tmp': security_scanning_why_bind_mount,
+         'partition_for_var_log': security_scanning_why_bind_mount,
+         'partition_for_home': security_scanning_why_bind_mount,
+       } if storage_layout != 'cis' else {})
+     | combine({
+         'partition_for_var_log_audit': security_scanning_why_no_audit_volume,
+       } if storage_layout == 'single' else {}) }}
 security_scanning_why_nist: >-
   password_standard nist: NIST SP 800-63B asks for length and a check
   against known passwords, not for kinds of characters, which make
@@ -242,6 +251,24 @@ security_scanning_why_nist_root: >-
   set-sudo-password), but a superuser setting another account's password
   with sudo passwd is not stopped, as under the distribution's defaults;
   cis and stig set enforce_for_root.
+# The CIS partition rules (Level 2 only; storage_layout, base role). A bind
+# mount of a folder onto itself carries its mount options, and the rules,
+# which look only for a mount point, would count it as a partition: it is
+# waived instead, so the report never says the host has one it lacks.
+security_scanning_why_bind_mount: >-
+  A bind mount of the folder onto itself (base role) gives it its own mount
+  options, but not a file system of its own: what fills it fills the one
+  beneath. The rule would count the bind mount as a partition, so it is
+  waived instead. storage_layout cis makes it a volume of its own, on a
+  host installed for that layout.
+security_scanning_why_no_var: >-
+  /var stays on the root file system; the volumes layout separates what
+  fills a disk fastest instead, the audit log and the container storage.
+  storage_layout cis makes /var a volume of its own, on a host installed
+  for that layout.
+security_scanning_why_no_audit_volume: >-
+  storage_layout single keeps the audit log on the root file system;
+  volumes, the default, and cis give it a volume of its own.
 security_scanning_why_no_expiry: >-
   Passwords do not expire under this password standard (NIST SP 800-63B:
   "SHALL NOT" require periodic changes); cis, stig and pci_dss set an

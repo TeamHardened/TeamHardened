@@ -54,12 +54,19 @@ security_scanning_openscap_datastreams: {}
 # (vars/main.yml). openSUSE keeps the distribution's configuration files in
 # /usr/etc and reads changes from /etc, where the baselines look.
 security_scanning_devsec_inputs_family:
-  # /home and /var are btrfs subvolumes here, mounted on their own; the
-  # other distributions keep them on the root file system, without these
-  # options either. Only root can create a setuid program or a device
-  # file, so nosuid and nodev matter for disks others bring, not these.
-  mount_suid_blocklist: [/dev, /dev/shm, /run, /tmp, /var/log, /var/log/audit, /var/tmp]
-  mount_dev_blocklist: [/dev/shm, /run, /tmp, /var/log, /var/log/audit, /var/tmp]
+  # /var is a btrfs subvolume here, mounted on its own and without these
+  # options (the base role adds them to /home's line, not /var's); the
+  # other distributions keep it on the root file system, where the check
+  # does not apply. Only root can create a setuid program or a device
+  # file, so nosuid and nodev matter for disks others bring, not this one.
+  # Under storage_layout cis, /var is a volume with both options, and is
+  # checked.
+  mount_suid_blocklist: >-
+    {{ ['/dev', '/dev/shm', '/home', '/run', '/tmp', '/var/log', '/var/log/audit', '/var/tmp']
+       + (['/var'] if storage_layout == 'cis' else []) }}
+  mount_dev_blocklist: >-
+    {{ ['/dev/shm', '/home', '/run', '/tmp', '/var/log', '/var/log/audit', '/var/tmp']
+       + (['/var'] if storage_layout == 'cis' else []) }}
 security_scanning_devsec_waivers_family:
   os-05: >-
     openSUSE ships login.defs as /usr/etc/login.defs and reads changes from

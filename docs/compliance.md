@@ -56,8 +56,26 @@ Where the playbook chose differently from a DevSec baseline's default, on purpos
 | `login_defs_passmaxdays` | none under `nist` (99999), the standard's days otherwise | NIST SP 800-63B: verifiers "SHALL NOT" force periodic changes |
 | `login_defs_umask` | `027` | files readable by their group, as on Debian; the baseline's default for Rocky is `077` |
 | `mount_exec_blocklist` | `/dev/shm`, `/var/log`, `/var/log/audit`, `/var/tmp` | not `/boot` (only root writes there, and root can remount it), not `/dev` (device files, which only root creates), not `/tmp` (installers run scripts from it, and a file there runs through an interpreter anyway) |
-| `mount_suid_blocklist`, `mount_dev_blocklist` | the baseline's lists without `/boot`; on openSUSE also without `/home` and `/var` | openSUSE mounts them as btrfs subvolumes, where the others keep them on the root file system; only root creates a setuid program or a device file |
+| `mount_suid_blocklist`, `mount_dev_blocklist` | the baseline's lists without `/boot`; on openSUSE also without `/var`, unless `storage_layout: cis` | openSUSE mounts `/var` as a btrfs subvolume without these options, where the others keep it on the root file system; only root creates a setuid program or a device file |
 | `sshd_valid_kexs`, `sshd_valid_macs`, `sshd_max_auth_tries`, `sshd_tcpforwarding`, `sshd_banner` | read from `sshd -T` at each run | post-quantum key exchange first, encrypt-then-MAC only, 3 tries (each key an agent offers counts as one), tunnels to admin tools, a pre-login warning; the [ssh role](../roles/ssh/README.md) says why each |
+
+## The storage layout and CIS's partition checks
+
+The CIS Benchmark asks for `/var`, `/var/tmp`, `/var/log`, `/var/log/audit` and `/home` each on a partition of its own, and for `nodev`, `nosuid` and (on the last four but `/home`) `noexec` on each. The partition checks are Level 2; the mount option checks are Level 1, and apply only where the folder is mounted on its own. What a host meets depends on `storage_layout` ([the storage design](design/storage-plan.md)):
+
+| Folder | `single` | `volumes` (the default) | `cis` |
+|---|---|---|---|
+| `/var` | waived: on the root file system | waived: on the root file system | a volume, `nodev,nosuid` |
+| `/var/tmp` | waived: a bind mount, `nodev,nosuid,noexec` | waived: a bind mount, `nodev,nosuid,noexec` | a volume, `nodev,nosuid,noexec` |
+| `/var/log` | waived: a bind mount, `nodev,nosuid,noexec` | waived: a bind mount, `nodev,nosuid,noexec` | a volume, `nodev,nosuid,noexec` |
+| `/var/log/audit` | waived: on the root file system | a volume, `nodev,nosuid,noexec` | a volume, `nodev,nosuid,noexec` |
+| `/home` | waived: a bind mount, `nodev,nosuid` | waived: a bind mount, `nodev,nosuid` | a volume, `nodev,nosuid` |
+
+A bind mount of a folder onto itself is how the playbook gives a folder its own mount options without a file system of its own. It meets the mount option checks honestly: the options are in force and written in `/etc/fstab`. It does not meet the partition check, whose purpose is that a full `/var/log` cannot fill the root file system. OpenSCAP's partition rules look only for a mount point, though, and would count the bind mount as a partition. So each such rule is waived instead, and the report never says the host has a partition it lacks. Under `volumes`, a host whose disk had no free space for the audit volume keeps the audit log on the root file system and warns on every run; the scan's partition check fails there too, as it should.
+
+The default profile, `cis_server_l1`, has none of the partition checks, so these waivers change nothing in it. They matter with `openscap_profile: cis_server_l2`.
+
+**Not yet measured.** The table is what the rules ask and the playbook does, not a scan's result. To measure it, on a Rocky Linux lab VM installed for each layout ([the cis installers](../packer/README.md#the-cis-layout)): set `openscap_profile: cis_server_l2` in the deployment's `settings.yml`, run the playbook with `--tags security_scanning`, then `sudo systemctl start security-scan-openscap.service`. The report in `/var/lib/compliance-scan/reports/` should list the rules above as waived (`notselected`) or passed, and no partition or mount option rule as failed.
 
 ## Waived checks
 
@@ -100,7 +118,7 @@ Most waivers fall in four groups:
 </details>
 
 <details>
-<summary>The CIS rules waived (37 on Rocky with the defaults)</summary>
+<summary>The CIS rules waived (37 on Rocky with the defaults, and the partition rules of Level 2)</summary>
 
 Rule names as in the OpenSCAP report, without the `xccdf_org.ssgproject.content_rule_` prefix.
 
@@ -130,6 +148,9 @@ Rule names as in the OpenSCAP report, without the `xccdf_org.ssgproject.content_
 | accounts_password_pam_enforce_root | The rules applied to passwords root sets | Under `nist` only: an admin's own new password is checked, but a superuser setting another account's with `sudo passwd` is not stopped, as under the distribution's defaults; `cis` and `stig` set it. |
 | accounts_maximum_age_login_defs, accounts_password_set_max_life_existing, account_disable_post_pw_expiration | Passwords expire, inactive accounts close | Only while passwords do not expire (`nist`, the default): NIST SP 800-63B says verifiers "SHALL NOT" require periodic changes. `cis`, `stig` and `pci_dss` set an expiry, and the rules apply. |
 | grub2_password | A boot menu password | Only while `grub_password_enabled` is off, the default: on a VM, whoever has the console can read the disk anyway; it is for physical servers. |
+| partition_for_var_tmp, partition_for_var_log, partition_for_home | A separate partition (Level 2 only) | Under `storage_layout` `single` or `volumes`: a bind mount gives the folder its mount options but no file system of its own, and the rule would count it as a partition ([the storage layout](#the-storage-layout-and-ciss-partition-checks)). `storage_layout: cis` meets them. |
+| partition_for_var | A separate partition for `/var` (Level 2 only) | Under `single` or `volumes`: `/var` stays on the root file system, and `volumes` separates what fills a disk fastest instead, the audit log and the container storage. `cis` meets it. |
+| partition_for_var_log_audit | A separate partition for the audit log (Level 2 only) | Under `single` only; `volumes` and `cis` give it a volume. |
 
 </details>
 

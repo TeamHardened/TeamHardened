@@ -122,11 +122,13 @@ Under `cis`, the container storage stays its own volume: otherwise it would inhe
 
 ### Compliance
 
-Which CIS 1.1 partition checks each layout meets is to be measured with the OpenSCAP scan on Rocky and Ubuntu, then written into [docs/compliance.md](../compliance.md):
+Built (2026-12-13), in [docs/compliance.md](../compliance.md#the-storage-layout-and-ciss-partition-checks), with the waivers in [roles/security_scanning/vars/main.yml](../../roles/security_scanning/vars/main.yml):
 
-- `cis` should meet all of them.
-- `volumes` meets `/var/log/audit`'s; the others fail. Each failing check becomes a waiver whose reason names the setting that meets it (`storage_layout: cis`) and the risk the default covers instead.
-- A bind mount may satisfy a check that only looks for a mount point. If it does, the report must not call that a separate partition: the waiver text says so.
+- CIS's partition checks are Level 2 only (the RHEL 10 control file), and their mount option checks Level 1, applying where the folder is mounted on its own. The bind mounts meet the option checks.
+- `cis` meets every partition check. `volumes` meets `/var/log/audit`'s; `single` none. Each one not met is waived when that layout is chosen, with a reason that names `storage_layout: cis`.
+- OpenSCAP's partition rules look only for a mount point, so a bind mount would pass them. They are waived under `single` and `volumes` too, so the report never counts a bind mount as a partition.
+- On openSUSE, the DevSec `nosuid`/`nodev` checks now include `/home`, whose own fstab line gets both options, and `/var` under `cis`.
+- Not measured yet: a scan with `cis_server_l2` on a Rocky lab VM per layout, as docs/compliance.md describes.
 
 ## Settings
 
@@ -182,5 +184,5 @@ storage_autogrow: false          # with a maximum per volume
 1. `single`: the `/var/tmp` bind mount in the base role's [mounts.yml](../../roles/base/tasks/mounts.yml) (built, 2026-12-13: `base_var_tmp_options`, which `storage_layout` will set). The `/var/log` and `/home` bind mounts followed (built, 2026-12-13: `base_var_log_options`, `base_home_options`), all three through one task file. Useful on its own, and every other layout builds on it.
 2. The volumes in the base role ([storage.yml](../../roles/base/tasks/storage.yml), planned by [storage-probe.py](../../roles/base/files/storage-probe.py)), sources 1 to 3, with the audit move, `restorecon`, growth by setting and the alerts (built, 2026-12-13). Tested on loop devices in a privileged container: an LVM root with free extents, the same disk grown by 10 GB (GPT backup moved, a partition added, the container volume grown while mounted), a root not on LVM, and a named disk refused while it held a file system; each second run changed nothing. Still to test in the Hyper-V lab, with a template that leaves free space, and with SELinux enforcing.
 3. The four installer recipes (built, 2026-12-13, with 50 GB build disks and no volumes in the image; to verify in the lab with [tests/kernel/storage.yml](../../tests/kernel/storage.yml)), then the launch role (Linode disks, Proxmox and vSphere disk growth), then Hetzner after open question 1.
-4. ~~The `storage_containers_nosuid` option~~: not offered, overlayfs ignores `nosuid` ([why](#container-storage-and-nosuid)). Then `cis` (built, 2026-12-13, [as built](#the-cis-layout-as-built)), then the compliance results and waivers.
+4. ~~The `storage_containers_nosuid` option~~: not offered, overlayfs ignores `nosuid` ([why](#container-storage-and-nosuid)). Then `cis` (built, 2026-12-13, [as built](#the-cis-layout-as-built)), then the compliance results and waivers (built, 2026-12-13, [as built](#compliance); still to be measured).
 5. The base role's README: what each layout protects against and what it costs, linked to the code section by section.
