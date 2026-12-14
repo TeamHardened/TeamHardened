@@ -113,6 +113,30 @@ c "sudo -u ct-$P podman secret create NAME FILE" "a secret, kept out of the repo
 {% endif %}
 printf '  %sCONTAINER: a name from ps above, <project>-<service>-1. Logs are in the\n' "$D"
 printf '  system journal: use project-logs, not %s logs.%s\n' "$ENGINE" "$N"
+
+{# §doc users.help-links — Links and configuration files in the guide #}
+# The projects $P reaches on loopback (its connects_to), and the files the
+# host writes for it (its configs), from projects.json.
+LINKS=$(python3 -I -c '
+import json, sys
+p = json.load(open("/etc/projects/projects.json"))["projects"].get(sys.argv[1]) or {}
+print(" ".join("%s:%s" % (lk["project"], lk["port"]) for lk in p.get("links") or []))' "$P" 2>/dev/null)
+CONFIGS=$(python3 -I -c '
+import json, sys
+p = json.load(open("/etc/projects/projects.json"))["projects"].get(sys.argv[1]) or {}
+print(" ".join("%s:%s" % (c["service"], c["mount"]) for c in p.get("configs") or []))' "$P" 2>/dev/null)
+if [ -n "$LINKS" ]; then
+    h "Links to other projects on this host"
+    t "$P reaches these, as http://PROJECT:PORT (or host-loopback:PORT): $LINKS"
+    t "Any other port on the host is refused: a service that cannot reach one may"
+    t "be missing from connects_to (a superuser's setting)."
+fi
+if [ -n "$CONFIGS" ]; then
+    h "Configuration files from the host"
+    t "The host writes these, read-only (service:path): $CONFIGS"
+    t "They come from the playbook's settings, not the repository: a change there"
+    t "is checked, then applied with a reload or restart. Ask a superuser."
+fi
 {% if bunkerweb_active | default(false) | bool and container_platform | default('docker_root') in ['podman', 'docker'] %}
 
 # Your projects behind the WAF, with their host names (projects.json, which

@@ -120,6 +120,9 @@
               web:
                 ports:
                   - "127.0.0.1:20001:8080"
+                  # A second port, for second's link (F2): 20001 stays
+                  # the WAF's alone.
+                  - "127.0.0.1:20003:8080"
         - dest: /srv/webtest/www/index.html
           content: "webtest-ok\n"
         - dest: /srv/webtest/app/Dockerfile
@@ -135,6 +138,11 @@
                 image: docker.io/library/busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
                 command: ["sleep", "infinity"]
                 secrets: [token, given]
+              # A second service on the project's own network: links (F2)
+              # keep Compose networks, so probe reaches it by name too.
+              peer:
+                image: docker.io/library/busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
+                command: ["httpd", "-f", "-p", "8080", "-h", "/etc"]
             secrets:
               token:
                 file: ./token.txt

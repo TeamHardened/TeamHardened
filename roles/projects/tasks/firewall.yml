@@ -41,6 +41,10 @@
       {{ out | unique }}
     # Each WAF upstream on loopback: only the WAF's account, the project's
     # own account (its health checks) and root may connect.
+    # §doc projects.link-guards — A linked port admits its linked projects only
+    # Each linked port (connects_to) likewise: the project that publishes it,
+    # each project linked to it, and root. One guard per port, so a port
+    # that is both an upstream and linked admits all of them.
     projects_fw_guards: >-
       {%- set out = [] -%}
       {%- for p in projects_running -%}
@@ -48,10 +52,22 @@
           {%- set _ = out.append({'port': u.upstream_port | int,
                                   'allowed_uids': [ansible_facts.getent_passwd[p.account][1],
                                                    ansible_facts.getent_passwd['ct-' ~ u.project][1], '0'],
-                                  'label': 'WAF upstream of ' ~ u.project ~ ': WAF only'}) -%}
+                                  'label': 'WAF upstream of ' ~ u.project}) -%}
+        {%- endfor -%}
+        {%- for lk in p.connects_to -%}
+          {%- set _ = out.append({'port': lk.port | int,
+                                  'allowed_uids': [ansible_facts.getent_passwd['ct-' ~ lk.project][1],
+                                                   ansible_facts.getent_passwd[p.account][1], '0'],
+                                  'label': 'port of ' ~ lk.project ~ ' linked to ' ~ p.name}) -%}
         {%- endfor -%}
       {%- endfor -%}
-      {{ out }}
+      {%- set merged = [] -%}
+      {%- for port, group in out | groupby('port') -%}
+        {%- set _ = merged.append({'port': port,
+                                   'allowed_uids': group | map(attribute='allowed_uids') | flatten | unique | list,
+                                   'label': (group | map(attribute='label') | unique | join('; ')) ~ ': only these'}) -%}
+      {%- endfor -%}
+      {{ merged }}
 
 - name: Apply the per-account egress rules, redirect and loopback guards
   ansible.builtin.include_role:

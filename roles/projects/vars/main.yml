@@ -50,6 +50,15 @@ projects_engine_socket:
 # Where each project's generated secrets live, in its account's private
 # home (accounts.yml, "Generated secrets"); backed up with its volumes.
 projects_secrets_subdir: project-secrets
+# Where each project's configuration files from the host live, one
+# root-owned directory per service, in its account's home (configs.yml).
+projects_configs_subdir: project-configs
+# Podman: where the containers of a project with links (connects_to) reach
+# the host's 127.0.0.1. pasta maps this link-local address to the host's
+# loopback (--map-host-loopback, set for that account only, accounts.yml).
+# Not Podman's own 169.254.1.2 (host.containers.internal), which pasta
+# maps to the host's other addresses.
+projects_podman_host_loopback: 169.254.1.3
 
 # A projects entry's repo is a Git repository when it matches this (cloned),
 # else a sample shipped with this playbook, by its path (samples/<name>,

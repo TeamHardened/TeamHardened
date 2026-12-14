@@ -13,8 +13,9 @@
 # relabel them, but a rootless account cannot relabel root's files, and the
 # project's own Compose file should not need to know.
 #
-# So the policy gets two file-context rules (semanage fcontext), labelling
-# the checkouts and every account's secrets directory container_file_t, and
+# So the policy gets three file-context rules (semanage fcontext), labelling
+# the checkouts and every account's secrets and configuration directories
+# (configs.yml) container_file_t, and
 # restorecon applies them. New files inherit the label of their directory,
 # and Ansible and restorecon follow the rules, so a later checkout, a sample
 # update or a full relabel keeps them. container_file_t is the label shared
@@ -33,6 +34,7 @@
     _projects_container_paths:
       - "{{ projects_dir }}(/.*)?"
       - "{{ projects_accounts_home }}/[^/]+/{{ projects_secrets_subdir }}(/.*)?"
+      - "{{ projects_accounts_home }}/[^/]+/{{ projects_configs_subdir }}(/.*)?"
   block:
     # semanage itself (RHEL and openSUSE both name the package so).
     - name: Install the SELinux policy management tools
@@ -46,7 +48,7 @@
       register: _projects_fcontext
       changed_when: false
 
-    - name: Label project checkouts and secrets for containers
+    - name: Label project checkouts, secrets and configuration files for containers
       ansible.builtin.command:
         argv: [semanage, fcontext, --add, --type, container_file_t, "{{ item }}"]
       loop: "{{ _projects_container_paths }}"

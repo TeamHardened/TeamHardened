@@ -222,10 +222,21 @@
         /usr/local/sbin/projectctl start bunkerweb
       changed_when: true
 
-- name: Side effect — change second's secret from the deployment (F3)
+- name: Side effect — note webtest's web container before its page changes
+  hosts: all
+  become: true
+  tasks:
+    - name: Read when web's container started
+      ansible.builtin.command:
+        argv: [molecule-as, ct-webtest, podman, inspect, -f, "{% raw %}{{.State.StartedAt}}{% endraw %}", webtest-web-1]
+      register: web_started
+      changed_when: false
+
+- name: Side effect — change second's secret (F3) and webtest's page (F1)
   ansible.builtin.import_playbook: converge.yml
   vars:
     given_value: given-two
+    webtest_page: webtest-two
 
 - name: Side effect — check the changed secret, then note second's data
   hosts: all
@@ -235,6 +246,9 @@
       ansible.builtin.shell: |
         printf 'given-in: %s\n' "$(molecule-as ct-second podman exec second-probe-1 cat /run/secrets/given)"
         printf 'unit: %s\n' "$(systemctl is-active project-second.service)"
+        printf 'page: %s\n' "$(curl -s -m 5 http://127.0.0.1:20001/)"
+        printf 'web-started: %s\n' "$(molecule-as ct-webtest podman inspect -f '{% raw %}{{.State.StartedAt}}{% endraw %}' webtest-web-1)"
+        printf 'webtest-since: %s\n' "$(systemctl show -P ActiveEnterTimestampMonotonic project-webtest.service)"
         sha256sum /var/lib/project-accounts/ct-second/project-secrets/token | cut -d' ' -f1
       register: changed_secret
       changed_when: false
@@ -244,17 +258,23 @@
         that:
           - "'given-in: given-two' in changed_secret.stdout"
           - "'unit: active' in changed_secret.stdout"
+          # The new page is served by the same container: reloaded, not
+          # restarted (on_change: reload).
+          - "'page: webtest-two' in changed_secret.stdout"
+          - "('web-started: ' ~ web_started.stdout) in changed_secret.stdout"
         fail_msg: "{{ changed_secret.stdout }}"
 
     - name: Keep the token's checksum, to find it after the removal
       ansible.builtin.set_fact:
         token_sum: "{{ changed_secret.stdout_lines[-1] }}"
+        webtest_since: "{{ changed_secret.stdout_lines | select('match', '^webtest-since: ') | first }}"
 
-- name: Side effect — remove the second project, keeping its data (F4)
+- name: Side effect — remove the second project, keeping its data (F4); probe's files (F1)
   ansible.builtin.import_playbook: converge.yml
   vars:
     given_value: given-two
     remove_second: true
+    probe_config: true
 
 - name: Side effect — check what was kept
   hosts: all
@@ -272,6 +292,9 @@
         printf 'marker: %s\n' "$(test -e /var/lib/projects/kept-data/second.json && echo present || echo gone)"
         printf 'token: %s\n' "$(sha256sum /var/lib/project-accounts/ct-second/project-secrets/token | cut -d' ' -f1)"
         printf 'webtest: %s\n' "$(systemctl is-active project-webtest.service)"
+        printf 'webtest-since: %s\n' "$(systemctl show -P ActiveEnterTimestampMonotonic project-webtest.service)"
+        printf 'probe-cfg: %s\n' "$(molecule-as ct-webtest podman exec webtest-probe-1 cat /cfg/extra.conf)"
+        printf 'page: %s\n' "$(curl -s -m 5 http://127.0.0.1:20001/)"
       register: kept
       changed_when: false
 
@@ -288,12 +311,17 @@
           - "'marker: present' in kept.stdout"
           - "('token: ' ~ token_sum) in kept.stdout"
           - "'webtest: active' in kept.stdout"
+          # probe's new mount restarted webtest, which read its page back.
+          - "webtest_since not in kept.stdout_lines"
+          - "'probe-cfg: extra' in kept.stdout"
+          - "'page: webtest-ok' in kept.stdout"
         fail_msg: "{{ kept.stdout }}"
 
 - name: Side effect — add the second project back
   ansible.builtin.import_playbook: converge.yml
   vars:
     given_value: given-two
+    probe_config: true
 
 - name: Side effect — check that it found its data
   hosts: all
@@ -321,6 +349,7 @@
     given_value: given-two
     remove_second: true
     purge_second: true
+    probe_config: true
 
 - name: Side effect — check the removal
   hosts: all

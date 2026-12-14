@@ -209,6 +209,110 @@
   loop_control:
     label: "{{ item.name }}"
 
+# §doc projects.configs-check — Configuration files from the host, checked
+# configs: per service, a directory of files the host writes (configs.yml).
+# A file's path stays inside that directory (no "..", no absolute path, no
+# hidden names: the check's own copies start with "."), it has its text
+# (content) or a template in the deployment (src), and its check is a
+# command line. A service has one entry, mounted at one absolute path.
+- name: Validate each project's configuration files from the host
+  ansible.builtin.assert:
+    that:
+      - _configs is sequence and _configs is not string and _configs is not mapping
+      - _configs | reject('mapping') | list | length == 0
+      - _configs | map('list') | flatten | difference(['service', 'mount', 'files', 'on_change']) | length == 0
+      - _configs | rejectattr('service', 'defined') | list | length == 0
+      - _configs | map(attribute='service') | map('string') | reject('match', '^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$') | list | length == 0
+      - _configs | map(attribute='service') | unique | length == _configs | length
+      - _configs | map(attribute='mount', default='') | map('string') | reject('match', '^/[A-Za-z0-9_./-]{0,200}$') | list | length == 0
+      - _configs | map(attribute='mount', default='') | map('string') | select('match', '^/+$') | list | length == 0
+      - _configs | map(attribute='on_change', default='restart') | difference(['reload', 'restart', 'none']) | length == 0
+      - _configs | map(attribute='files', default={}) | reject('mapping') | list | length == 0
+      - _configs | map(attribute='files', default={}) | select('equalto', {}) | list | length == 0
+      - _paths | reject('match', '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,100}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,100}){0,5}$') | list | length == 0
+      - _files | reject('mapping') | list | length == 0
+      - _files | map('list') | flatten | difference(['content', 'src', 'check']) | length == 0
+      - _files | selectattr('content', 'defined') | selectattr('src', 'defined') | list | length == 0
+      - _files | rejectattr('content', 'defined') | rejectattr('src', 'defined') | list | length == 0
+      - _files | selectattr('content', 'defined') | map(attribute='content') | reject('string') | list | length == 0
+      - _files | selectattr('src', 'defined') | map(attribute='src') | map('string')
+        | reject('match', '^(?!/)(?!.*(^|/)\.\.(/|$))[A-Za-z0-9_./-]{1,200}$') | list | length == 0
+      - _files | selectattr('check', 'defined') | map(attribute='check') | reject('sequence') | list | length == 0
+      - _files | selectattr('check', 'defined') | map(attribute='check') | select('string') | list | length == 0
+      - _files | selectattr('check', 'defined') | map(attribute='check') | select('equalto', []) | list | length == 0
+      - _files | selectattr('check', 'defined') | map(attribute='check') | flatten | reject('string') | list | length == 0
+    fail_msg: >-
+      projects entry '{{ item.name }}': configs is a list with one entry per
+      service: {service: <name>, mount: <absolute path in the container>,
+      files: {<path>: {content: <text> | src: <template in the deployment
+      directory>, check: [<command>, ..., /check/file]}}, on_change: reload
+      | restart | none}. A file's path is relative, without ".." or names
+      starting with "." (at most 6 levels); src is relative to the
+      deployment directory. Got the services
+      {{ _configs | select('mapping') | map(attribute='service', default='?') | list | to_json }}.
+    quiet: true
+  vars:
+    _configs: "{{ item.configs | default([]) }}"
+    _all_files: >-
+      {{ (_configs | map(attribute='files', default={}) | select('mapping') | list)
+         if _configs is sequence and _configs is not string and _configs is not mapping
+            and _configs | reject('mapping') | list | length == 0 else [] }}
+    _paths: "{{ _all_files | map('list') | flatten }}"
+    _files: "{{ _all_files | map('dict2items') | flatten | map(attribute='value') | list }}"
+  loop: "{{ host_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Require each template a configuration file names to exist
+  ansible.builtin.assert:
+    that: (inventory_dir ~ '/' ~ item.1) is file
+    fail_msg: >-
+      projects entry '{{ item.0 }}': configs names the template
+      {{ item.1 }}, which is not a file in the deployment directory
+      ({{ inventory_dir }}).
+    quiet: true
+  loop: >-
+    {%- set out = [] -%}
+    {%- for p in host_projects -%}
+      {%- for c in p.configs | default([]) -%}
+        {%- for path, f in c.files.items() if f.src is defined -%}
+          {%- set _ = out.append([p.name, f.src]) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+    {%- endfor -%}
+    {{ out }}
+  loop_control:
+    label: "{{ item.0 }}: {{ item.1 }}"
+
+# §doc projects.links-check — Links between projects, checked
+# connects_to: the projects on this host whose loopback ports this project
+# reaches (F2 of docs/design/monitoring-podman-plan.md). The rest is checked
+# against the Compose files (inspect.yml).
+- name: Validate each project's links to other projects
+  ansible.builtin.assert:
+    that:
+      - _links is sequence and _links is not string and _links is not mapping
+      - _links | reject('mapping') | list | length == 0
+      - _links | map('list') | flatten | difference(['project', 'port']) | length == 0
+      - _links | map(attribute='project', default='') | map('string') | reject('in', _names) | list | length == 0
+      - _links | map(attribute='project', default='') | select('equalto', item.name) | list | length == 0
+      - _links | map(attribute='port', default='') | map('string') | reject('match', '^[0-9]{1,5}$') | list | length == 0
+      - _links | map(attribute='port', default=0) | map('int') | select('lt', 1024) | list | length == 0
+      - _links | map(attribute='port', default=0) | map('int') | select('gt', 65535) | list | length == 0
+      - _links | map(attribute='port', default=0) | map('int') | unique | length == _links | length
+    fail_msg: >-
+      projects entry '{{ item.name }}': connects_to is a list of {project:
+      <another project on this host>, port: <the TCP port it publishes on
+      127.0.0.1, 1024-65535>}, each port once. Links reach projects on this
+      host only (a host: key is not supported). Got {{ _links | to_json }}.
+    quiet: true
+  vars:
+    _links: "{{ item.connects_to | default([]) }}"
+    _names: "{{ (host_projects + (projects_internal_projects | default([]))) | map(attribute='name') | list }}"
+  loop: "{{ host_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+
 # §doc projects.keep-data-check — Kept data checked
 # keep_data_on_removal keeps a removed project's account and home (volumes,
 # secrets). Kept data belongs to the engine that wrote it: a project added

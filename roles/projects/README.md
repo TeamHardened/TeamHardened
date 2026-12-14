@@ -56,18 +56,19 @@ Because each project's traffic leaves the server as that project's account, the 
 
 | Threat | Mitigation in the code |
 |---|---|
-| A container escape reaching root or other projects | [one account per project](tasks/accounts.yml#L2 "§doc projects.accounts"), [its own ID range](tasks/accounts.yml#L216 "§doc projects.subids"), [a private home](tasks/accounts.yml#L81 "§doc projects.homes"); [root runs no container](files/projectctl.py#L5 "§doc projects.helper") |
+| A container escape reaching root or other projects | [one account per project](tasks/accounts.yml#L2 "§doc projects.accounts"), [its own ID range](tasks/accounts.yml#L235 "§doc projects.subids"), [a private home](tasks/accounts.yml#L82 "§doc projects.homes"); [root runs no container](files/projectctl.py#L5 "§doc projects.helper") |
 | A root Docker daemon next to the projects | [stopped and masked](tasks/install.yml#L11 "§doc projects.docker-engine"); each account's [own daemon](tasks/dockerd.yml#L2 "§doc projects.dockerd") |
-| A container engine socket handed to a container | [refused in Compose files](tasks/inspect.yml#L160 "§doc projects.no-socket") |
-| A project reaching other projects' services on the host | [no host networking](tasks/inspect.yml#L142 "§doc projects.no-host-net"); [the WAF's upstreams guarded](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules") |
-| A swapped or tampered image | [the image ID check](files/projectctl.py#L447 "§doc projects.hand-over"); [the override](files/projectctl.py#L378 "§doc projects.override") runs only verified IDs |
+| A container engine socket handed to a container | [refused in Compose files](tasks/inspect.yml#L175 "§doc projects.no-socket") |
+| A project reaching other projects' services on the host | [no host networking](tasks/inspect.yml#L157 "§doc projects.no-host-net"); [the WAF's upstreams guarded](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), and [each linked port](tasks/firewall.yml#L44 "§doc projects.link-guards") |
+| A broken configuration file taking a service down | [checked in the service's own image before it is used](files/projectctl.py#L2150 "§doc projects.config-check") |
+| A swapped or tampered image | [the image ID check](files/projectctl.py#L494 "§doc projects.hand-over"); [the override](files/projectctl.py#L400 "§doc projects.override") runs only verified IDs |
 | A look-alike image on another registry | [short names resolve on Docker Hub only](tasks/install.yml#L200 "§doc projects.short-names") |
-| A project's WAF labels reaching other sites (their upstreams, names, keys) | [an allowlist with a grammar per value](files/projectctl.py#L717 "§doc projects.waf-labels"), ModSecurity text only as rule removals; [applied and rolled back](files/projectctl.py#L1307 "§doc projects.waf-apply") like a commit |
-| A project's BunkerWeb template doing what its labels may not, or reading host files through a symbolic link | [the labels' rules, rule removals only, read without following links](files/projectctl.py#L966 "§doc projects.waf-template") |
+| A project's WAF labels reaching other sites (their upstreams, names, keys) | [an allowlist with a grammar per value](files/projectctl.py#L764 "§doc projects.waf-labels"), ModSecurity text only as rule removals; [applied and rolled back](files/projectctl.py#L1354 "§doc projects.waf-apply") like a commit |
+| A project's BunkerWeb template doing what its labels may not, or reading host files through a symbolic link | [the labels' rules, rule removals only, read without following links](files/projectctl.py#L1013 "§doc projects.waf-template") |
 | A compromised project calling out | [per-account egress rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), from [the firewall data](tasks/firewall.yml#L2 "§doc projects.firewall") |
-| A setuid program inside a container gaining privileges | [no-new-privileges on every service](files/projectctl.py#L378 "§doc projects.override") |
-| A bad image update taking a project down | [health checks, rollback and holds](files/projectctl.py#L1769 "§doc projects.update") |
-| A project-admin deleting the root-owned Compose file and writing their own, which the service would run without git | [the Compose files locked (immutable) on production hosts](tasks/lock.yml#L2 "§doc projects.lock"), [unlocked only while git moves them](files/projectctl.py#L601 "§doc projects.unlock") |
+| A setuid program inside a container gaining privileges | [no-new-privileges on every service](files/projectctl.py#L400 "§doc projects.override") |
+| A bad image update taking a project down | [health checks, rollback and holds](files/projectctl.py#L1816 "§doc projects.update") |
+| A project-admin deleting the root-owned Compose file and writing their own, which the service would run without git | [the Compose files locked (immutable) on production hosts](tasks/lock.yml#L2 "§doc projects.lock"), [unlocked only while git moves them](files/projectctl.py#L648 "§doc projects.unlock") |
 | A project-admin planting code that root runs (a git hook) | [git data outside the checkout, root-only](tasks/project_repos.yml#L48 "§doc projects.git-dir") |
 | A project-admin's log reader opening a root shell | [a log helper with fixed options and no pager](files/project-logs.py#L5 "§doc projects.logs") |
 
@@ -80,7 +81,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > The account owns the project's image store, named volumes and `podman secret`s in `/var/lib/project-accounts/ct-<project>` (mode 0700): Podman's under `.local/share/containers`, Docker's under `.local/share/docker`. Ranges come from a counter that only grows, starting at `projects_subid_base`: two accounts never share IDs, and a deleted account's range is never reused, because files owned by its IDs can outlive it. None of these accounts can log in. Lingering starts each account's systemd user manager, which owns its containers, at boot. Root runs `projectctl`, which only switches between accounts and never runs a container itself.
 >
-> **Configurable:** `projects_accounts_home`, `projects_subid_base`. **In the code:** [the accounts](tasks/accounts.yml#L2 "§doc projects.accounts"), [ID ranges](tasks/accounts.yml#L216 "§doc projects.subids"), [private homes](tasks/accounts.yml#L81 "§doc projects.homes"), [projectctl](files/projectctl.py#L5 "§doc projects.helper").
+> **Configurable:** `projects_accounts_home`, `projects_subid_base`. **In the code:** [the accounts](tasks/accounts.yml#L2 "§doc projects.accounts"), [ID ranges](tasks/accounts.yml#L235 "§doc projects.subids"), [private homes](tasks/accounts.yml#L82 "§doc projects.homes"), [projectctl](files/projectctl.py#L5 "§doc projects.helper").
 
 </details>
 
@@ -104,7 +105,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > Docker shows image IDs with a `sha256:` prefix and Podman without; the check compares the same hash either way.
 >
-> **Configurable:** `containers_no_new_privileges_enabled`; `projects_start_timeout_minutes`, how long a first start, which pulls every image, may take (`auto`, the default: at least 60 minutes, more on a slow host or one whose projects took longer to start before; [the design](../../docs/design/resource-plan.md)). **In the code:** [the supply steps](files/projectctl.py#L434 "§doc projects.image-supply"), [the ID check](files/projectctl.py#L447 "§doc projects.hand-over"), [the override](files/projectctl.py#L378 "§doc projects.override"), [short names](tasks/install.yml#L200 "§doc projects.short-names").
+> **Configurable:** `containers_no_new_privileges_enabled`; `projects_start_timeout_minutes`, how long a first start, which pulls every image, may take (`auto`, the default: at least 60 minutes, more on a slow host or one whose projects took longer to start before; [the design](../../docs/design/resource-plan.md)). **In the code:** [the supply steps](files/projectctl.py#L481 "§doc projects.image-supply"), [the ID check](files/projectctl.py#L494 "§doc projects.hand-over"), [the override](files/projectctl.py#L400 "§doc projects.override"), [short names](tasks/install.yml#L200 "§doc projects.short-names").
 
 </details>
 
@@ -119,7 +120,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > Two settings narrow it further. `egress_dns: false` takes DNS away too (it can carry data out), so with no `egress_ports` the account sends nothing at all. `public_ports[].interfaces` opens a port, and its redirect, on the listed interfaces alone (a VPN's `wg0` or `tailscale0`, or a LAN interface), so it is invisible from the internet. A public port may belong to one project only, counting the WAF's and `firewall_public_ports`, and never be the SSH port: both are refused.
 >
-> **Configurable:** `projects[].egress_ports`, `egress_dns`, `public_ports` (and their `interfaces`), `peer_ports`, `projects_low_port_offset`. **In the code:** [no port claimed twice](tasks/validate.yml#L52 "§doc projects.port-claims"), [the firewall data](tasks/firewall.yml#L2 "§doc projects.firewall"), [the rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), [no low ports in Compose files](tasks/inspect.yml#L124 "§doc projects.no-low-ports").
+> **Configurable:** `projects[].egress_ports`, `egress_dns`, `public_ports` (and their `interfaces`), `peer_ports`, `projects_low_port_offset`. **In the code:** [no port claimed twice](tasks/validate.yml#L52 "§doc projects.port-claims"), [the firewall data](tasks/firewall.yml#L2 "§doc projects.firewall"), [the rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), [no low ports in Compose files](tasks/inspect.yml#L139 "§doc projects.no-low-ports").
 
 </details>
 
@@ -137,7 +138,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > Every refusal, rollback and deferral alerts the security list and the project's project-admins. A project-admin's `systemctl restart` runs the last commit applied, and the same checks refuse to start anything else. Root-owned state files record the running image set, `projects_rollback_generations` previous sets, the applied commit and any held one; cleanup removes only images outside those sets, never with the engine's own `image prune`, and volumes are never touched. A data change a new version makes (a database migration) is not undone by a rollback: restore it from the `pre-update` snapshot ([backup role](../backup/README.md#restoring)).
 >
-> **Configurable:** `projects_update_interval_minutes`, `projects[].update_enabled`, `projects[].rollback_wait_seconds`, `projects_rollback_generations`; `backup_enabled` turns on the backup before updates. **In the code:** [the update and rollback](files/projectctl.py#L1769 "§doc projects.update"), [how long it waits for health](files/projectctl.py#L1586 "§doc projects.health-wait"), [new commits](files/projectctl.py#L582 "§doc projects.commits"), [the Compose checks](files/projectctl.py#L671 "§doc projects.compose-checks"), [the backup before an update](files/projectctl.py#L1374 "§doc projects.pre-update-backup"), [what cleanup keeps](files/projectctl.py#L1728 "§doc projects.cleanup"), [the timer](tasks/services.yml#L36 "§doc projects.update-timer").
+> **Configurable:** `projects_update_interval_minutes`, `projects[].update_enabled`, `projects[].rollback_wait_seconds`, `projects_rollback_generations`; `backup_enabled` turns on the backup before updates. **In the code:** [the update and rollback](files/projectctl.py#L1816 "§doc projects.update"), [how long it waits for health](files/projectctl.py#L1633 "§doc projects.health-wait"), [new commits](files/projectctl.py#L629 "§doc projects.commits"), [the Compose checks](files/projectctl.py#L718 "§doc projects.compose-checks"), [the backup before an update](files/projectctl.py#L1421 "§doc projects.pre-update-backup"), [what cleanup keeps](files/projectctl.py#L1775 "§doc projects.cleanup"), [the timer](tasks/services.yml#L36 "§doc projects.update-timer").
 
 </details>
 
@@ -148,7 +149,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > The [honeypot guide](../../samples/honeypot/README.md) runs Cowrie and OpenCanary this way. `exposed_to_attackers: true` makes every run warn while such a project shares the host with others. `crowdsec: cowrie` (or `opencanary`) has CrowdSec read the account's journal lines and ban on the first event ([crowdsec](../crowdsec/README.md)). `log_alerts: {mode, source_field}` has a small helper, run every minute, read the project's JSON events (by its account's UID, so no other account can fake them) and raise alerts through `host-alert`: `immediate`, one per new source address, at most once a day each; `digest`, one summary a day.
 >
-> **Configurable:** `projects[].exposed_to_attackers`, `crowdsec`, `log_alerts`. **In the code:** [the placement warning](tasks/inspect.yml#L208 "§doc projects.exposed"), [the alert helper](files/project-log-alerts.py#L3 "§doc projects.log-alerts").
+> **Configurable:** `projects[].exposed_to_attackers`, `crowdsec`, `log_alerts`. **In the code:** [the placement warning](tasks/inspect.yml#L258 "§doc projects.exposed"), [the alert helper](files/project-log-alerts.py#L3 "§doc projects.log-alerts").
 
 </details>
 
@@ -188,11 +189,11 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > **The superuser's settings win.** A setting the site's `waf.settings` names is not taken from a label. The paranoia level can only be raised: a label below the site's minimum (the paranoia directive in its `waf.settings`, else in `bunkerweb_settings`, 1) is ignored, and the site keeps its minimum. Each rule a label adds gets an ID of its own, so two sites' rules never clash.
 >
-> **BunkerWeb's own services are ignored.** A Compose file copied from BunkerWeb's examples includes the WAF, its scheduler and autoconf; here [they never start](files/projectctl.py#L292 "§doc projects.ignored-services") (their images are not pulled, they are not checked, and another service's dependency on them is dropped), so the same file still runs elsewhere with a WAF of its own. A host's additions, such as the upstream port on 127.0.0.1, go in a second file: `compose_file` may list several, merged by Compose in order.
+> **BunkerWeb's own services are ignored.** A Compose file copied from BunkerWeb's examples includes the WAF, its scheduler and autoconf; here [they never start](files/projectctl.py#L314 "§doc projects.ignored-services") (their images are not pulled, they are not checked, and another service's dependency on them is dropped), so the same file still runs elsewhere with a WAF of its own. A host's additions, such as the upstream port on 127.0.0.1, go in a second file: `compose_file` may list several, merged by Compose in order.
 >
 > Every applied change alerts the security list and the project's admins with the settings before and after, as a warning when it lowers the site's protection (a rule removal, `DetectionOnly`, the antibot challenge, bans or rate limits off). `project-help` shows each site's settings by source; `sudo waf-log <project>` shows what the WAF blocked, by which rule.
 >
-> **Configurable:** the labels in the project's Compose files; `projects[].waf.settings` (inventory) and `bunkerweb_settings` (the deployment's settings.yml), the paranoia directive in either. **In the code:** [the labels and their checks](files/projectctl.py#L717 "§doc projects.waf-labels"), [applying them](files/projectctl.py#L1307 "§doc projects.waf-apply"), [BunkerWeb's own services ignored](files/projectctl.py#L292 "§doc projects.ignored-services"), [the DetectionOnly warning](tasks/services.yml#L201 "§doc projects.waf-detection-only").
+> **Configurable:** the labels in the project's Compose files; `projects[].waf.settings` (inventory) and `bunkerweb_settings` (the deployment's settings.yml), the paranoia directive in either. **In the code:** [the labels and their checks](files/projectctl.py#L764 "§doc projects.waf-labels"), [applying them](files/projectctl.py#L1354 "§doc projects.waf-apply"), [BunkerWeb's own services ignored](files/projectctl.py#L314 "§doc projects.ignored-services"), [the DetectionOnly warning](tasks/services.yml#L222 "§doc projects.waf-detection-only").
 
 </details>
 
@@ -217,7 +218,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > **A superuser's template** is another thing: one the inventory names (`waf.template`, for example a copy of a community template in the deployment's own repository), which is trusted as written, below the site's `waf.settings` ([bunkerweb role](../bunkerweb/README.md#sites)).
 >
-> **Configurable:** `template.json` and `configs/` in the project's repository. **In the code:** [the template and its checks](files/projectctl.py#L966 "§doc projects.waf-template"), [labels and template together](files/projectctl.py#L717 "§doc projects.waf-labels").
+> **Configurable:** `template.json` and `configs/` in the project's repository. **In the code:** [the template and its checks](files/projectctl.py#L1013 "§doc projects.waf-template"), [labels and template together](files/projectctl.py#L764 "§doc projects.waf-labels").
 
 </details>
 
@@ -299,7 +300,7 @@ Also:
 
 ### Generated secrets
 
-A database password, an API key between two of the project's own containers: secrets the project needs but no person ever has to know. List their names in the project's entry, and the host makes each one once, at random, before the project first starts ([the code](tasks/accounts.yml#L96 "§doc projects.secrets")):
+A database password, an API key between two of the project's own containers: secrets the project needs but no person ever has to know. List their names in the project's entry, and the host makes each one once, at random, before the project first starts ([the code](tasks/accounts.yml#L97 "§doc projects.secrets")):
 
 ```yaml
 projects:
@@ -333,7 +334,7 @@ If the application keeps its own copy, give it the same new value before restart
 
 ### Secrets from the vault
 
-A secret only you can supply, a mail provider's password or an outside API key, comes from the deployment's vault. The entry names the variable that holds it, and the host writes its value where the project's containers read it ([the code](tasks/accounts.yml#L135 "§doc projects.secrets-given")):
+A secret only you can supply, a mail provider's password or an outside API key, comes from the deployment's vault. The entry names the variable that holds it, and the host writes its value where the project's containers read it ([the code](tasks/accounts.yml#L136 "§doc projects.secrets-given")):
 
 ```yaml
 projects:
@@ -351,6 +352,48 @@ ansible-vault edit inventories/production/group_vars/all/secrets.yml
 The Compose file uses it as any other secret, at `/run/secrets/smtp_password`. Unlike a generated secret, the vault decides it: each run writes the vault's value, and a changed one restarts the project so its containers get it. A value changed on the host (`put-secret`) is therefore replaced on the next run; change it in the vault instead.
 
 The entry holds the variable's name, not `"{{ vault_chat_smtp_password }}"`. Ansible prints a whole entry when a check on it fails, and a name in it shows nothing. The value is read only by the task that writes it, which prints nothing about it, even with `-vvv`. The run stops before anything else reads the projects if a variable is missing, empty, or written as `"{{ … }}"` by mistake, naming the project and the secret but not what `var` holds ([the check](tasks/secret_vars.yml#L2 "§doc projects.secret-vars")).
+
+### Configuration files from the host
+
+A service's configuration can come from the deployment rather than from the project's repository: a file the playbook writes from your settings (Prometheus' targets, an application's settings for this host). The entry lists them per service, with the directory where the service reads them ([the setting](../common/defaults/main/projects.yml#L8 "§doc projects.projects-setting")):
+
+```yaml
+projects:
+  - name: metrics
+    configs:
+      - service: prometheus
+        mount: /etc/prometheus          # replaces the project's own files there
+        files:
+          prometheus.yml:
+            src: metrics/prometheus.yml.j2            # a template in the deployment directory
+            check: [promtool, check, config, --syntax-only, /check/file]
+          rules/node.yml:
+            content: "{{ my_node_rules }}"            # or the text itself
+            check: [promtool, check, rules, /check/file]
+        on_change: reload               # reload (SIGHUP), restart (the default) or none
+```
+
+The host writes them to a directory of the account's home that only root can change, and mounts it read-only where the Compose file mounts its own files, so the same Compose file still runs elsewhere with the repository's. Each file with a `check` is checked before it replaces the one the service reads: the command runs in the service's own verified image, as the project's account, with no network and no capabilities, on the new file mounted at `/check/file` ([the check](files/projectctl.py#L2150 "§doc projects.config-check")). A file that fails never reaches the service, and the run stops with the checker's message, so a typo in a rule file cannot take Prometheus down. A file that passes is renamed into place, so the service never reads half of one; the service is then reloaded or restarted ([applied](tasks/services.yml#L187 "§doc projects.configs-apply")).
+
+A whole directory is mounted, not single files: a file renamed into a mounted directory shows at once, while a single-file mount (what Compose's own `configs:` are, outside Swarm) keeps showing the old file until the container is recreated. Keep passwords out of these files: the playbook prints an entry, its files' text included, when a check on it fails, so give the service its passwords as [secrets from the vault](#secrets-from-the-vault).
+
+**In the code:** [what is checked](tasks/validate.yml#L212 "§doc projects.configs-check"), [the files written](tasks/configs.yml#L2 "§doc projects.configs"), [each checked, then put in place](tasks/configs.yml#L85 "§doc projects.configs-write").
+
+### Links between projects
+
+A project can reach another project's port on this host, such as a dashboard reading a database or Prometheus, without either one opening it to anything else:
+
+```yaml
+projects:
+  - name: metrics                       # publishes "127.0.0.1:9090:9090"
+  - name: dashboard
+    connects_to:
+      - { project: metrics, port: 9090 }
+```
+
+The dashboard's services reach it as `http://metrics:9090` (or `host-loopback:9090`), on either engine ([the override](files/projectctl.py#L434 "§doc projects.links")). The provider must publish the port on `127.0.0.1` only; the firewall then lets only the provider's own account, each project linked to it and root connect to it ([the guard](tasks/firewall.yml#L44 "§doc projects.link-guards")), and the linked project's account reaches no other port on the host's loopback. Every service of the project reaches it, and its services still reach each other on their Compose networks as usual: the account's own network connection to the host (pasta on Podman, the daemon's on rootless Docker) maps an address to the host's loopback, and only an account with links gets that mapping ([pasta's mapping](tasks/accounts.yml#L320 "§doc projects.links-pasta"), [checked against the Compose files](tasks/inspect.yml#L207 "§doc projects.links-model")). The connection then leaves as the project's account, which is what the firewall checks.
+
+A port that is not linked is refused: a service that cannot reach another may simply be missing from `connects_to`. A change to a project's links restarts it, since only new containers get the new address.
 
 ### Project-admins
 
@@ -385,7 +428,7 @@ To take a project off for a while and keep its data, set `keep_data_on_removal: 
 projects_purge_kept_data: [chat]
 ```
 
-Kept data belongs to its engine: a project added back after `container_platform` changed is refused, since it would start on empty volumes ([the check](tasks/validate.yml#L212 "§doc projects.keep-data-check")).
+Kept data belongs to its engine: a project added back after `container_platform` changed is refused, since it would start on empty volumes ([the check](tasks/validate.yml#L316 "§doc projects.keep-data-check")).
 
 ### Changing a host's engine
 
@@ -402,8 +445,8 @@ Docker's packages stay installed after a move to Podman, with the root daemon ma
 ## Where it lives in the code
 
 - **Settings you change:** [`projects`, the same on every runtime](../common/defaults/main/projects.yml#L8 "§doc projects.projects-setting") and [`container_platform`](../common/defaults/main/host.yml#L16 "§doc projects.platform-setting"); [the project settings](defaults/main.yml#L10 "§doc projects.settings").
-- **The tasks:** [settings checked](tasks/validate.yml#L2 "§doc projects.validate") · [Compose files checked](tasks/inspect.yml#L2 "§doc projects.inspect") · [the accounts](tasks/accounts.yml#L2 "§doc projects.accounts") · [SELinux labels](tasks/selinux.yml#L2 "§doc projects.selinux") · [locked Compose files](tasks/lock.yml#L2 "§doc projects.lock") · [ID ranges](tasks/accounts.yml#L216 "§doc projects.subids") · [private homes](tasks/accounts.yml#L81 "§doc projects.homes") · [short names](tasks/install.yml#L200 "§doc projects.short-names") · [Docker CE, and no root daemon](tasks/install.yml#L11 "§doc projects.docker-engine") · [each account's dockerd](tasks/dockerd.yml#L2 "§doc projects.dockerd") · [firewall data](tasks/firewall.yml#L2 "§doc projects.firewall") · [the update timer](tasks/services.yml#L36 "§doc projects.update-timer") · [removing a project](tasks/remove.yml#L2 "§doc projects.remove")
-- **projectctl** (`files/projectctl.py`): [overview](files/projectctl.py#L5 "§doc projects.helper") · [the override](files/projectctl.py#L378 "§doc projects.override") · [image supply](files/projectctl.py#L434 "§doc projects.image-supply") · [the ID check](files/projectctl.py#L447 "§doc projects.hand-over") · [what cleanup keeps](files/projectctl.py#L1728 "§doc projects.cleanup") · [updates and rollback](files/projectctl.py#L1769 "§doc projects.update"); [the log helper](files/project-logs.py#L5 "§doc projects.logs"); [host-wide Podman settings](templates/containers-hardening.conf.j2#L3 "§doc projects.containers-conf"); [a rootless dockerd's unit](templates/dockerd-user.service.j2#L8 "§doc projects.dockerd-unit")
+- **The tasks:** [settings checked](tasks/validate.yml#L2 "§doc projects.validate") · [Compose files checked](tasks/inspect.yml#L2 "§doc projects.inspect") · [the accounts](tasks/accounts.yml#L2 "§doc projects.accounts") · [SELinux labels](tasks/selinux.yml#L2 "§doc projects.selinux") · [locked Compose files](tasks/lock.yml#L2 "§doc projects.lock") · [ID ranges](tasks/accounts.yml#L235 "§doc projects.subids") · [private homes](tasks/accounts.yml#L82 "§doc projects.homes") · [short names](tasks/install.yml#L200 "§doc projects.short-names") · [Docker CE, and no root daemon](tasks/install.yml#L11 "§doc projects.docker-engine") · [each account's dockerd](tasks/dockerd.yml#L2 "§doc projects.dockerd") · [firewall data](tasks/firewall.yml#L2 "§doc projects.firewall") · [configuration files](tasks/configs.yml#L2 "§doc projects.configs") · [the update timer](tasks/services.yml#L36 "§doc projects.update-timer") · [removing a project](tasks/remove.yml#L2 "§doc projects.remove")
+- **projectctl** (`files/projectctl.py`): [overview](files/projectctl.py#L5 "§doc projects.helper") · [the override](files/projectctl.py#L400 "§doc projects.override") · [image supply](files/projectctl.py#L481 "§doc projects.image-supply") · [the ID check](files/projectctl.py#L494 "§doc projects.hand-over") · [what cleanup keeps](files/projectctl.py#L1775 "§doc projects.cleanup") · [updates and rollback](files/projectctl.py#L1816 "§doc projects.update"); [the log helper](files/project-logs.py#L5 "§doc projects.logs"); [host-wide Podman settings](templates/containers-hardening.conf.j2#L3 "§doc projects.containers-conf"); [a rootless dockerd's unit](templates/dockerd-user.service.j2#L8 "§doc projects.dockerd-unit")
 - **Elsewhere:** [the firewall rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules") (firewall role), [project-admins' sudo](../users/templates/sudoers_admins.j2#L138 "§doc users.sudo-projects") (users role), [the projects' audit rules](../auditd/templates/audit.rules.j2#L548 "§doc auditd.rules-projects") (auditd role).
 
 | Distribution | Podman | docker-compose (Podman) | Docker (with Compose) |
@@ -424,7 +467,7 @@ Containers start with **crun** on Debian, Ubuntu and Rocky, on either engine: ea
 - **`no-new-privileges` breaks images that need setuid tools** (ping, sudo, mount); `containers_no_new_privileges_enabled: false` turns it off for every project.
 - **Updates use `projectctl`, not Podman's own auto-update**, whose rollback on Debian 13's Podman leaves a failed service down.
 - **The monitoring server keeps a root Docker daemon** for its own stack ([monitoring_server](../monitoring_server/README.md)); its projects, if any, still run rootless.
-- **A deleted project loses its volumes** with its account; export them first.
+- **A deleted project loses its volumes** with its account, unless its entry has `keep_data_on_removal: true`; export them first.
 
 ## Going further
 

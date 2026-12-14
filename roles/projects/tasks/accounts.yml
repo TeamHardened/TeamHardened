@@ -15,7 +15,8 @@
       {%- set out = [{'name': projects_pull_account, 'project': '', 'kind': 'pull'}] -%}
       {%- for p in projects_running -%}
         {%- set _ = out.append({'name': p.account, 'project': p.name, 'kind': 'project',
-                                'host_loopback': p.host_loopback, 'egress_dns': p.egress_dns}) -%}
+                                'host_loopback': p.host_loopback, 'egress_dns': p.egress_dns,
+                                'links': p.connects_to | length > 0}) -%}
         {%- if p.build_account -%}
           {%- set _ = out.append({'name': p.build_account, 'project': p.name, 'kind': 'build'}) -%}
         {%- endif -%}
@@ -213,6 +214,24 @@
     mode: "0644"
     validate: "python3 -c \"import json; json.load(open('%s'))\""
 
+# A project whose links (connects_to) or configuration mounts (configs)
+# changed gets a new network or new mounts, which only a recreated container
+# has: it restarts (services.yml). A new project simply starts.
+- name: Note the projects whose links or configuration mounts changed
+  ansible.builtin.set_fact:
+    projects_override_changed: >-
+      {%- set old = (_projects_current_config.content | b64decode | from_json).projects | default({})
+                    if _projects_current_config.content is defined else {} -%}
+      {%- set out = [] -%}
+      {%- for p in projects_running if p.name in old -%}
+        {%- if (old[p.name].links | default([])) != (p.connects_to | map('dict2items')
+                 | map('selectattr', 'key', 'in', ['project', 'port']) | map('items2dict') | list)
+               or (old[p.name].configs | default([])) != p.config_mounts -%}
+          {%- set _ = out.append(p.name) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+
 # §doc projects.subids — Subordinate ID ranges
 # Ranges come from a high-water mark that only grows (projectctl
 # subid-ensure), above everything useradd hands out automatically, so two
@@ -294,6 +313,61 @@
   register: _projects_docker_leftovers
   changed_when: _projects_docker_leftovers.stdout | length > 0
   loop: "{{ projects_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: container_platform == 'podman'
+
+# §doc projects.links-pasta — The host's loopback for a linked project (Podman)
+# A project with links (connects_to) reaches the host's 127.0.0.1 from its
+# Compose networks: the account's pasta, which connects those networks to
+# the host, maps projects_podman_host_loopback to the host's loopback
+# (--map-host-loopback). The connection then leaves pasta as this account,
+# so the firewall admits it only to the ports this project links to
+# (firewall.yml), and Compose networks keep working as usual. Podman reads
+# it from the account's own settings (no option exists per container
+# network), when the account's first container starts: a project whose
+# links change restarts (services.yml), which stops all of them first.
+# Accounts without links get no mapping and so no way to the host's
+# loopback.
+- name: Create each linked project account's Podman settings directory (Podman engine)
+  ansible.builtin.file:
+    path: "{{ projects_accounts_home }}/{{ item.0.name }}/{{ item.1 }}"
+    state: directory
+    owner: "{{ item.0.name }}"
+    group: "{{ item.0.name }}"
+    mode: "0700"
+  loop: "{{ projects_accounts | selectattr('links', 'defined') | selectattr('links') | list
+            | product(['.config', '.config/containers', '.config/containers/containers.conf.d']) | list }}"
+  loop_control:
+    label: "{{ item.0.name }}: ~/{{ item.1 }}"
+  when: container_platform == 'podman'
+
+- name: Map the host's loopback for each linked project account (Podman engine)
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (projects role) — do not edit manually.
+      # This project links to other projects' ports on the host's loopback
+      # (connects_to): its containers reach the host's 127.0.0.1 at
+      # {{ projects_podman_host_loopback }}, which its services also know as
+      # host-loopback and as each linked project's name. The firewall lets
+      # this account reach only the linked ports there.
+      [network]
+      pasta_options = ["--map-host-loopback", "{{ projects_podman_host_loopback }}"]
+    dest: "{{ projects_accounts_home }}/{{ item.name }}/.config/containers/containers.conf.d/50-links.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ projects_accounts | selectattr('links', 'defined') | selectattr('links') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: container_platform == 'podman'
+
+- name: Remove the host's loopback from project accounts without links (Podman engine)
+  ansible.builtin.file:
+    path: "{{ projects_accounts_home }}/{{ item.name }}/.config/containers/containers.conf.d/50-links.conf"
+    state: absent
+  loop: "{{ projects_accounts | rejectattr('links', 'defined') | list
+            + projects_accounts | selectattr('links', 'defined') | rejectattr('links') | list }}"
   loop_control:
     label: "{{ item.name }}"
   when: container_platform == 'podman'

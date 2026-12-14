@@ -169,7 +169,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > With a `dns_provider`, every container asks the host's resolver, which sends the lookups on over TLS ([dns role](../dns/README.md#on-your-runtime)). The firewall makes that the only way: a container asking any other DNS server, an image's own or the provider's in plain text, gets no answer, and the refusal is logged and alerted, always, whatever `firewall_egress_enabled` says. A project account may send DNS only to the host, over loopback. Root Docker's containers and Kubernetes pods arrive on container interfaces ([`dns_container_interfaces`](../common/defaults/main/dns.yml#L58 "§doc dns.container-settings")): a block in `before.rules` accepts their DNS to the host's address, and an nftables table of its own, `container_dns_guard`, refuses DNS they would forward anywhere else. Its own table because Docker and the Kubernetes network plugins accept container traffic in their own rules before UFW's; this one runs first ([the guard](templates/container-dns-guard.nft.j2#L4 "§doc firewall.container-dns-guard")).
 >
-> **In the code:** [the tasks](tasks/container_dns.yml#L2 "§doc firewall.container-dns"), [the per-account rule](templates/ufw-owner-rules.j2#L122 "§doc firewall.container-dns-accounts").
+> **In the code:** [the tasks](tasks/container_dns.yml#L2 "§doc firewall.container-dns"), [the per-account rule](templates/ufw-owner-rules.j2#L123 "§doc firewall.container-dns-accounts").
 
 </details>
 

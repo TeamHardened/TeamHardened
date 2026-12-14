@@ -1,0 +1,189 @@
+---
+# §doc projects.configs — Configuration files from the host
+# =============================================================================
+# projects role — configuration files the host writes for a project's
+# services (a projects entry's configs:)
+#
+# Each service's files live in one root-owned directory in its account's
+# home (project-configs/<service>/), mounted read-only where the service
+# reads them (projectctl's override). Files are 0644 and directories 0755:
+# the service's own user inside the container (a subordinate ID) reads them,
+# and neither it nor the container's root can change them. The account owns
+# its home, so it could swap the whole directory, but an account can already
+# run its own containers as it likes: the files are protected from the
+# containers, not from the account.
+#
+# A file with a check is checked before it replaces the live one (Ansible's
+# validate: runs `projectctl check` on the new copy, in the service's
+# verified image, with no network). A file that fails never reaches the
+# running service, and the run stops there. A file that passes is renamed
+# over the old one, so the service never reads half a file, and the mounted
+# directory shows it at once. The service is then reloaded or restarted
+# (on_change, services.yml).
+#
+# After the firewall rules (a project not started yet has its images
+# fetched for the check, by ct-pull), before the projects start.
+# =============================================================================
+
+- name: List the configuration files of each project
+  ansible.builtin.set_fact:
+    _projects_config_files: >-
+      {%- set out = [] -%}
+      {%- for p in projects_running -%}
+        {%- for c in p.configs -%}
+          {%- for path, f in c.files.items() -%}
+            {%- set _ = out.append({'project': p.name, 'service': c.service,
+                                    'path': path,
+                                    'dest': projects_accounts_home ~ '/' ~ p.account ~ '/'
+                                            ~ projects_configs_subdir ~ '/' ~ c.service ~ '/' ~ path,
+                                    'content': f.content | default(none),
+                                    'src': f.src | default(none),
+                                    'check': f.check | default([])}) -%}
+          {%- endfor -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+    _projects_config_dirs: >-
+      {%- set out = [] -%}
+      {%- for p in projects_running if p.configs | length > 0 -%}
+        {%- set root = projects_accounts_home ~ '/' ~ p.account ~ '/' ~ projects_configs_subdir -%}
+        {%- set _ = out.append(root) -%}
+        {%- for c in p.configs -%}
+          {%- set _ = out.append(root ~ '/' ~ c.service) -%}
+          {%- for path in c.files -%}
+            {%- set parts = path.split('/')[:-1] -%}
+            {%- for i in range(parts | length) -%}
+              {%- set _ = out.append(root ~ '/' ~ c.service ~ '/' ~ (parts[:i + 1] | join('/'))) -%}
+            {%- endfor -%}
+          {%- endfor -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ out | unique }}
+
+- name: Create the configuration directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ _projects_config_dirs }}"
+
+# On an SELinux host the files must carry the containers' label (selinux.yml
+# adds the rule), before the check reads its copy there.
+- name: Label the configuration directories for containers (SELinux)
+  ansible.builtin.command:
+    argv: "{{ ['restorecon', '-R', '-v'] + _roots }}"
+  vars:
+    _roots: "{{ _projects_config_dirs | select('match', '.*/' ~ projects_configs_subdir ~ '$') | list }}"
+  register: _projects_configs_label
+  changed_when: _projects_configs_label.stdout is search('^Relabeled ', multiline=true)
+  when:
+    - ansible_facts.selinux.status | default('disabled') == 'enabled'
+    - _roots | length > 0
+
+# §doc projects.configs-write — Each file checked, then put in place
+- name: Write each configuration file given as text
+  ansible.builtin.copy:
+    dest: "{{ item.dest }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "{{ _check if item.check | length > 0 else omit }}"
+  vars:
+    _check: >-
+      {{ ([projects_helper, 'check', item.project, item.service, '%s', '--'] + item.check)
+         | map('quote') | join(' ') }}
+  loop: "{{ _projects_config_files | rejectattr('content', 'none') | list }}"
+  loop_control:
+    label: "{{ item.project }}/{{ item.service }}: {{ item.path }}"
+  register: _projects_configs_text
+
+- name: Write each configuration file rendered from a template in the deployment
+  ansible.builtin.template:
+    src: "{{ inventory_dir }}/{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "{{ _check if item.check | length > 0 else omit }}"
+  vars:
+    _check: >-
+      {{ ([projects_helper, 'check', item.project, item.service, '%s', '--'] + item.check)
+         | map('quote') | join(' ') }}
+  loop: "{{ _projects_config_files | rejectattr('src', 'none') | list }}"
+  loop_control:
+    label: "{{ item.project }}/{{ item.service }}: {{ item.path }}"
+  register: _projects_configs_templated
+
+# Files and services no longer listed go, so the directory holds exactly
+# what configs lists.
+- name: Find the configuration files of each project
+  ansible.builtin.find:
+    paths: "{{ projects_accounts_home }}/{{ item.account }}/{{ projects_configs_subdir }}"
+    recurse: true
+    file_type: any
+    hidden: true
+  register: _projects_configs_found
+  loop: "{{ projects_running | selectattr('configs') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Remove the configuration files of projects that have none
+  ansible.builtin.file:
+    path: "{{ projects_accounts_home }}/{{ item.account }}/{{ projects_configs_subdir }}"
+    state: absent
+  loop: "{{ projects_running | rejectattr('configs') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Remove configuration files no longer listed
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: >-
+    {%- set keep = _projects_config_files | map(attribute='dest') | list + _projects_config_dirs -%}
+    {%- set out = [] -%}
+    {%- for r in _projects_configs_found.results -%}
+      {%- for f in r.files | default([]) | sort(attribute='path') if f.path not in keep -%}
+        {%- set _ = out.append({'project': r.item.name,
+                                'service': f.path.split('/' ~ projects_configs_subdir ~ '/')[1].split('/')[0],
+                                'path': f.path}) -%}
+      {%- endfor -%}
+    {%- endfor -%}
+    {{ out }}
+  loop_control:
+    label: "{{ item.path }}"
+  register: _projects_configs_pruned
+
+- name: Label the new configuration files for containers (SELinux)
+  ansible.builtin.command:
+    argv: "{{ ['restorecon', '-R', '-v'] + _roots }}"
+  vars:
+    _roots: "{{ _projects_config_dirs | select('match', '.*/' ~ projects_configs_subdir ~ '$') | list }}"
+  register: _projects_configs_relabel
+  changed_when: _projects_configs_relabel.stdout is search('^Relabeled ', multiline=true)
+  when:
+    - ansible_facts.selinux.status | default('disabled') == 'enabled'
+    - _roots | length > 0
+
+# A service whose files changed is reloaded or restarted once the projects
+# run (services.yml); a project whose mounts changed restarts as a whole
+# (projects_override_changed, accounts.yml).
+- name: Note the services whose configuration files changed
+  ansible.builtin.set_fact:
+    projects_configs_changed: >-
+      {%- set out = [] -%}
+      {%- for r in (_projects_configs_text.results | default([]) + _projects_configs_templated.results | default([])
+                    + _projects_configs_pruned.results | default([])) | select('changed') -%}
+        {%- set _ = out.append({'project': r.item.project, 'service': r.item.service}) -%}
+      {%- endfor -%}
+      {%- set res = [] -%}
+      {%- for c in out | unique -%}
+        {%- set p = projects_running | selectattr('name', 'equalto', c.project) | first -%}
+        {%- for conf in p.configs | selectattr('service', 'equalto', c.service) -%}
+          {%- set _ = res.append(c | combine({'on_change': conf.on_change | default('restart')})) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ res }}

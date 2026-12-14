@@ -164,6 +164,49 @@
           - "'no-marker-webtest: absent' in secrets_run.stdout"
         fail_msg: "{{ secrets_run.stdout }}"
 
+    # ---- configuration files from the host (F1), links (F2) ------------------
+    - name: Read webtest's configuration files and second's link
+      ansible.builtin.shell: |
+        d=/var/lib/project-accounts/ct-webtest/project-configs
+        printf 'files: %s\n' "$(cd $d && stat -c '%n %U %a' . web web/index.html web/sub web/sub/note.txt | tr '\n' ' ')"
+        printf 'leftovers: %s\n' "$(ls -A $d | grep -c '^\.check-')"
+        printf 'note-in: %s\n' "$(molecule-as ct-webtest docker exec webtest-web-1 cat /www/sub/note.txt)"
+        printf 'in-container: %s\n' "$(molecule-as ct-webtest docker exec webtest-web-1 sh -c 'echo x > /www/x' 2>/dev/null && echo writable || echo read-only)"
+        printf 'checked: %s\n' "$(grep -c 'webtest/web: a configuration file checked with grep: passed' /var/log/project-updates.log)"
+        printf 'nothing\n' > /root/bad.html
+        printf 'bad-check: %s\n' "$(/usr/local/sbin/projectctl check webtest web /root/bad.html -- grep -q webtest /check/file >/dev/null 2>&1 && echo passed || echo refused)"
+        w() { molecule-as ct-second docker exec second-probe-1 wget -q -T 5 -O - "$1" 2>/dev/null || echo blocked; }
+        printf 'link-name: %s\n' "$(w http://webtest:20003/)"
+        printf 'link-host-loopback: %s\n' "$(w http://host-loopback:20003/)"
+        s=$(date +%s); printf 'link-unlinked: %s\n' "$(w http://host-loopback:20001/)"
+        printf 'refused-after: %ss\n' "$(( $(date +%s) - s ))"
+        printf 'peer-by-name: %s\n' "$(molecule-as ct-second docker exec second-probe-1 wget -q -T 5 -O - http://peer:8080/hostname >/dev/null 2>&1 && echo reached || echo FAIL)"
+        printf 'account-direct: %s\n' "$(molecule-as ct-second curl -s -m 5 http://127.0.0.1:20003/ || echo blocked)"
+        printf 'other-account: %s\n' "$(molecule-as ct-pull curl -s -m 5 http://127.0.0.1:20003/ || echo blocked)"
+      register: f1f2
+      changed_when: false
+
+    - name: Assert the files are root's, checked and read-only, and the link admits second alone
+      ansible.builtin.assert:
+        that:
+          - "'files: . root 755 web root 755 web/index.html root 644 web/sub root 755 web/sub/note.txt root 644' in f1f2.stdout"
+          - "'leftovers: 0' in f1f2.stdout"
+          - "'note-in: note-one' in f1f2.stdout"
+          - "'in-container: read-only' in f1f2.stdout"
+          - "'checked: 0' not in f1f2.stdout"
+          - "'bad-check: refused' in f1f2.stdout"
+          - "'link-name: webtest-ok' in f1f2.stdout"
+          - "'link-host-loopback: webtest-ok' in f1f2.stdout"
+          - "'link-unlinked: blocked' in f1f2.stdout"
+          - "'peer-by-name: reached' in f1f2.stdout"
+          - "'account-direct: webtest-ok' in f1f2.stdout"
+          - "'other-account: blocked' in f1f2.stdout"
+        fail_msg: "{{ f1f2.stdout }}"
+
+    - name: Show how the links behaved
+      ansible.builtin.debug:
+        msg: "{{ f1f2.stdout_lines }}"
+
     # ---- image hand-off -------------------------------------------------------
     - name: Read the recorded and the loaded image IDs
       ansible.builtin.shell: |

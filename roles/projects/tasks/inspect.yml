@@ -50,13 +50,18 @@
   loop_control:
     label: "{{ item.item.name }}"
 
+# host_loopback: the only loopback ports (and DNS) the project's account may
+# reach (firewall.yml). Set for the WAF (its upstreams) and for a project
+# with links: its linked ports, and its own ports published on loopback, as
+# the WAF upstream guards admit a project's own account to its port.
 - name: Summarise each project's services
   ansible.builtin.set_fact:
     projects_running: >-
       {%- set out = [] -%}
       {%- for r in _projects_compose_models.results -%}
         {%- set m = r.stdout | from_json -%}
-        {%- set ns = namespace(build=false, low=[], host=[], sock=[], published=[], loopback=[]) -%}
+        {%- set ns = namespace(build=false, low=[], host=[], sock=[], published=[], loopback=[],
+                               services=[]) -%}
         {#- BunkerWeb's own services (its documentation's examples include
             them) are ignored on this host, which runs its own WAF (the
             internal project bunkerweb, which runs those images): never
@@ -64,6 +69,7 @@
         {%- for svc, s in (m.services | default({})).items()
               if r.item.name == 'bunkerweb'
               or not (s.image | default('') | string) is search('(^|/)bunkerity/bunkerweb(-[a-z-]+)?([:@]|$)') -%}
+          {%- set ns.services = ns.services + [svc] -%}
           {%- if s.build is defined -%}{%- set ns.build = true -%}{%- endif -%}
           {%- if s.network_mode | default('') == 'host' -%}{%- set ns.host = ns.host + [svc] -%}{%- endif -%}
           {%- for v in s.volumes | default([]) -%}
@@ -107,7 +113,16 @@
           'loopback_published': ns.loopback,
           'waf': r.item.waf | default({}),
           'waf_upstreams': r.item.waf_upstreams | default([]),
-          'host_loopback': r.item.host_loopback | default([]),
+          'services': ns.services,
+          'configs': r.item.configs | default([]),
+          'config_mounts': r.item.configs | default([]) | map('dict2items')
+                           | map('selectattr', 'key', 'in', ['service', 'mount']) | map('items2dict') | list,
+          'connects_to': r.item.connects_to | default([]),
+          'host_loopback': (r.item.host_loopback | default([])
+                            + (r.item.connects_to | default([]) | map(attribute='port') | map('int') | list)
+                            + ((ns.loopback | select('match', '^[0-9]+/tcp$') | map('regex_replace', '/tcp$', '')
+                                | map('int') | list) if r.item.connects_to | default([]) | length > 0 else []))
+                           | unique | list,
           'egress_dns': r.item.egress_dns | default(true) | bool,
           'secrets': (r.item.secrets | default([]) | select('string') | list)
                      + (r.item.secrets | default([]) | select('mapping') | map(attribute='name') | list),
@@ -188,6 +203,41 @@
   loop: "{{ projects_running | selectattr('waf.upstream_port', 'defined') | list }}"
   loop_control:
     label: "{{ item.name }}"
+
+# §doc projects.links-model — Links checked against the Compose files
+# A linked port is reached on the host's 127.0.0.1, guarded so that only
+# the projects linked to it get in (firewall.yml). Published on any other
+# address as well, it would be reachable without the guard.
+- name: Require each linked port to be published on loopback only
+  ansible.builtin.assert:
+    that:
+      - _provider | length > 0
+      - (item.1.port | string ~ '/tcp') in _provider.loopback_published
+      - (_provider.published | select('equalto', item.1.port | string ~ '/tcp') | list | length)
+        == (_provider.loopback_published | select('equalto', item.1.port | string ~ '/tcp') | list | length)
+    fail_msg: >-
+      Project '{{ item.0.name }}' connects to port {{ item.1.port }} of
+      project '{{ item.1.project }}', so that project's Compose file must
+      publish it on loopback only, e.g. "127.0.0.1:{{ item.1.port }}:<container
+      port>", and on no other address, where it would be reachable by anyone
+      the link does not admit.
+    quiet: true
+  vars:
+    _provider: "{{ projects_running | selectattr('name', 'equalto', item.1.project) | first | default({}) }}"
+  loop: "{{ projects_running | subelements('connects_to') }}"
+  loop_control:
+    label: "{{ item.0.name }} → {{ item.1.project }}:{{ item.1.port }}"
+
+- name: Require each configuration to name a service of its project
+  ansible.builtin.assert:
+    that: item.1.service in item.0.services
+    fail_msg: >-
+      Project '{{ item.0.name }}' has configs for service '{{ item.1.service }}',
+      which its Compose files do not have ({{ item.0.services | join(', ') }}).
+    quiet: true
+  loop: "{{ projects_running | subelements('configs') }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1.service }}"
 
 - name: Warn when a redirected public port has no matching published port
   ansible.builtin.debug:

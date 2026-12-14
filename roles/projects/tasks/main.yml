@@ -60,6 +60,11 @@
 - name: Apply per-account egress rules and the low-port redirect
   ansible.builtin.include_tasks: firewall.yml
 
+# After the firewall rules (the check of a project not started yet fetches
+# its images through ct-pull), before the projects start.
+- name: Write the configuration files from the host, each checked first
+  ansible.builtin.include_tasks: configs.yml
+
 - name: Deploy the project services, update and cleanup timers
   ansible.builtin.include_tasks: services.yml
 

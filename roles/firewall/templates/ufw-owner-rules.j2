@@ -96,7 +96,8 @@ COMMIT
 # upstreams ({{ a.loopback_only | join(', ') }}, accepted by the guards above when guarded) and
 # DNS (the resolver may listen on loopback). Such an account's containers
 # can be forwarded to ANY loopback port (rootless Docker maps the whole of
-# the host's loopback to its gateway address), where services listen that
+# the host's loopback to its gateway address, and a linked Podman project's
+# pasta to its host-loopback address), where services listen that
 # trust their callers to be local: CrowdSec's API, projects' loopback-only
 # ports. Everything else on loopback, and on the host's own addresses
 # (also routed over lo), is logged and refused.

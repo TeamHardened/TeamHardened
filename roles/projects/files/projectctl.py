@@ -37,6 +37,13 @@
 #                                       as the project's account (the
 #                                       playbook completes a sample's setup
 #                                       with it, e.g. WordPress's installer)
+#   projectctl check <project> <service> <file> -- <command...>
+#                                       check a configuration file in the
+#                                       service's verified image, before the
+#                                       playbook puts it in place
+#   projectctl signal <project> <service> HUP|USR1|USR2
+#   projectctl restart <project> <service>
+#                                       apply a changed configuration file
 #
 # Python standard library only, -I (isolated mode): no user site-packages or
 # environment variables can change which modules this root program loads.
@@ -84,6 +91,14 @@ LOG_FILE = S["log_file"]
 ENGINE = S.get("engine", "podman")             # podman | docker
 ENGINE_CLI = S.get("engine_cli", "/usr/bin/podman")
 ENGINE_SOCKET = S.get("engine_socket", "podman/podman.sock")  # under /run/user/<uid>
+
+
+# Where a project's services reach the host's 127.0.0.1 (links between
+# projects, connects_to): on Podman the address the account's pasta maps to
+# the host's loopback (--map-host-loopback, in the account's own Podman
+# settings); on rootless Docker RootlessKit's gateway, which the account's
+# daemon maps to the host's loopback.
+HOST_LOOPBACK = {"podman": S.get("podman_host_loopback", "169.254.1.3"), "docker": "10.0.2.2"}
 
 
 class Failure(Exception):
@@ -272,6 +287,13 @@ def override_file(name):
     return os.path.join(OVERRIDE_DIR, name + ".json")
 
 
+def configs_dir(name, svc=None):
+    """The project's configuration files from the host (configs.yml): one
+    root-owned directory per service, in the account's home."""
+    root = os.path.join(pwd.getpwnam(project(name)["account"]).pw_dir, S["configs_subdir"])
+    return os.path.join(root, svc) if svc else root
+
+
 def compose(name, *args, with_override=True, check=True, timeout=1800):
     p = project(name)
     argv = [S["compose_bin"], "-p", name]
@@ -399,6 +421,31 @@ def write_override(name, images, services, cfg):
             # Compose file already sets it: Compose merges security_opt lists
             # and rejects a duplicate entry (found in testing).
             entry["security_opt"] = ["no-new-privileges:true"]
+        # Configuration files from the host (configs): their directory,
+        # read-only, at the path the project's own files mount theirs
+        # (Compose merges volumes by target, so this one replaces it). A
+        # directory, not single files: a file renamed into place shows
+        # through a mounted directory at once, but not through a single-file
+        # mount, which keeps the old file until the container is recreated.
+        vols = [{"type": "bind", "source": configs_dir(name, svc), "target": c["mount"], "read_only": True}
+                for c in project(name).get("configs") or [] if c["service"] == svc]
+        if vols:
+            entry["volumes"] = vols
+        # §doc projects.links — Links between projects on loopback
+        # Links (connects_to): each linked project's name, and host-loopback,
+        # resolve to where the host's loopback is reached, so a configuration
+        # says http://<project>:<port> on either engine, from every service
+        # on the project's own networks. The account's pasta (Podman) or
+        # RootlessKit (Docker) makes the connection on the host, as this
+        # account, which the provider's firewall guard admits. Not for a
+        # service that shares another's network (service:, container:) or
+        # has none: the engines refuse host entries there.
+        links = project(name).get("links") or []
+        mode = str(cfg.get("services", {}).get(svc, {}).get("network_mode") or "")
+        if links and mode.split(":")[0] in ("", "bridge", "pasta", "slirp4netns"):
+            addr = HOST_LOOPBACK[ENGINE]
+            entry["extra_hosts"] = ["%s:%s" % (h, addr)
+                                    for h in ["host-loopback"] + sorted({str(lk["project"]) for lk in links})]
         out["services"][svc] = entry
     dropped = cfg.get("x-dropped-deps", {})
 
@@ -2100,6 +2147,73 @@ def cmd_exec(name, svc, argv):
     sys.exit(res.returncode)
 
 
+# §doc projects.config-check — A configuration file checked in its service's image
+def cmd_check(name, svc, path, argv):
+    """Run `argv` (a checker such as promtool) in the service's verified
+    image, as the project's account, against a copy of `path` mounted
+    read-only at /check/file; exit with its status. Without a network,
+    with a read-only root and no capabilities: the checker reads the file
+    and nothing else. The playbook writes a file only once this passes.
+
+    A project not started yet has no image in its account: the images it
+    would fetch at its first start are fetched now (pulled by ct-pull,
+    built, handed over and their IDs checked, as always)."""
+    acct = project(name)["account"]
+    st = load_state(name)
+    image = st["current"].get(svc)
+    if not image or image_id(acct, image) != bare(image):
+        with locked():
+            st = load_state(name)
+            cfg, images, sources = supply(name, st)
+            if svc not in images:
+                raise Failure("project %s has no service %s" % (name, svc))
+            if not st["current"]:
+                hand_over_all(name, images, sources, list(images))
+                st["current"] = images
+                save_state(name, st)
+            else:
+                hand_over_all(name, images, sources, [svc])
+            image = images[svc]
+    stage = tempfile.mkdtemp(prefix=".check-", dir=configs_dir(name))
+    try:
+        os.chmod(stage, 0o755)
+        copy = os.path.join(stage, "file")
+        shutil.copyfile(path, copy)
+        os.chmod(copy, 0o644)
+        res = engine(acct, "run", "--rm", "--pull", "never", "--network", "none", "--read-only",
+                     "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                     "--entrypoint", argv[0], "-v", "%s:/check/file:ro" % copy,
+                     id_ref(image), *argv[1:], check=False, timeout=300)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    log("%s/%s: a configuration file checked with %s: %s"
+        % (name, svc, os.path.basename(argv[0]), "passed" if res.returncode == 0 else "FAILED"))
+    sys.stdout.write(res.stdout or "")
+    sys.stderr.write(res.stderr or "")
+    sys.exit(res.returncode)
+
+
+def cmd_signal(name, svc, sig):
+    """Send a running service a signal (HUP: reload its configuration)."""
+    if sig not in ("HUP", "USR1", "USR2"):
+        raise SystemExit("signal: HUP, USR1 or USR2")
+    res = compose(name, "kill", "-s", sig, svc, check=False)
+    if res.returncode != 0:
+        raise Failure("could not signal %s of %s: %s" % (svc, name, (res.stderr or "").strip()[-200:]))
+    log("%s: sent %s to %s" % (name, sig, svc))
+
+
+def cmd_restart(name, svc):
+    """Restart a running service and wait until it is healthy."""
+    with locked():
+        res = compose(name, "restart", svc, check=False)
+        if res.returncode != 0:
+            raise Failure("could not restart %s of %s: %s" % (svc, name, (res.stderr or "").strip()[-200:]))
+        if not wait_healthy(name, svc, project(name)["rollback_wait_seconds"]):
+            raise Failure("%s of %s is not healthy after its restart" % (svc, name))
+    log("%s: restarted %s" % (name, svc))
+
+
 def main(argv):
     if os.geteuid() != 0:
         raise SystemExit("projectctl must run as root")
@@ -2119,9 +2233,17 @@ def main(argv):
         cmd_gc()
     elif cmd == "exec" and len(args) >= 3:
         cmd_exec(args[0], args[1], args[2:])
+    elif cmd == "check" and len(args) >= 5 and args[3] == "--":
+        cmd_check(args[0], args[1], args[2], args[4:])
+    elif cmd == "signal" and len(args) == 3:
+        cmd_signal(*args)
+    elif cmd == "restart" and len(args) == 2:
+        cmd_restart(*args)
     else:
         raise SystemExit("usage: projectctl {start NAME|stop NAME|update [NAME...]|gc"
-                         "|subid-ensure ACCOUNT|exec NAME SERVICE COMMAND...}")
+                         "|subid-ensure ACCOUNT|exec NAME SERVICE COMMAND..."
+                         "|check NAME SERVICE FILE -- COMMAND...|signal NAME SERVICE SIG"
+                         "|restart NAME SERVICE}")
 
 
 if __name__ == "__main__":

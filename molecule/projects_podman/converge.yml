@@ -111,6 +111,17 @@
       update_enabled: true
       rollback_wait_seconds: 40
       project_admins: [padmin]
+      # Configuration files from the host (F1): web's pages, each checked
+      # before it replaces the live one, reloaded when one changes.
+      # side_effect.yml changes the page (webtest_page), then gives probe
+      # files too (probe_config), a new mount that restarts the project.
+      configs: >-
+        {{ [{'service': 'web', 'mount': '/www', 'on_change': 'reload',
+             'files': {'index.html': {'content': webtest_page | default('webtest-ok'),
+                                      'check': ['grep', '-q', 'webtest', '/check/file']},
+                       'sub/note.txt': {'content': 'note-one'}}}]
+           + ([{'service': 'probe', 'mount': '/cfg', 'files': {'extra.conf': {'content': 'extra'}}}]
+              if probe_config | default(false) | bool else []) }}
       # Behind the WAF: public 80/443 belong to BunkerWeb, which proxies
       # webtest.molecule.test to 127.0.0.1:20001.
       waf:
@@ -150,6 +161,9 @@
         - token
         - { name: given, var: molecule_second_given }
       keep_data_on_removal: true
+      # Reaches webtest's second loopback port (F2), as webtest:20003.
+      connects_to:
+        - { project: webtest, port: 20003 }
     # A second site behind the WAF whose Compose file never mentions
     # BunkerWeb: only the inventory's settings below (its template's under
     # them) and the host's defaults apply to it, and webtest's labels never

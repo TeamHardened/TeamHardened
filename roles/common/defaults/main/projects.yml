@@ -121,7 +121,19 @@ projects: []
 #                                      # and its home (volumes, secrets), so adding it back finds
 #                                      # them; projects_purge_kept_data deletes them
 #                                      # (roles/projects/README.md, "Removing a project").
-#   exposed_to_attackers: false        # true for a honeypot: warned when it shares a host
+#   configs:                           # configuration files the host writes, per service,
+#     - service: app                   # mounted read-only at mount (in place of the project's
+#       mount: /etc/app                # own files there), each checked before it is used
+#       files:                         # (roles/projects/README.md, "Configuration files from
+#         app.yml:                     # the host")
+#           content: "{{ app_config }}"            # or src: a template in the deployment directory
+#           check: [app, check-config, /check/file]   # run in the service's own image
+#       on_change: reload              # reload (SIGHUP) | restart (default) | none
+#   connects_to:                       # projects on this host whose 127.0.0.1 ports this one
+#     - { project: db, port: 5432 }    # reaches, as http://db:5432 or host-loopback:5432; the
+#                                      # port admits the projects linked to it alone
+#                                      # (roles/projects/README.md, "Links between projects").
+#   exposed_to_attackers: false       # true for a honeypot: warned when it shares a host
 #   crowdsec: cowrie                   # a honeypot's events feed CrowdSec bans
 #   log_alerts: {mode: immediate, source_field: src_host}   # alerts from its JSON events
 #   build_network: true                # container_platform: podman only — false runs the RUN

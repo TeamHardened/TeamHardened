@@ -140,7 +140,8 @@
     name: "project-{{ item.name }}.service"
     state: >-
       {{ 'restarted' if item.name in (projects_dockerd_restarted | default([]) + projects_samples_changed | default([])
-                                      + projects_secrets_changed | default([]))
+                                      + projects_secrets_changed | default([])
+                                      + projects_override_changed | default([]))
          else 'started' }}
     enabled: true
   loop: "{{ projects_running }}"
@@ -150,8 +151,10 @@
   # Docker engine: a project whose daemon was restarted (its configuration
   # changed, dockerd.yml) lost its containers with it; restarting the unit
   # runs `projectctl start`, which brings them back. A sample project whose
-  # files changed (project_repos.yml) restarts to read them, and one whose
-  # secret from the deployment changed (accounts.yml) to be given it.
+  # files changed (project_repos.yml) restarts to read them, one whose
+  # secret from the deployment changed (accounts.yml) to be given it, and
+  # one whose links or configuration mounts changed (accounts.yml) to get
+  # its new network and mounts.
 
 # `state: started` also accepts a unit that is "activating" — a start still
 # in progress, or a failed start waiting for its automatic retry
@@ -180,6 +183,24 @@
   loop: "{{ _projects_active.results }}"
   loop_control:
     label: "{{ item.item.name }}"
+
+# §doc projects.configs-apply — A changed configuration file applied
+# A service whose configuration files changed (configs.yml) is reloaded
+# (on_change: reload, SIGHUP: Prometheus and Alertmanager re-read theirs) or
+# restarted and waited for until healthy (restart). Not when this run
+# started or restarted its project: it read the new files as it started.
+- name: Reload or restart the services whose configuration files changed
+  ansible.builtin.command:
+    argv: >-
+      {{ [projects_helper, 'signal', item.project, item.service, 'HUP'] if item.on_change == 'reload'
+         else [projects_helper, 'restart', item.project, item.service] }}
+  changed_when: true
+  loop: >-
+    {{ projects_configs_changed | default([]) | rejectattr('on_change', 'equalto', 'none')
+       | rejectattr('project', 'in', _projects_started.results | selectattr('changed')
+                                     | map(attribute='item.name') | list) | list }}
+  loop_control:
+    label: "{{ item.project }}/{{ item.service }}: {{ item.on_change }}"
 
 # A changed WAF setting (a new site, a new upstream) is in the scheduler's
 # environment; `projectctl start` runs `compose up`, which recreates
