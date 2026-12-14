@@ -85,6 +85,7 @@
     src: "/dev/{{ base_storage_plan.vg }}/{{ base_storage_volume.key }}"
     fstype: ext4
     opts: "{{ base_storage_volume.value.options }}"
+    passno: "2" # fsck checks it at boot, after /
     state: mounted
 
 # The new file system's top folder starts as root's, mode 0755: it takes

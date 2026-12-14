@@ -41,8 +41,8 @@ variable "vbox_memory" {
 # Disk size in MB for the build VM.
 variable "vbox_disk_size" {
   type        = number
-  description = "Disk size in MB for the build VM. 51200 = 50 GB."
-  default     = 51200
+  description = "Disk size in MB for the build VM. Unset: 51200 (50 GB), or 65536 (64 GB) with storage_layout: cis."
+  default     = null
 }
 
 # Output directory for the exported OVF/OVA artifact.

@@ -374,6 +374,7 @@
         - base_var_tmp_fstab.rc == 0
         - not (base_var_tmp_ours | bool)
         - _missing | length > 0
+        - storage_layout != 'cis' # storage_cis.yml gives the cis volume its options
 
     - name: Keep the bind mount of /var/tmp in /etc/fstab
       ansible.posix.mount:

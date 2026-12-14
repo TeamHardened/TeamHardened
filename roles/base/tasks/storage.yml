@@ -27,17 +27,27 @@
 - name: Refuse an unknown storage layout
   ansible.builtin.assert:
     that:
-      - storage_layout in ['single', 'volumes']
+      - storage_layout in ['single', 'volumes', 'cis']
       - storage_reserve_percent | int >= 0 and storage_reserve_percent | int < 100
     fail_msg: >-
-      storage_layout is single or volumes, not {{ storage_layout }};
+      storage_layout is single, volumes or cis, not {{ storage_layout }};
       storage_reserve_percent is 0 to 99, not {{ storage_reserve_percent }}.
     quiet: true
+
+# §doc base.storage-cis — The CIS layout
+# storage_layout: cis — the installer's volumes for /var, /var/tmp,
+# /var/log and /home: checked, grown and given their options. Before the
+# volumes below, which take the space the Debian recipe kept for them.
+- name: Check, grow and mount the CIS layout's volumes
+  ansible.builtin.include_tasks: storage_cis.yml
+  when:
+    - storage_layout == 'cis'
+    - not (base_in_container | bool)
 
 # §doc base.storage — Separate volumes for what can fill the disk
 - name: Make separate volumes for what can fill the disk
   when:
-    - storage_layout == 'volumes'
+    - storage_layout in ['volumes', 'cis']
     - not (base_in_container | bool)
     - not (base_image_build | default(false) | bool)
   vars:

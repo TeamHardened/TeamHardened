@@ -44,12 +44,25 @@ The image itself gets no volumes (`base_image_build` in [bootstrap.yml](bootstra
 
 | Installer | Root | Left free |
 |---|---|---|
-| [Rocky](http/rocky10-ks.cfg#L89 "§doc packer.rocky-partitions") | 20 GiB XFS and 2 GiB swap, on LVM | the rest of the volume group |
-| [Debian](http/debian13-preseed.cfg#L104 "§doc packer.debian-partitions") | about 22 GB for root and swap together, on LVM | the rest of the volume group |
-| [Ubuntu](http/ubuntu26-cloud-init/user-data#L64 "§doc packer.ubuntu-partitions") | half the volume group (Subiquity's `scaled` sizing) | the other half |
-| [openSUSE](http/opensuse16-agama.jsonnet#L41 "§doc packer.opensuse-partitions") | 20 GiB btrfs with snapshots, and 2 GiB swap | the rest of the disk, unpartitioned |
+| [Rocky](http/rocky10-ks.cfg#L90 "§doc packer.rocky-partitions") | 20 GiB XFS and 2 GiB swap, on LVM | the rest of the volume group |
+| [Debian](http/debian13-preseed.cfg#L105 "§doc packer.debian-partitions") | about 22 GB for root and swap together, on LVM | the rest of the volume group |
+| [Ubuntu](http/ubuntu26-cloud-init/user-data#L65 "§doc packer.ubuntu-partitions") | half the volume group (Subiquity's `scaled` sizing) | the other half |
+| [openSUSE](http/opensuse16-agama.jsonnet#L42 "§doc packer.opensuse-partitions") | 20 GiB btrfs with snapshots, and 2 GiB swap | the rest of the disk, unpartitioned |
 
 The build disks are 50 GB by default (`<platform>_disk_size`), thinly provisioned, so a server made from the template unchanged still has room for both volumes: 5 GiB for the audit history, at least 10 GiB for the container storage, and a fifth of the space kept in reserve. Linode and Hetzner start from the provider's image, whose root fills the disk: their servers run with one file system, and say so on every run, until the launch role gives them a second disk.
+
+### The CIS layout
+
+With `storage_layout: cis` in the deployment's `settings.yml`, the ISO builds serve each installer's `-cis` twin instead, on a 64 GB disk unless `<platform>_disk_size` says otherwise. Packer reads the setting from the deployment's `settings.yml` (or `prompted.yml`), as a line of its own at the file's top level. Each twin gives every area the CIS benchmark separates a volume of a fixed size: root 10 GiB, `/var` 10 GiB, `/var/tmp` 2 GiB, `/var/log` 4 GiB, `/var/log/audit` 5 GiB, `/home` 2 GiB and 2 GiB of swap, on LVM, the rest of the volume group left free for the container storage. The base role checks the layout on every run, grows each volume to its setting and gives each CIS's mount options ([the CIS layout](../roles/base/README.md#separate-volumes-for-what-can-fill-the-disk)).
+
+| Installer | How it gets fixed sizes |
+|---|---|
+| [Rocky](http/rocky10-ks-cis.cfg#L90 "§doc packer.rocky-cis-partitions") | `logvol` lines; `reqpart` adds what the firmware needs |
+| [Debian](http/debian13-preseed-cis.cfg#L105 "§doc packer.debian-cis-partitions") | an expert recipe, set when partman starts, with an EFI system partition on UEFI machines only; a last volume, `unallocated`, takes what is left (partman gives it to the last volume otherwise) and the base role removes it |
+| [Ubuntu](http/ubuntu26-cloud-init-cis/user-data#L65 "§doc packer.ubuntu-cis-partitions") | Subiquity's full action list, written for UEFI; on a BIOS machine an early command rewrites it with a `bios_grub` partition |
+| [openSUSE](http/opensuse16-agama-cis.jsonnet#L42 "§doc packer.opensuse-cis-partitions") | an LVM volume group in Agama's profile; root stays btrfs with snapshots |
+
+Each twin is its base file with only the partitioning changed: `ci/check-installer-pairs.py` (run by `ci/check-packer.sh`) fails when they differ anywhere else, and `--fix` copies the rest from the base file. Change the base file, then run it. Linode and Hetzner build from the provider's image, which has no CIS layout: the base role stops their build, and their servers, with `storage_layout: cis`.
 
 ## How the files are laid out
 

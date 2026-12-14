@@ -11,11 +11,12 @@
 #     1. /var/log/audit, and the container storage, are each mounted from
 #        their own LVM volume at boot (from /etc/fstab), ext4, with the
 #        options the role gives them; nothing is left hidden under them;
+#        with storage_layout: cis, /var, /var/tmp, /var/log and /home too;
 #     2. their SELinux labels are the policy's (where SELinux is enabled);
 #     3. auditd writes to its volume: a message sent now arrives there;
 #     4. a program on the audit volume does not run, a device file on
 #        either volume does not open, and a program on the container
-#        volume runs (every container's programs live there);
+#        volume (or /var, or /home) runs;
 #     5. a project's build account still builds an image with /var/tmp
 #        mounted noexec (Podman keeps its temporary files there): COPY a
 #        script from the build context and run it, and run it straight from
@@ -40,12 +41,19 @@
       {{ projects_accounts_home | default('/var/lib/project-accounts') if _platform in ['podman', 'docker']
          else '/var/lib/docker' if _platform == 'docker_root'
          else '/var/lib/containerd' if _platform == 'kubernetes' else '' }}
+    _var_tmp_wanted: "{{ base_var_tmp_options | default(['nodev', 'nosuid', 'noexec']) }}"
+    # storage_layout: cis adds the installer's volumes (roles/base/vars/main.yml).
+    _cis_volumes:
+      var: {path: /var, options: [nodev, nosuid]}
+      var_tmp: {path: /var/tmp, options: "{{ _var_tmp_wanted }}"}
+      var_log: {path: /var/log, options: [nodev, nosuid, noexec]}
+      home: {path: /home, options: [nodev, nosuid]}
     _volumes: >-
       {{ ({'audit': {'path': '/var/log/audit', 'options': ['nodev', 'nosuid', 'noexec']}}
           | combine({'containers': {'path': _containers_path | trim, 'options': ['nodev']}}
-                    if _containers_path | trim else {}))
-         if _layout == 'volumes' else {} }}
-    _var_tmp_wanted: "{{ base_var_tmp_options | default(['nodev', 'nosuid', 'noexec']) }}"
+                    if _containers_path | trim else {})
+          | combine(_cis_volumes if _layout == 'cis' else {}))
+         if _layout in ['volumes', 'cis'] else {} }}
   tasks:
     - name: Check the playbook provisioned this host
       ansible.builtin.stat:
@@ -250,7 +258,7 @@
           {%-     set _ = p.append('a program on ' ~ v.path ~ ' ran') -%}
           {%-   endif -%}
           {%-   if 'noexec' not in v.options and 'program refused' in d -%}
-          {%-     set _ = p.append('a program on ' ~ v.path ~ ' was refused: containers could not run') -%}
+          {%-     set _ = p.append('a program on ' ~ v.path ~ ' was refused, though it is not meant to be noexec') -%}
           {%-   endif -%}
           {%-   if 'device opened' in d -%}
           {%-     set _ = p.append('a device file on ' ~ v.path ~ ' opened') -%}

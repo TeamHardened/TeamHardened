@@ -67,7 +67,7 @@ source "hyperv-iso" "bootstrap" {
   vm_name   = var.hyperv_vm_name
   cpus      = var.hyperv_cpus
   memory    = var.hyperv_memory
-  disk_size = var.hyperv_disk_size
+  disk_size = coalesce(var.hyperv_disk_size, local.default_disk_mb)
 
   # Where the finished VM is exported. On a Windows disk: Hyper-V's own
   # service writes it, and cannot reach \\wsl.localhost\ paths. Unset,
@@ -117,25 +117,25 @@ source "hyperv-iso" "bootstrap" {
   boot_command = lookup({
     ubuntu = [
       "c<wait2>",
-      "linux /casper/vmlinuz autoinstall 'ds=nocloud;s=http://{{ .HTTPIP }}:{{ .HTTPPort }}/ubuntu26-cloud-init/' ---<enter><wait2>",
+      "linux /casper/vmlinuz autoinstall 'ds=nocloud;s=http://{{ .HTTPIP }}:{{ .HTTPPort }}/ubuntu26-cloud-init${local.installer_suffix}/' ---<enter><wait2>",
       "initrd /casper/initrd<enter><wait5>",
       "boot<enter>",
     ]
     debian = [
       "c<wait2>",
-      "linux /install.amd/vmlinuz auto=true priority=critical url=http://{{ .HTTPIP }}:{{ .HTTPPort }}/debian13-preseed.cfg hostname=golden-image domain=localdomain ---<enter><wait2>",
+      "linux /install.amd/vmlinuz auto=true priority=critical url=http://{{ .HTTPIP }}:{{ .HTTPPort }}/debian13-preseed${local.installer_suffix}.cfg hostname=golden-image domain=localdomain ---<enter><wait2>",
       "initrd /install.amd/initrd.gz<enter><wait5>",
       "boot<enter>",
     ]
     rhel = [
       "c<wait2>",
-      "linux /images/pxeboot/vmlinuz inst.repo=cdrom inst.ks=http://{{ .HTTPIP }}:{{ .HTTPPort }}/rocky10-ks.cfg inst.text<enter><wait2>",
+      "linux /images/pxeboot/vmlinuz inst.repo=cdrom inst.ks=http://{{ .HTTPIP }}:{{ .HTTPPort }}/rocky10-ks${local.installer_suffix}.cfg inst.text<enter><wait2>",
       "initrd /images/pxeboot/initrd.img<enter><wait10>",
       "boot<enter>",
     ]
     suse = [
       "c<wait2>",
-      "linux /boot/x86_64/loader/linux inst.auto=http://{{ .HTTPIP }}:{{ .HTTPPort }}/opensuse16-agama.jsonnet<enter><wait2>",
+      "linux /boot/x86_64/loader/linux inst.auto=http://{{ .HTTPIP }}:{{ .HTTPPort }}/opensuse16-agama${local.installer_suffix}.jsonnet<enter><wait2>",
       "initrd /boot/x86_64/loader/initrd<enter><wait10>",
       "boot<enter>",
     ]

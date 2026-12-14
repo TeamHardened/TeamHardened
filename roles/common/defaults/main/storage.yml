@@ -18,8 +18,13 @@
 #           was built with (free space in the root's LVM volume group, space
 #           after the root disk's last partition, or storage_disk); a host
 #           with none runs as single, and every run says why.
+# cis     — the CIS benchmark's layout: volumes, plus /var, /var/tmp,
+#           /var/log and /home each a volume of its own, with CIS's mount
+#           options. Only an installer can lay out /var, so only a host
+#           installed from a golden image built with this setting has it
+#           (packer/README.md); on any other host the run stops and says so.
 # Learn: roles/base/README.md#separate-volumes-for-what-can-fill-the-disk
-storage_layout: volumes # single | volumes
+storage_layout: volumes # single | volumes | cis
 
 # A whole disk for the volumes (e.g. /dev/sdb), used only while it is empty
 # (no partition table, file system or other signature) or already holds
@@ -45,3 +50,19 @@ storage_reserve_percent: 20
 
 # Less room than this for the container storage, and it stays on /.
 storage_containers_min_gb: 10
+
+# §doc storage.cis-settings — The CIS layout's volumes
+# storage_layout: cis only. The sizes the cis installers make (M, G or T:
+# binary units), and what each volume grows to when raised; never shrinks.
+# The audit volume's size is storage_audit_size, the root's is the
+# installer's (10 GiB), and the container storage is made as in volumes.
+#   var      /var: package caches, databases, the journal's state   nodev,nosuid
+#   var_tmp  /var/tmp: large temporary files                         base_var_tmp_options
+#   var_log  /var/log: syslog-ng's files, the journal                nodev,nosuid,noexec
+#   home     /home: the admins' homes                                nodev,nosuid
+# Learn: roles/base/README.md#separate-volumes-for-what-can-fill-the-disk
+storage_cis_sizes:
+  var: 10G
+  var_tmp: 2G
+  var_log: 4G
+  home: 2G

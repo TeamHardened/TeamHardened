@@ -86,7 +86,7 @@ source "proxmox-iso" "bootstrap" {
   disks {
     type         = "scsi"
     storage_pool = var.proxmox_storage_pool
-    disk_size    = var.proxmox_disk_size
+    disk_size    = coalesce(var.proxmox_disk_size, "${floor(local.default_disk_mb / 1024)}G")
     # raw format: no snapshot/copy-on-write overhead; best performance on LVM
     format = "raw"
     # Pass the guest's discards (fstrim) to the storage, so blocks it frees
@@ -140,7 +140,7 @@ source "proxmox-iso" "bootstrap" {
   boot_command = lookup({
     debian = [
       "<esc><wait>",
-      "auto url=http://{{ .HTTPIP }}:{{ .HTTPPort }}/debian13-preseed.cfg hostname=golden-image domain=localdomain<enter>",
+      "auto url=http://{{ .HTTPIP }}:{{ .HTTPPort }}/debian13-preseed${local.installer_suffix}.cfg hostname=golden-image domain=localdomain<enter>",
     ]
   }, var.os_family, [])
 

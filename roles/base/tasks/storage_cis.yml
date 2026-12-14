@@ -1,0 +1,174 @@
+---
+# =============================================================================
+# The CIS benchmark's layout (storage_layout: cis)
+#
+# CIS gives /var, /var/tmp, /var/log, /var/log/audit and /home each a file
+# system of its own: one that fills (a runaway log, a full package cache, an
+# admin's download) fills only itself, and each is mounted with the options
+# that suit what it holds (base_storage_cis_volumes, vars/main.yml).
+# /var holds what the running system has open, so only an installer can
+# lay it out: the golden images' cis installers (packer/http/*-cis.*) make
+# each one an LVM volume of a fixed size. These tasks do the rest, on every
+# run: check that the host was installed that way (and stop the run if not:
+# a host meant to meet the benchmark must not quietly run without it), grow
+# each volume to its size setting (storage_cis_sizes), and give each its
+# mount options. The audit volume and the container storage are handled as
+# in the volumes layout (storage.yml).
+# =============================================================================
+
+- name: Read the CIS layout's mounts
+  ansible.builtin.shell: |
+    set -u -o pipefail
+    src=$(findmnt -no SOURCE --mountpoint "$MP" || true)
+    fstype=$(findmnt -no FSTYPE --mountpoint "$MP" || true)
+    opts=$(findmnt -no OPTIONS --mountpoint "$MP" || true)
+    fstab=$(findmnt --fstab -no SOURCE --mountpoint "$MP" || true)
+    lv=""
+    if [ -n "$src" ]; then
+      lv=$(lvs --noheadings --units m --nosuffix -o vg_name,lv_name,lv_size,vg_extent_size "$src" 2> /dev/null | xargs || true)
+    fi
+    printf '{"source": "%s", "fstype": "%s", "options": "%s", "fstab": "%s", "lv": "%s"}\n' \
+      "$src" "$fstype" "$opts" "$fstab" "$lv"
+  args:
+    executable: /bin/bash
+  environment:
+    MP: "{{ item.path }}"
+  loop: "{{ base_storage_cis_volumes + [{'lv': 'audit', 'path': '/var/log/audit'}] }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: base_storage_cis_read
+  changed_when: false
+  check_mode: false
+
+# {path: {source, fstype, options, fstab, vg, lv, size_mib, extent_mib}}
+- name: Note the CIS layout's mounts
+  ansible.builtin.set_fact:
+    base_storage_cis_now: >-
+      {%- set r = {} -%}
+      {%- for res in base_storage_cis_read.results -%}
+      {%-   set m = res.stdout | from_json -%}
+      {%-   set lv = m.lv.split() -%}
+      {%-   set _ = r.update({res.item.path: m | combine(
+                {'vg': lv[0], 'lv': lv[1], 'size_mib': lv[2] | float | int, 'extent_mib': lv[3] | float | int}
+                if lv | length == 4 else {'vg': '', 'lv': ''})}) -%}
+      {%- endfor -%}
+      {{ r }}
+
+- name: Stop when the host was not installed with the CIS layout
+  ansible.builtin.fail:
+    msg: >-
+      storage_layout is cis, but {{ _missing | join(', ') }} {{ 'is' if _missing | length == 1 else 'are' }}
+      not a logical volume of {{ 'its' if _missing | length == 1 else 'their' }} own on this host:
+      it was not installed with the CIS layout. /var cannot be moved onto a
+      volume on a running host. Reinstall it from a golden image built with
+      storage_layout: cis in the deployment's settings.yml (packer/README.md,
+      "The disk"), or give this host storage_layout: volumes in hosts.yml.
+  vars:
+    _missing: "{{ base_storage_cis_now | dict2items | rejectattr('value.lv') | map(attribute='key') | list }}"
+  when: _missing | length > 0
+
+# The Debian cis recipe ends with a volume that takes the rest of the
+# group (partman gives what is left to its last volume otherwise): it
+# holds no file system, and its space is what the container storage and
+# the reserve come from. Removed only while it is still empty.
+- name: Remove the Debian installer's placeholder volume
+  ansible.builtin.shell: |
+    set -u
+    dev=/dev/$VG/$LV
+    [ -e "$dev" ] || { echo "absent"; exit 0; }
+    if blkid -p "$dev" > /dev/null 2>&1; then echo "holds data"; exit 0; fi
+    lvremove --yes "$VG/$LV" > /dev/null
+    echo "removed"
+  args:
+    executable: /bin/bash
+  environment:
+    VG: "{{ base_storage_cis_now['/var'].vg }}"
+    LV: "{{ base_storage_cis_placeholder }}"
+  register: base_storage_cis_placeholder_result
+  changed_when: base_storage_cis_placeholder_result.stdout == 'removed'
+
+- name: Warn that the placeholder volume holds data
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  The logical volume {{ base_storage_cis_now['/var'].vg }}/{{ base_storage_cis_placeholder }}
+      holds a file system, so the playbook leaves it, and its space, alone.
+      If nothing uses it: sudo lvremove {{ base_storage_cis_now['/var'].vg }}/{{ base_storage_cis_placeholder }}
+  when: base_storage_cis_placeholder_result.stdout == 'holds data'
+
+- name: Stop on a CIS volume size smaller than the volume
+  ansible.builtin.fail:
+    msg: >-
+      {{ _smaller | map(attribute='msg') | join(' ') }}
+      A volume never shrinks.
+  vars:
+    _smaller: >-
+      {%- set out = [] -%}
+      {%- for v in base_storage_cis_volumes -%}
+      {%-   set now = base_storage_cis_now[v.path] -%}
+      {%-   set want = (storage_cis_sizes[v.lv] | human_to_bytes / 1048576) | int -%}
+      {%-   if want < now.size_mib - now.extent_mib -%}
+      {%-     set _ = out.append({'msg': 'storage_cis_sizes.' ~ v.lv ~ ' is ' ~ storage_cis_sizes[v.lv]
+                                     ~ ', but ' ~ v.path ~ ' already holds ' ~ now.size_mib ~ ' MiB: set it to '
+                                     ~ now.size_mib ~ 'M or more.'}) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ out }}
+  when: _smaller | length > 0
+
+# Grows ext4 while it is mounted (resizefs); the volume group must have the
+# space, or the task fails with LVM's own message.
+- name: Grow each CIS volume to its size
+  community.general.lvol:
+    vg: "{{ _now.vg }}"
+    lv: "{{ _now.lv }}"
+    size: "{{ _want }}m"
+    shrink: false
+    resizefs: true
+  vars:
+    _now: "{{ base_storage_cis_now[item.path] }}"
+    _want: "{{ (storage_cis_sizes[item.lv] | human_to_bytes / 1048576) | int }}"
+  loop: "{{ base_storage_cis_volumes }}"
+  loop_control:
+    label: "{{ item.path }} {{ storage_cis_sizes[item.lv] }}"
+  when: _want | int > _now.size_mib + _now.extent_mib
+
+# The line keeps the installer's source (a UUID or a /dev/mapper path); the
+# options become CIS's, whatever the installer wrote.
+- name: Give each CIS volume its mount options in /etc/fstab
+  ansible.posix.mount:
+    path: "{{ item.path }}"
+    src: "{{ _now.fstab or _now.source }}"
+    fstype: "{{ _now.fstype }}"
+    opts: "{{ (['defaults'] + item.options) | join(',') }}"
+    passno: "2" # checked at boot after /, as the installer had it
+    state: present
+  vars:
+    _now: "{{ base_storage_cis_now[item.path] }}"
+  loop: "{{ base_storage_cis_volumes }}"
+  loop_control:
+    label: "{{ item.path }} {{ item.options | join(',') }}"
+  register: base_storage_cis_fstab
+
+- name: Tell systemd that /etc/fstab changed
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when:
+    - base_storage_cis_fstab is changed
+    - ansible_facts.service_mgr | default('systemd') == 'systemd'
+
+# A remount does not take away an option it is not given, so each one is
+# named, with its opposite (dev, suid, exec) where the setting leaves it out
+# (the mount module remounts with /etc/fstab's options alone).
+- name: Remount each CIS volume with its options
+  ansible.builtin.command: mount -o remount,{{ _flags | join(',') }} {{ item.path | quote }} # noqa: command-instead-of-module
+  vars:
+    _flags:
+      - "{{ 'nodev' if 'nodev' in item.options else 'dev' }}"
+      - "{{ 'nosuid' if 'nosuid' in item.options else 'suid' }}"
+      - "{{ 'noexec' if 'noexec' in item.options else 'exec' }}"
+    _now: "{{ base_storage_cis_now[item.path].options.split(',') }}"
+  loop: "{{ base_storage_cis_volumes }}"
+  loop_control:
+    label: "{{ item.path }} {{ _flags | join(',') }}"
+  when: (['nodev', 'nosuid', 'noexec'] | select('in', _now) | sort) != (item.options | sort)
+  changed_when: true

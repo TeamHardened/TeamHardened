@@ -15,7 +15,9 @@
 #
 # WHAT IT CHECKS:
 #   0. Each platform's common.pkr.hcl is identical to
-#      packer/variables/common.pkr.hcl.
+#      packer/variables/common.pkr.hcl, and each installer in packer/http/
+#      differs from its -cis twin only in its storage block
+#      (ci/check-installer-pairs.py).
 #   1. packer fmt: every .pkr.hcl under packer/ is in Packer's canonical style
 #      (recursive: the builds are in subdirectories).
 #   2. For each platform: packer init (its plugins, ansible included), then
@@ -45,6 +47,8 @@ if [ -n "$stale" ]; then
   echo '  for d in packer/builds/*/; do cp packer/variables/common.pkr.hcl "$d"; done'
   exit 1
 fi
+
+python3 ci/check-installer-pairs.py
 
 packer fmt -check -diff -recursive packer/
 

@@ -61,6 +61,7 @@ autoinstall:
     - curl
     - linux-cloud-tools-virtual
 
+  # >>> storage layout: the -cis file differs only between these lines (ci/check-installer-pairs.py)
   # §doc packer.ubuntu-partitions — Root of half the disk, the rest left free
   # LVM, like the Debian preseed: volumes can grow without a reboot.
   # sizing-policy "scaled" (Subiquity's default, written out because the
@@ -74,6 +75,7 @@ autoinstall:
     layout:
       name: lvm
       sizing-policy: scaled
+  # <<< storage layout
 
   # ---------------------------------------------------------------------------
   # Late commands: the build-time root login

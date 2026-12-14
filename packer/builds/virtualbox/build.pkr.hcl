@@ -55,7 +55,7 @@ source "virtualbox-iso" "bootstrap" {
   vm_name   = var.vbox_vm_name
   cpus      = var.vbox_cpus
   memory    = var.vbox_memory
-  disk_size = var.vbox_disk_size
+  disk_size = coalesce(var.vbox_disk_size, local.default_disk_mb)
   headless  = var.vbox_headless
   format    = var.vbox_format
 

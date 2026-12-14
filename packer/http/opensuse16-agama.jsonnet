@@ -38,6 +38,7 @@
   // modules run in it.
   software: { packages: ['openssh-server', 'sudo', 'python3', 'curl'] },
 
+  // >>> storage layout: the -cis file differs only between these lines (ci/check-installer-pairs.py)
   // §doc packer.opensuse-partitions — Root of a fixed size, the rest left free
   // The only disk (the first, by name), emptied; the partitions the
   // firmware needs (boot.configure); a btrfs root of 20 GiB with snapshots,
@@ -60,6 +61,7 @@
     ],
     boot: { configure: true },
   },
+  // <<< storage layout
 
   scripts: {
     post: [

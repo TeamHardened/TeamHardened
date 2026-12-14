@@ -78,7 +78,7 @@ source "vsphere-iso" "bootstrap" {
 
   # ---- Storage ----
   storage {
-    disk_size             = var.vsphere_disk_size
+    disk_size             = coalesce(var.vsphere_disk_size, local.default_disk_mb)
     disk_thin_provisioned = true
   }
 

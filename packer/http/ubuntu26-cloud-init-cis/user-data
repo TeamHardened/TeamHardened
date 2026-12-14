@@ -1,0 +1,150 @@
+#cloud-config
+# =============================================================================
+# Ubuntu 26.04 LTS Subiquity autoinstall configuration
+#
+# Served by Packer's built-in HTTP server during ISO-based builds. Ubuntu's
+# Subiquity installer reads it through cloud-init's NoCloud datasource, at
+# the address the build's boot_command gives on the kernel command line:
+#   autoinstall ds=nocloud;s=http://{{ .HTTPIP }}:{{ .HTTPPort }}/ubuntu26-cloud-init-cis/
+# (meta-data, beside this file, must exist too, or NoCloud ignores both.)
+#
+# SECURITY NOTE: like debian13-preseed.cfg, the installer creates no user
+# account, only root's build-time password, which Packer logs in with. The
+# bootstrap roles then refuse root over SSH (ssh role) and lock root's
+# password (users role), and sysprep.sh removes the password outright and
+# deletes the SSH host keys before the image is saved.
+#
+# Written and tested for Hyper-V (packer/builds/hyperv/); the other ISO
+# builds have no Ubuntu boot_command yet.
+#
+# REFERENCE: https://canonical-subiquity.readthedocs-hosted.com/en/latest/reference/autoinstall-reference.html 🡽
+# =============================================================================
+
+autoinstall:
+  version: 1
+
+  locale: en_US.UTF-8
+  keyboard:
+    layout: us
+
+  # ---------------------------------------------------------------------------
+  # Accounts: root only
+  # ---------------------------------------------------------------------------
+  # Subiquity needs either "identity" (which always creates a user account
+  # with sudo rights) or "user-data". This uses user-data, so no account is
+  # created: one the installer made would stay in the image with a known
+  # password. The installed system's cloud-init gets these settings:
+  #   users: []         no default "ubuntu" account either
+  #   disable_root      false: cloud-init would otherwise put a "log in as
+  #                     ubuntu" command in root's authorized_keys
+  # Root's build-time password is set by late-commands below.
+  user-data:
+    disable_root: false
+    users: []
+
+  # The SSH server, with password logins for the build (Subiquity writes
+  # them to /etc/ssh/sshd_config.d/50-cloud-init.conf, which the ssh role
+  # deletes; its hardened sshd_config refuses passwords and root).
+  ssh:
+    install-server: true
+    allow-pw: true
+
+  # Installed with the system; the bootstrap roles install the rest.
+  #   linux-cloud-tools-virtual   Hyper-V's daemons, hv_kvp_daemon above all:
+  #                               it tells Hyper-V the VM's IP address,
+  #                               which is how Packer (and Get-VM) finds it.
+  #                               It only starts on Hyper-V.
+  packages:
+    - openssh-server
+    - python3
+    - sudo
+    - curl
+    - linux-cloud-tools-virtual
+
+  # >>> storage layout: the -cis file differs only between these lines (ci/check-installer-pairs.py)
+  # §doc packer.ubuntu-cis-partitions — The CIS layout: a volume for each area
+  # storage_layout: cis. LVM over the rest of the disk, with a volume of a
+  # fixed size for each area the CIS benchmark separates, so one that fills
+  # fills only itself. The base role checks them on every run, grows each to
+  # its setting (storage_cis_sizes, storage_audit_size) and gives each CIS's
+  # mount options (roles/base/tasks/storage_cis.yml); the rest of the volume
+  # group stays free for the container storage's volume and the reserve.
+  # The volumes' names are the ones the role looks for.
+  #
+  # Fixed sizes need Subiquity's full action list (curtin's storage
+  # actions), in place of a "layout", and that list differs by firmware:
+  # UEFI boots from an EFI system partition, BIOS from a 1 MiB bios_grub
+  # partition on this GPT disk. The list below is UEFI's. On a BIOS machine
+  # the early command rewrites it before the installer reads it again
+  # (Subiquity re-reads /autoinstall.yaml after its early commands): the
+  # EFI system partition becomes a bios_grub partition, and GRUB goes onto
+  # the disk itself.
+  early-commands:
+    - |
+      [ -d /sys/firmware/efi ] || python3 - <<'PY'
+      import yaml
+      path = "/autoinstall.yaml"
+      data = yaml.safe_load(open(path))
+      cfg = data.get("autoinstall", data)["storage"]["config"]
+      out = []
+      for a in cfg:
+          if a["id"] in ("esp-fs", "esp-mount"):
+              continue
+          if a["id"] == "esp":
+              a = {"id": "esp", "type": "partition", "device": "disk0", "number": 1,
+                   "size": "1M", "flag": "bios_grub"}
+          if a["id"] == "disk0":
+              a["grub_device"] = True
+          out.append(a)
+      data.get("autoinstall", data)["storage"]["config"] = out
+      yaml.safe_dump(data, open(path, "w"), sort_keys=False)
+      PY
+
+  storage:
+    version: 1
+    swap:
+      size: 0 # no swap file: swap is a volume of its own below
+    config:
+      - {id: disk0, type: disk, match: {size: largest}, ptable: gpt, wipe: superblock-recursive, grub_device: false}
+      - {id: esp, type: partition, device: disk0, number: 1, size: 1G, flag: boot, grub_device: true}
+      - {id: esp-fs, type: format, volume: esp, fstype: fat32}
+      - {id: boot, type: partition, device: disk0, number: 2, size: 2G}
+      - {id: boot-fs, type: format, volume: boot, fstype: ext4}
+      - {id: pv, type: partition, device: disk0, number: 3, size: -1, flag: lvm}
+      - {id: vg, type: lvm_volgroup, name: ubuntu-vg, devices: [pv]}
+      - {id: root, type: lvm_partition, volgroup: vg, name: root, size: 10G}
+      - {id: var, type: lvm_partition, volgroup: vg, name: var, size: 10G}
+      - {id: var_tmp, type: lvm_partition, volgroup: vg, name: var_tmp, size: 2G}
+      - {id: var_log, type: lvm_partition, volgroup: vg, name: var_log, size: 4G}
+      - {id: audit, type: lvm_partition, volgroup: vg, name: audit, size: 5G}
+      - {id: home, type: lvm_partition, volgroup: vg, name: home, size: 2G}
+      - {id: swap, type: lvm_partition, volgroup: vg, name: swap, size: 2G}
+      - {id: root-fs, type: format, volume: root, fstype: ext4}
+      - {id: var-fs, type: format, volume: var, fstype: ext4}
+      - {id: var_tmp-fs, type: format, volume: var_tmp, fstype: ext4}
+      - {id: var_log-fs, type: format, volume: var_log, fstype: ext4}
+      - {id: audit-fs, type: format, volume: audit, fstype: ext4}
+      - {id: home-fs, type: format, volume: home, fstype: ext4}
+      - {id: swap-fs, type: format, volume: swap, fstype: swap}
+      # Mounted in this order: each one's parent first.
+      - {id: root-mount, type: mount, device: root-fs, path: /}
+      - {id: boot-mount, type: mount, device: boot-fs, path: /boot}
+      - {id: esp-mount, type: mount, device: esp-fs, path: /boot/efi}
+      - {id: var-mount, type: mount, device: var-fs, path: /var}
+      - {id: var_tmp-mount, type: mount, device: var_tmp-fs, path: /var/tmp}
+      - {id: var_log-mount, type: mount, device: var_log-fs, path: /var/log}
+      - {id: audit-mount, type: mount, device: audit-fs, path: /var/log/audit}
+      - {id: home-mount, type: mount, device: home-fs, path: /home}
+      - {id: swap-mount, type: mount, device: swap-fs, path: none}
+  # <<< storage layout
+
+  # ---------------------------------------------------------------------------
+  # Late commands: the build-time root login
+  # ---------------------------------------------------------------------------
+  # Run in the installed system (curtin in-target). Root's password "packer"
+  # matches ssh_password in the build; PermitRootLogin yes lets Packer log
+  # in with it. The ssh role's hardened sshd_config replaces this file, and
+  # sysprep.sh removes the password. Never use it on a real server.
+  late-commands:
+    - curtin in-target -- sh -c 'echo root:packer | chpasswd'
+    - curtin in-target -- sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config

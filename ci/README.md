@@ -277,7 +277,7 @@ rm -f /home/*/.bash_history 2>/dev/null || true
 sh ci/check-packer.sh
 ```
 
-It checks that every `.pkr.hcl` file under `packer/` is in Packer's canonical style (`packer fmt -check -recursive`), then runs `packer init` and `packer validate` for each platform (`packer/builds/<platform>/`), once per OS family (`debian`, `ubuntu`, `rhel`, `suse`). Validation uses the platform's example var file, with placeholders for what an example can't hold: the API token or password, and the ISO's checksum. It creates no cloud resource and logs in nowhere. CI runs the same script. To fix the formatting:
+It checks that each installer in `packer/http/` and its `-cis` twin (served with `storage_layout: cis`) differ only between their `>>> storage layout` and `<<< storage layout` lines ([check-installer-pairs.py](check-installer-pairs.py); `python3 ci/check-installer-pairs.py --fix` copies the rest of each twin from its base file), that every `.pkr.hcl` file under `packer/` is in Packer's canonical style (`packer fmt -check -recursive`), then runs `packer init` and `packer validate` for each platform (`packer/builds/<platform>/`), once per OS family (`debian`, `ubuntu`, `rhel`, `suse`). Validation uses the platform's example var file, with placeholders for what an example can't hold: the API token or password, and the ISO's checksum. It creates no cloud resource and logs in nowhere. CI runs the same script. To fix the formatting:
 
 ```bash
 packer fmt -recursive packer/

@@ -102,6 +102,24 @@ locals {
     "${local.ansible_project_root}/${var.deployment}/group_vars/all/${f}"
     if fileexists("${local.ansible_project_root}/${var.deployment}/group_vars/all/${f}")
   ]
+  # The deployment's storage_layout, as Ansible will read it (settings.yml
+  # over prompted.yml; the role's default, volumes, when neither sets it).
+  # storage_layout: cis needs the installer to lay out /var and the rest
+  # (packer/README.md, "The disk"): the ISO builds then serve each
+  # installer's -cis twin (packer/http/*-cis.*), named with this suffix, on
+  # a larger disk. Read as a line of its own at the start of the file's
+  # top level ("storage_layout: cis"), not by parsing the YAML, which an
+  # inline vault value or a file of comments alone would stop.
+  storage_layout = try(coalesce(reverse([
+    for f in local.deployment_settings :
+    try(regex("(?m)^storage_layout:[ \t]*[\"']?([a-z]+)", file(f))[0], "")
+  ])...), "volumes")
+  installer_suffix = local.storage_layout == "cis" ? "-cis" : ""
+  # The build disk when its <platform>_disk_size is not set, in MB: room
+  # for the installer's volumes and the free space the base role turns into
+  # the container storage's volume and the reserve.
+  default_disk_mb = local.storage_layout == "cis" ? 65536 : 51200
+
   ansible_extra_arguments = concat(
     flatten([for f in local.deployment_settings : ["-e", "@${f}"]]),
     [

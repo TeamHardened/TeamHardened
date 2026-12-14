@@ -1,6 +1,6 @@
 # Storage: separate volumes for what can fill the disk
 
-**Status:** proposed (2026-12-13); steps 1 and 2 built (the `/var/tmp` bind mount; the volumes in the base role, tested on loop devices, not yet on the lab's VMs), and the installers of step 3 (not yet built in the lab). The lab test is [tests/kernel/storage.yml](../../tests/kernel/storage.yml). Decided so far: three layouts are offered as one setting, separate volumes are the default, and `/var/log/audit` gets a volume of its own in that default. `nosuid` on container storage is not offered: overlayfs ignores it (tested 2026-12-13), and `no-new-privileges` already does what it would. A golden image's build makes no volumes: each server makes its own on its first run. The [open questions](#open-questions) need answers before building.
+**Status:** proposed (2026-12-13); steps 1 and 2 built (the `/var/tmp` bind mount; the volumes in the base role, tested on loop devices, not yet on the lab's VMs), the installers of step 3, and the `cis` layout (its installers and the base role's checks; tested on loop devices, the installers not yet built in the lab). The lab test is [tests/kernel/storage.yml](../../tests/kernel/storage.yml). Decided so far: three layouts are offered as one setting, separate volumes are the default, and `/var/log/audit` gets a volume of its own in that default. `nosuid` on container storage is not offered: overlayfs ignores it (tested 2026-12-13), and `no-new-privileges` already does what it would. A golden image's build makes no volumes: each server makes its own on its first run. Under `cis`: fixed sizes, a second installer file per distribution, and a host not installed that way stops the run. The remaining [open questions](#open-questions) need answers before building what they concern.
 
 ## The problem
 
@@ -29,9 +29,9 @@ Today every host has one root file system that holds all of it:
 |---|---|---|---|
 | `single` | One root file system. `/var/tmp` bind-mounted onto itself with `nodev,nosuid,noexec`, like `/tmp` and `/dev/shm`. | Mount options everywhere they matter; no protection from a full disk beyond the alerts. | Nothing to size or grow. Works on any host. |
 | `volumes` (default) | `single`, plus an LVM volume for container storage and one for `/var/log/audit`, from free space the host was built with. | A project cannot fill the disk auditd, syslog-ng and Postfix write to; auditing cannot be stopped by filling the disk from a container. | Two volume sizes to choose; volumes grow by a setting and a run. |
-| `cis` | The CIS layout: `/var`, `/var/tmp`, `/var/log`, `/var/log/audit` and `/home` each a volume, with CIS's mount options. ISO installs only. | Every CIS 1.1 partition check met. Each area fills on its own. | Seven sizes to guess per deployment, each grown by hand when it runs short, and four installer recipes to keep. |
+| `cis` | The CIS layout: `/var`, `/var/tmp`, `/var/log`, `/var/log/audit` and `/home` each a volume, with CIS's mount options, plus the container storage's volume. ISO installs only (built). | Every CIS 1.1 partition check met. Each area fills on its own. | Fixed sizes, each grown by a setting when it runs short, and four more installer files to keep, checked against their base files. |
 
-A host that cannot have the layout asked for (no free space, a provider image nobody prepared) gets the nearest one it can and a warning on every run that names the reason and the fix. It never stops the run: the mount options are still applied, and `single` is no less safe than today.
+A host that cannot have the layout asked for (no free space, a provider image nobody prepared) gets the nearest one it can and a warning on every run that names the reason and the fix. It never stops the run: the mount options are still applied, and `single` is no less safe than today. The one exception is `cis`: a deployment that asks for it must meet the benchmark, so a host not installed with it stops the run, with the steps (reinstall from a cis image, or give that host `storage_layout: volumes`).
 
 ### Mount options
 
@@ -133,12 +133,17 @@ Which CIS 1.1 partition checks each layout meets is to be measured with the Open
 Built, in [roles/common/defaults/main/storage.yml](../../roles/common/defaults/main/storage.yml):
 
 ```yaml
-storage_layout: volumes          # single | volumes (cis to come)
+storage_layout: volumes          # single | volumes | cis
 storage_disk: ""                 # a whole disk for the volumes (the launch role will fill it)
 storage_audit_size: 5G           # grows when raised, never shrinks
 storage_containers_size: auto    # what is left after audit and the reserve, or a size
 storage_reserve_percent: 20      # of the volumes' space, left unallocated
 storage_containers_min_gb: 10    # smaller than this, container storage stays on root
+storage_cis_sizes:               # cis only: what each volume grows to; the installers make these
+  var: 10G
+  var_tmp: 2G
+  var_log: 4G
+  home: 2G
 ```
 
 To come:
@@ -146,10 +151,14 @@ To come:
 ```yaml
 storage_root_gb: 20              # root's size wherever the playbook sets it
 storage_autogrow: false          # with a maximum per volume
-# cis: sizes for var, var_tmp, var_log, home
 ```
 
-The `cis` sizes, and whether `storage_root_gb` means the same there (where `/var` leaves root much smaller), are open question 3.
+### The `cis` layout, as built
+
+- **Fixed sizes** (open question 3): root 10 GiB, `/var` 10 GiB, `/var/tmp` 2 GiB, `/var/log` 4 GiB, `/var/log/audit` 5 GiB (`storage_audit_size`), `/home` 2 GiB, swap 2 GiB, on LVM. A template's layout does not depend on its build disk; each volume grows by its setting, like the audit volume. The ISO build disk is 64 GB under `cis` (50 GB otherwise), which leaves room for the container storage's 10 GiB minimum and the reserve.
+- **A second installer file per distribution** (`packer/http/*-cis.*`), served when the deployment's settings say `cis` (Packer reads the line from `settings.yml` or `prompted.yml`). Each is its base file with only the block between `>>> storage layout` and `<<< storage layout` changed; `ci/check-installer-pairs.py` fails on any other difference and `--fix` copies the rest. Firmware: Rocky's `reqpart` and Agama's `boot.configure` choose by themselves; Debian's expert recipe is set when partman starts, with an EFI partition on UEFI machines only; Ubuntu's action list is written for UEFI and rewritten for BIOS by an early command. Debian's partman gives leftover space to the last volume, so its recipe ends with an empty `unallocated` volume, which the base role removes.
+- **The base role** ([storage_cis.yml](../../roles/base/tasks/storage_cis.yml)) stops the run when any of the five is not a logical volume of its own, removes Debian's placeholder while it is empty, grows each volume to its setting (never shrinks: a smaller size stops the run), writes CIS's options into `/etc/fstab` (keeping the installer's source) and remounts with them. The audit volume and the container storage go through the `volumes` tasks, which find the installer's `audit` volume and make the container one from the free space. Tested on loop devices in a privileged container: options set and kept, `/var/tmp` grown, an option taken away and restored, a smaller size and a missing volume refused, each second run changed nothing.
+- **Not tested yet:** the four installers themselves, on UEFI and BIOS, in the Hyper-V lab and on Proxmox. Points to watch there: that Debian's `unallocated` volume is created and takes the rest; that Subiquity re-reads `/autoinstall.yaml` after the BIOS rewrite, and how it handles the swap volume's `path: none`; that Agama makes the boot partitions with an LVM root, and that its physical volume fills the disk while the group keeps the rest free.
 
 ## Left out
 
@@ -164,14 +173,14 @@ The `cis` sizes, and whether `storage_root_gb` means the same there (where `/var
 
 1. **Hetzner.** Can the Packer build shrink the snapshot's ext4 root unattended (boot the build server into Hetzner's rescue system after the provisioners, `resize2fs` and `parted`, back to the snapshot), and does turning off `growpart` keep the rest of the disk free on every server created from it? If not: is a Hetzner Volume acceptable as the default, given its cost?
 2. **Linode.** Does `linode.cloud.instance` create the instance with an explicit list of disks and a configuration profile, or does the launch role need separate calls for the disks?
-3. **`cis` sizes.** Fixed sizes per volume, or shares of the disk? The second suits every disk size but makes a template's layout depend on the disk it was built on.
+3. ~~**`cis` sizes.**~~ Decided: fixed sizes ([as built](#the-cis-layout-as-built)).
 4. **Debian's `guided_size`.** Its documentation says only that it is "the amount of space that will be used for the LVM volume group": whether the rest of the group stays free, and whether swap is inside it, is to verify in the Hyper-V lab. (Ubuntu's `scaled` policy is documented: half of a 20–200 GiB volume group.)
 5. ~~**Changing layout later.**~~ Decided: the run warns with the steps and keeps the folder on `/` ([Moving what is already there](#moving-what-is-already-there)).
 
 ## Building it, in order
 
-1. `single`: the `/var/tmp` bind mount in the base role's [mounts.yml](../../roles/base/tasks/mounts.yml) (built, 2026-12-13: `base_var_tmp_options`, which `storage_layout` will set). The `/var/log` and `/home` bind mounts follow with `cis`. Useful on its own, and every other layout builds on it.
+1. `single`: the `/var/tmp` bind mount in the base role's [mounts.yml](../../roles/base/tasks/mounts.yml) (built, 2026-12-13: `base_var_tmp_options`, which `storage_layout` will set). The `/var/log` and `/home` bind mounts for `single` and `volumes` are still to come. Useful on its own, and every other layout builds on it.
 2. The volumes in the base role ([storage.yml](../../roles/base/tasks/storage.yml), planned by [storage-probe.py](../../roles/base/files/storage-probe.py)), sources 1 to 3, with the audit move, `restorecon`, growth by setting and the alerts (built, 2026-12-13). Tested on loop devices in a privileged container: an LVM root with free extents, the same disk grown by 10 GB (GPT backup moved, a partition added, the container volume grown while mounted), a root not on LVM, and a named disk refused while it held a file system; each second run changed nothing. Still to test in the Hyper-V lab, with a template that leaves free space, and with SELinux enforcing.
 3. The four installer recipes (built, 2026-12-13, with 50 GB build disks and no volumes in the image; to verify in the lab with [tests/kernel/storage.yml](../../tests/kernel/storage.yml)), then the launch role (Linode disks, Proxmox and vSphere disk growth), then Hetzner after open question 1.
-4. ~~The `storage_containers_nosuid` option~~: not offered, overlayfs ignores `nosuid` ([why](#container-storage-and-nosuid)). Then `cis`, then the compliance results and waivers.
+4. ~~The `storage_containers_nosuid` option~~: not offered, overlayfs ignores `nosuid` ([why](#container-storage-and-nosuid)). Then `cis` (built, 2026-12-13, [as built](#the-cis-layout-as-built)), then the compliance results and waivers.
 5. The base role's README: what each layout protects against and what it costs, linked to the code section by section.

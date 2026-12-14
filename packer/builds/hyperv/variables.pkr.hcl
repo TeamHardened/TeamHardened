@@ -72,8 +72,8 @@ variable "hyperv_memory" {
 # Disk size in MB for the build VM.
 variable "hyperv_disk_size" {
   type        = number
-  description = "Disk size in MB for the build VM. 51200 = 50 GB."
-  default     = 51200
+  description = "Disk size in MB for the build VM. Unset: 51200 (50 GB), or 65536 (64 GB) with storage_layout: cis."
+  default     = null
 }
 
 # Hyper-V generation. Generation 2 (the default) uses UEFI firmware and
