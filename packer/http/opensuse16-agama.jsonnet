@@ -35,9 +35,31 @@
   // Packages beyond the product's own (its "enhanced_base" pattern, and the
   // SELinux pattern, which it selects by default and the playbook expects).
   // openssh-server: Packer and Ansible connect over SSH. python3: Ansible's
-  // modules run in it. No "storage" section: Agama then uses the only disk,
-  // with the product's layout (btrfs root with snapshots, and swap).
+  // modules run in it.
   software: { packages: ['openssh-server', 'sudo', 'python3', 'curl'] },
+
+  // §doc packer.opensuse-partitions — Root of a fixed size, the rest left free
+  // The only disk (the first, by name), emptied; the partitions the
+  // firmware needs (boot.configure); a btrfs root of 20 GiB with snapshots,
+  // as the product's own layout has; 2 GiB of swap; and the rest of the disk
+  // left unpartitioned. The base role turns that space into an LVM volume
+  // group on each server's first run, for the separate volumes for the
+  // audit history and the container storage (storage_layout: volumes,
+  // roles/base/tasks/storage.yml). A root that filled the disk could not
+  // give the space back while mounted. "*" deletes whatever partitions
+  // exist and, unlike an empty search, does not stop on an empty disk.
+  storage: {
+    drives: [
+      {
+        partitions: [
+          { search: '*', delete: true },
+          { filesystem: { path: '/', type: { btrfs: { snapshots: true } } }, size: '20 GiB' },
+          { filesystem: { path: 'swap', type: 'swap' }, size: '2 GiB' },
+        ],
+      },
+    ],
+    boot: { configure: true },
+  },
 
   scripts: {
     post: [

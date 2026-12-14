@@ -18,7 +18,10 @@
 # unmounted). A volume grows while mounted when its setting is raised, or
 # (containers: auto) when the disk grows; it never shrinks. A host without
 # free space keeps one file system and warns on every run, never stops.
-# Skipped in a container (Molecule), which has no disks of its own.
+# Skipped in a container (Molecule), which has no disks of its own, and in
+# a golden image's build (packer/bootstrap.yml sets base_image_build): the
+# installer leaves the space free, and each server makes its volumes on its
+# first run, sized for its own disk rather than the build's.
 # =============================================================================
 
 - name: Refuse an unknown storage layout
@@ -36,6 +39,7 @@
   when:
     - storage_layout == 'volumes'
     - not (base_in_container | bool)
+    - not (base_image_build | default(false) | bool)
   vars:
     _probe: >-
       storage-probe.py

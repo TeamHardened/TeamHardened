@@ -32,8 +32,24 @@ The following are intentionally left out of the Packer build and applied during 
 | BunkerWeb WAF | Requires deployment-specific hostnames |
 | Backups | Requires repository credentials from vault |
 | Vault secrets | Never baked into images |
+| The storage volumes (`/var/log/audit`, container storage) | Sized for each server's own disk on its first run: see [The disk](#the-disk-a-root-of-fixed-size-the-rest-left-free) |
 
 ---
+
+## The disk: a root of fixed size, the rest left free
+
+The installers give the root file system a fixed share of the disk and leave the rest unused. On each server's first run, the base role turns that space into separate volumes for the audit history and the container storage, so a project that fills its storage cannot fill the disk that logging and auditing write to ([Separate volumes for what can fill the disk](../roles/base/README.md#separate-volumes-for-what-can-fill-the-disk)). The space has to be left when the disk is first partitioned: Rocky's XFS root can never shrink, and ext4 shrinks only while unmounted.
+
+The image itself gets no volumes (`base_image_build` in [bootstrap.yml](bootstrap.yml)): made during the build, they would be sized for the build's disk and copied into every server. A server whose disk is larger than the template's gets the extra space too, as a new partition at the end of its disk.
+
+| Installer | Root | Left free |
+|---|---|---|
+| [Rocky](http/rocky10-ks.cfg#L89 "§doc packer.rocky-partitions") | 20 GiB XFS and 2 GiB swap, on LVM | the rest of the volume group |
+| [Debian](http/debian13-preseed.cfg#L104 "§doc packer.debian-partitions") | about 22 GB for root and swap together, on LVM | the rest of the volume group |
+| [Ubuntu](http/ubuntu26-cloud-init/user-data#L64 "§doc packer.ubuntu-partitions") | half the volume group (Subiquity's `scaled` sizing) | the other half |
+| [openSUSE](http/opensuse16-agama.jsonnet#L41 "§doc packer.opensuse-partitions") | 20 GiB btrfs with snapshots, and 2 GiB swap | the rest of the disk, unpartitioned |
+
+The build disks are 50 GB by default (`<platform>_disk_size`), thinly provisioned, so a server made from the template unchanged still has room for both volumes: 5 GiB for the audit history, at least 10 GiB for the container storage, and a fifth of the space kept in reserve. Linode and Hetzner start from the provider's image, whose root fills the disk: their servers run with one file system, and say so on every run, until the launch role gives them a second disk.
 
 ## How the files are laid out
 

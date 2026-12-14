@@ -122,8 +122,8 @@ variable "proxmox_memory" {
 # Disk size for the build VM (and resulting template).
 variable "proxmox_disk_size" {
   type        = string
-  description = "Disk size for the build VM. Becomes the template disk size. Format: 20G, 40G, etc."
-  default     = "20G"
+  description = "Disk size for the build VM. Becomes the template disk size. Format: 50G, 80G, etc."
+  default     = "50G"
 }
 
 # Run the build VM without KVM, with QEMU emulating the CPU (much slower).

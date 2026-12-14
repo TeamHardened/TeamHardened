@@ -9,6 +9,7 @@
 | [container-dns.yml](container-dns.yml) | Root Docker's, rootless Podman's and rootless Docker's containers resolve through the host's resolver, any other DNS server is refused and logged, after a reboot too, and [`dns_provider: dhcp`](../../roles/dns/README.md#on-your-runtime) takes it all out |
 | [router-advertisements.yml](router-advertisements.yml) | A forged IPv6 router advertisement gives the host neither an address nor a route once the [base role](../../roles/base/README.md#ipv6-router-advertisements) refuses them, whichever of the kernel, systemd-networkd, NetworkManager or dhcpcd listens, and `ipv6_router_advertisements: accept` undoes it live |
 | [base-hardening.yml](base-hardening.yml) | On a host the playbook provisioned, the [base role](../../roles/base/README.md)'s kernel measures work: no refused module loads (from an ordinary account's socket, root's mount or `modprobe`), the kernel booted with its options and refuses a module whose signature was cut off, `/proc` hides other accounts' processes, `/tmp` gives no setuid or device rights, `/var/tmp` none and runs no program, io_uring is refused, the clock follows an NTS-authenticated server, and SELinux or AppArmor enforces |
+| [storage.yml](storage.yml) | On a host the playbook provisioned from a golden image that left free space, the [base role](../../roles/base/README.md#separate-volumes-for-what-can-fill-the-disk)'s volumes work: `/var/log/audit` and the container storage come up at boot from their own volumes, with their mount options and SELinux labels, nothing is left hidden under them, auditd writes to its volume, and a project's build account still builds an image with `/var/tmp` `noexec` |
 | [tailscale-dns.yml](tailscale-dns.yml) | With a DNS provider, [Tailscale](../../roles/tailscale/README.md) answers only the tailnet's names, and that route survives restarts and the dns role |
 
 ## Why audit rules need a kernel
@@ -42,6 +43,20 @@ ansible-playbook tests/kernel/base-hardening.yml -i <inventory> -l <test host>
 ```
 
 The test fails with every problem it found, for example `boot options missing from /proc/cmdline (reboot after the run?)`.
+
+## Why the storage volumes need a provisioned host
+
+The base role makes the volumes from the host's own disks, which a container does not have, and only on a host whose installer left free space: one built from a golden image ([The disk](../../packer/README.md#the-disk-a-root-of-fixed-size-the-rest-left-free)), or with a second disk in `storage_disk`. Like the base role's test, it runs on such a VM after `playbook.yml` and a reboot, and reads `storage_layout`, `container_platform` and `base_var_tmp_options` from the inventory:
+
+- **Mounted at boot:** each volume is mounted from a logical volume of its name, ext4, with its options, and has its line in `/etc/fstab`. The host must have booted after `/etc/fstab` last changed, so the mounts came from the boot, not from the playbook's run. A bind mount of `/` shows what each mount covers: the audit records the role moved must not still be there.
+- **Labels and auditd:** where SELinux is enabled, `restorecon -n` finds no file with a label other than the policy's, and `/var/log/audit` is `auditd_log_t`. A message sent with `auditctl -m` must arrive in `audit.log`, on the audit volume.
+- **What runs:** a program copied onto the audit volume is refused, a device file on either volume does not open, and a program on the container volume runs, since every container's programs live there.
+- **A build with `/var/tmp` `noexec`:** on Podman hosts, the first `ct-build-<project>` account builds an image that copies a script from its context and runs it, then runs it again straight from the bind-mounted context. It uses an image the account already holds (one with `/bin/sh`) and pulls nothing; without one, the report says the build was skipped.
+
+```bash
+scripts/ansible-connect.py -i <inventory> -l <test host>
+ansible-playbook tests/kernel/storage.yml -i <inventory> -l <test host>
+```
 
 ## Running them
 

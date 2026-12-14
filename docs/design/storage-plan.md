@@ -1,6 +1,6 @@
 # Storage: separate volumes for what can fill the disk
 
-**Status:** proposed (2026-12-13); steps 1 and 2 built (the `/var/tmp` bind mount; the volumes in the base role, tested on loop devices, not yet on the lab's VMs). Decided so far: three layouts are offered as one setting, separate volumes are the default, and `/var/log/audit` gets a volume of its own in that default. `nosuid` on container storage is the admins' choice, off by default. The [open questions](#open-questions) need answers before building.
+**Status:** proposed (2026-12-13); steps 1 and 2 built (the `/var/tmp` bind mount; the volumes in the base role, tested on loop devices, not yet on the lab's VMs), and the installers of step 3 (not yet built in the lab). The lab test is [tests/kernel/storage.yml](../../tests/kernel/storage.yml). Decided so far: three layouts are offered as one setting, separate volumes are the default, and `/var/log/audit` gets a volume of its own in that default. `nosuid` on container storage is the admins' choice, off by default. A golden image's build makes no volumes: each server makes its own on its first run. The [open questions](#open-questions) need answers before building.
 
 ## The problem
 
@@ -60,15 +60,19 @@ How each platform gets there:
 
 | Platform | How the space is set aside | Work |
 |---|---|---|
-| Rocky (kickstart) | `part /boot`, `part pv.01 --grow`, `volgroup`, `logvol /` and `logvol swap` with fixed sizes, the rest of the group left free | replace `autopart` |
-| Debian (preseed) | `partman-auto-lvm/guided_size` set to the root size, which leaves the rest of the volume group free | one line, to verify |
-| Ubuntu (autoinstall) | an explicit `storage: config:` with the root volume's size, in place of `layout: lvm` (whose default sizing policy is to verify) | a storage section |
-| openSUSE (Agama) | a `storage` section: btrfs root of a fixed size with its snapshots, swap, the rest of the disk unpartitioned (source 2) | a storage section |
+| Rocky (kickstart) | `reqpart --add-boot`, `part pv.01 --grow`, `volgroup rl`, `logvol /` (20 GiB XFS) and `logvol swap` (2 GiB), the rest of the group left free | built, to verify in the lab |
+| Debian (preseed) | `partman-auto-lvm/guided_size` 22 GB, which `atomic` divides between root and swap; the rest of the volume group should stay free | built, to verify (open question 4) |
+| Ubuntu (autoinstall) | `layout: lvm` with `sizing-policy: scaled` (Subiquity's default): root gets half of a 20–200 GiB volume group, the rest stays free. An exact root size would need the full action list, one per firmware | built, to verify in the lab |
+| openSUSE (Agama) | a `storage` section: btrfs root of 20 GiB with snapshots, 2 GiB swap, `boot.configure`, the rest of the disk unpartitioned (source 2) | built, to verify in the lab |
 | Proxmox, vSphere | the template's own free space, plus whatever the clone adds (source 2). The launch role may grow the clone's disk to `launch_disk_gb`. | a launch setting |
 | Linode | A Linode can hold several local disks within its plan's storage. The launch role creates the instance without its default disk, then a root disk from the image (`storage_root_gb`) and a second disk with the rest, and records it as `storage_disk`. No extra cost. | launch role |
 | Hetzner | The local disk is one partition that cloud-init grows at first boot. Either the Packer build shrinks the snapshot's root and turns off cloud-init's `growpart` (open question 1), or the launch role attaches a Hetzner Volume (network storage, billed separately, slower) and records it as `storage_disk`. Until one of them is built, Hetzner hosts warn and run `single`. | to prototype |
 
-`storage_root_gb` (default 20) sizes the root file system wherever the playbook decides it: the installers, the Linode root disk, the Hetzner shrink. 20 GB holds the operating system, the packages, AIDE's and the scanners' databases, the journal and `/var/log`.
+The installers give root 20 GiB (Ubuntu: half the volume group), which holds the operating system, the packages, AIDE's and the scanners' databases, the journal and `/var/log`. Their files are static, served as they are by Packer, so the size is written in each; `storage_root_gb` (default 20) will size root where the playbook itself decides it: the Linode root disk, the Hetzner shrink, and the installers too if Packer comes to render their files from the deployment's settings.
+
+The ISO builds' disks are 50 GB by default (thin), so a server made from the template unchanged has room for both volumes: about 27 GiB free, of which a fifth is kept in reserve, 5 GiB go to the audit volume and the rest (over the 10 GiB minimum) to the container storage.
+
+**The image build makes no volumes.** `packer/bootstrap.yml` sets `base_image_build`, and the base role leaves the free space as the installer left it. Volumes made in the template would be sized for the build's disk and copied into every server, and the audit volume would carry the build's records. Each server makes its own on its first run, sized for its own disk, the same way whether it was made from a template or installed by hand.
 
 ### The volumes
 
@@ -160,13 +164,13 @@ The `cis` sizes, and whether `storage_root_gb` means the same there (where `/var
 1. **Hetzner.** Can the Packer build shrink the snapshot's ext4 root unattended (boot the build server into Hetzner's rescue system after the provisioners, `resize2fs` and `parted`, back to the snapshot), and does turning off `growpart` keep the rest of the disk free on every server created from it? If not: is a Hetzner Volume acceptable as the default, given its cost?
 2. **Linode.** Does `linode.cloud.instance` create the instance with an explicit list of disks and a configuration profile, or does the launch role need separate calls for the disks?
 3. **`cis` sizes.** Fixed sizes per volume, or shares of the disk? The second suits every disk size but makes a template's layout depend on the disk it was built on.
-4. **Debian's `guided_size` and Ubuntu's sizing policy.** Do they leave the free space in the volume group as described? To verify on the Hyper-V lab before writing the recipes around them.
+4. **Debian's `guided_size`.** Its documentation says only that it is "the amount of space that will be used for the LVM volume group": whether the rest of the group stays free, and whether swap is inside it, is to verify in the Hyper-V lab. (Ubuntu's `scaled` policy is documented: half of a 20–200 GiB volume group.)
 5. ~~**Changing layout later.**~~ Decided: the run warns with the steps and keeps the folder on `/` ([Moving what is already there](#moving-what-is-already-there)).
 
 ## Building it, in order
 
 1. `single`: the `/var/tmp` bind mount in the base role's [mounts.yml](../../roles/base/tasks/mounts.yml) (built, 2026-12-13: `base_var_tmp_options`, which `storage_layout` will set). The `/var/log` and `/home` bind mounts follow with `cis`. Useful on its own, and every other layout builds on it.
 2. The volumes in the base role ([storage.yml](../../roles/base/tasks/storage.yml), planned by [storage-probe.py](../../roles/base/files/storage-probe.py)), sources 1 to 3, with the audit move, `restorecon`, growth by setting and the alerts (built, 2026-12-13). Tested on loop devices in a privileged container: an LVM root with free extents, the same disk grown by 10 GB (GPT backup moved, a partition added, the container volume grown while mounted), a root not on LVM, and a named disk refused while it held a file system; each second run changed nothing. Still to test in the Hyper-V lab, with a template that leaves free space, and with SELinux enforcing.
-3. The four installer recipes, then the launch role (Linode disks, Proxmox and vSphere disk growth), then Hetzner after open question 1.
+3. The four installer recipes (built, 2026-12-13, with 50 GB build disks and no volumes in the image; to verify in the lab with [tests/kernel/storage.yml](../../tests/kernel/storage.yml)), then the launch role (Linode disks, Proxmox and vSphere disk growth), then Hetzner after open question 1.
 4. The `storage_containers_nosuid` option and its Molecule check, then `cis`, then the compliance results and waivers.
 5. The base role's README: what each layout protects against and what it costs, linked to the code section by section.

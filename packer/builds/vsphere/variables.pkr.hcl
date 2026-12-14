@@ -103,8 +103,8 @@ variable "vsphere_memory" {
 # Disk size in MB for the build VM.
 variable "vsphere_disk_size" {
   type        = number
-  description = "Disk size in MB for the build VM. 20480 = 20 GB."
-  default     = 20480
+  description = "Disk size in MB for the build VM. 51200 = 50 GB."
+  default     = 51200
 }
 
 # URL to download the OS ISO.

@@ -33,6 +33,14 @@
   # NOTE: Bootstrap roles do not use vault variables. Settings come from the
   # roles' defaults and the deployment's files passed via extra_arguments.
 
+  vars:
+    # A golden image, not a server: the base role leaves the free space the
+    # installer set aside (packer/http/) for each server's first run, which
+    # makes the storage volumes sized for that server's own disk
+    # (roles/base/tasks/storage.yml). Volumes made here would be sized for
+    # the build's disk and carried into every server.
+    base_image_build: true
+
   pre_tasks:
     # Verify the base image is a supported distribution RELEASE before baking
     # anything into it. Same rule as the "Verify supported distribution" task

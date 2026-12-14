@@ -61,10 +61,19 @@ autoinstall:
     - curl
     - linux-cloud-tools-virtual
 
+  # §doc packer.ubuntu-partitions — Root of half the disk, the rest left free
   # LVM, like the Debian preseed: volumes can grow without a reboot.
+  # sizing-policy "scaled" (Subiquity's default, written out because the
+  # free space depends on it) gives the root volume half of the volume
+  # group on disks of 20 to 200 GiB (10 GiB below that, 100 GiB above) and
+  # leaves the rest free: the base role makes the separate volumes for the
+  # audit history and the container storage there on each server's first
+  # run (storage_layout: volumes, roles/base/tasks/storage.yml). An exact
+  # root size would need Subiquity's full action list, one per firmware.
   storage:
     layout:
       name: lvm
+      sizing-policy: scaled
 
   # ---------------------------------------------------------------------------
   # Late commands: the build-time root login

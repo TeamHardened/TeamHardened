@@ -3,9 +3,10 @@
 # Storage — separate volumes for what can fill the disk
 #
 # Read by the base role (tasks/storage.yml), which makes the volumes, and by
-# the auditd role, which sizes the audit history to its volume. The design,
-# and what is still to come (the installers leaving free space, the launch
-# role's disks, the cis layout): docs/design/storage-plan.md
+# the auditd role, which sizes the audit history to its volume. The golden
+# images' installers leave the free space (packer/README.md, "The disk").
+# The design, and what is still to come (the launch role's disks, the cis
+# layout): docs/design/storage-plan.md
 # =============================================================================
 
 # §doc storage.settings — Separate volumes for what can fill the disk

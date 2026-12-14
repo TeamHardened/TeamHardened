@@ -1,0 +1,285 @@
+---
+# =============================================================================
+# tests/kernel/storage.yml — the storage volumes and /var/tmp, on real VMs
+#
+# WHY A TEST OUTSIDE MOLECULE:
+#   The base role makes the volumes from the host's own disks
+#   (roles/base/tasks/storage.yml), and skips them in a container, which has
+#   none. This test runs on a VM that playbook.yml provisioned, built from a
+#   golden image whose installer left free space (packer/README.md, "The
+#   disk"), and that has rebooted since, and checks what the host does:
+#     1. /var/log/audit, and the container storage, are each mounted from
+#        their own LVM volume at boot (from /etc/fstab), ext4, with the
+#        options the role gives them; nothing is left hidden under them;
+#     2. their SELinux labels are the policy's (where SELinux is enabled);
+#     3. auditd writes to its volume: a message sent now arrives there;
+#     4. a program on the audit volume does not run, a device file on
+#        either volume does not open, and a program on the container
+#        volume runs (every container's programs live there);
+#     5. a project's build account still builds an image with /var/tmp
+#        mounted noexec (Podman keeps its temporary files there): COPY a
+#        script from the build context and run it, and run it straight from
+#        the context, bind-mounted. Only with an image the account already
+#        holds, with a shell in it: the test pulls nothing. Without one the
+#        report says it was skipped.
+#   It reads the deployment's settings (storage_layout, container_platform,
+#   base_var_tmp_options) from the inventory, and removes what it made.
+#   ansible-playbook tests/kernel/storage.yml -i <inventory>
+# =============================================================================
+
+- name: The storage volumes on real VMs
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    _dir: /run/kernel-test-storage
+    _layout: "{{ storage_layout | default('volumes') }}"
+    _platform: "{{ container_platform | default('podman') }}"
+    # Where the base role puts the container storage (roles/base/vars/main.yml).
+    _containers_path: >-
+      {{ projects_accounts_home | default('/var/lib/project-accounts') if _platform in ['podman', 'docker']
+         else '/var/lib/docker' if _platform == 'docker_root'
+         else '/var/lib/containerd' if _platform == 'kubernetes' else '' }}
+    _volumes: >-
+      {{ ({'audit': {'path': '/var/log/audit', 'options': ['nodev', 'nosuid', 'noexec']}}
+          | combine({'containers': {'path': _containers_path | trim, 'options': ['nodev']}}
+                    if _containers_path | trim else {}))
+         if _layout == 'volumes' else {} }}
+    _var_tmp_wanted: "{{ base_var_tmp_options | default(['nodev', 'nosuid', 'noexec']) }}"
+  tasks:
+    - name: Check the playbook provisioned this host
+      ansible.builtin.stat:
+        path: /etc/modprobe.d/00-teamhardened-blocklist.conf
+      register: _provisioned
+      failed_when: not _provisioned.stat.exists
+      # Without it, there is nothing to test: run playbook.yml on the VM,
+      # reboot it, then this test.
+
+    # In /run, so it is gone at the next boot even if the test stops
+    # half-way; removed at the end otherwise.
+    - name: Make a directory for the test
+      ansible.builtin.file:
+        path: "{{ _dir }}"
+        state: directory
+        mode: "0700"
+
+    # ---- 1. Mounted at boot, from their own volumes --------------------------
+    # A mount the playbook made by hand would pass every other check: the
+    # host must have booted after /etc/fstab last changed, so every mount in
+    # it came from the boot.
+    - name: Read when the host booted and when /etc/fstab last changed
+      ansible.builtin.shell: |
+        echo "$(( $(date +%s) - $(cut -d. -f1 /proc/uptime) ))"
+        stat -c %Y /etc/fstab
+      register: _times
+      changed_when: false
+
+    - name: Read each volume's mount, its fstab line and its logical volume
+      ansible.builtin.shell: |
+        set -u -o pipefail
+        p={{ item.value.path | quote }}
+        echo "mount=$(findmnt -no SOURCE,FSTYPE,OPTIONS --mountpoint "$p" || true)"
+        echo "fstab=$(findmnt --fstab -no SOURCE,OPTIONS --mountpoint "$p" || true)"
+        src=$(findmnt -no SOURCE --mountpoint "$p" || true)
+        echo "lv=$( [ -n "$src" ] && lvs --noheadings -o vg_name,lv_name "$src" 2>/dev/null | xargs || true)"
+      args:
+        executable: /bin/bash
+      loop: "{{ _volumes | dict2items }}"
+      loop_control:
+        label: "{{ item.key }} at {{ item.value.path }}"
+      register: _mounts
+      changed_when: false
+
+    # What the role moved onto the audit volume must be gone from / (a
+    # bind mount of / shows what the mounts on it cover).
+    - name: Look under each volume's mount point on /
+      ansible.builtin.shell: |
+        set -eu -o pipefail
+        mkdir -p {{ _dir }}/root
+        mount --bind / {{ _dir }}/root
+        trap 'umount {{ _dir }}/root' EXIT
+        for p in {{ _volumes.values() | map(attribute='path') | map('quote') | join(' ') }}; do
+          echo "$p $(find {{ _dir }}/root"$p" -mindepth 1 2>/dev/null | wc -l)"
+        done
+      args:
+        executable: /bin/bash
+      register: _hidden
+      changed_when: false
+      when: _volumes | length > 0
+
+    # ---- 2. SELinux labels ---------------------------------------------------
+    # restorecon -n changes nothing; -v names each file whose label is not
+    # the policy's.
+    - name: Compare each volume's labels with the policy's
+      ansible.builtin.shell: |
+        set -o pipefail
+        if ! selinuxenabled 2>/dev/null; then echo "no-selinux"; exit 0; fi
+        ls -Zd /var/log/audit | awk '{print "audit-dir " $1}'
+        for p in {{ _volumes.values() | map(attribute='path') | map('quote') | join(' ') }}; do
+          restorecon -R -n -v "$p" | sed 's/^/mislabelled /'
+        done
+      args:
+        executable: /bin/bash
+      register: _labels
+      changed_when: false
+      when: _volumes | length > 0
+
+    # ---- 3. auditd writes to its volume --------------------------------------
+    - name: Send auditd a message and find it on its volume
+      ansible.builtin.shell: |
+        set -u
+        tag="storage-test-$$-$(date +%s)"
+        auditctl -m "$tag"
+        for i in $(seq 1 10); do
+          if grep -q "$tag" /var/log/audit/audit.log; then
+            echo "found on $(findmnt -no SOURCE -T /var/log/audit/audit.log)"; exit 0
+          fi
+          sleep 1
+        done
+        echo "not found"
+      args:
+        executable: /bin/bash
+      register: _auditd
+      changed_when: false
+      when: "'audit' in _volumes"
+
+    # ---- 4. What each volume lets run and open -------------------------------
+    - name: Try a program and a device file on each volume
+      ansible.builtin.shell: |
+        set -u
+        d={{ item.value.path | quote }}
+        cp /usr/bin/true "$d/.kernel-test-true"
+        if "$d/.kernel-test-true" 2>/dev/null; then echo "program ran"; else echo "program refused"; fi
+        mknod "$d/.kernel-test-null" c 1 3
+        if echo x > "$d/.kernel-test-null" 2>/dev/null; then echo "device opened"; else echo "device refused"; fi
+        rm -f "$d/.kernel-test-true" "$d/.kernel-test-null"
+      args:
+        executable: /bin/bash
+      loop: "{{ _volumes | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      register: _behaviour
+      changed_when: false
+
+    # ---- 5. A rootless build with /var/tmp noexec ----------------------------
+    # The first build account (ct-build-<project>) with an image that has a
+    # shell. The context is a folder in the account's home, as a project's
+    # own is; the image and the folder are removed afterwards.
+    - name: Build an image as a project's build account
+      ansible.builtin.shell: |
+        set -u -o pipefail
+        acct=$(getent passwd | awk -F: '$1 ~ /^ct-build-/ {print $1; exit}')
+        [ -n "$acct" ] || { echo "skipped: no build account (no project with a build)"; exit 0; }
+        uid=$(id -u "$acct"); home=$(getent passwd "$acct" | cut -d: -f6)
+        as() { (cd / && runuser -u "$acct" -- env -i HOME="$home" XDG_RUNTIME_DIR=/run/user/$uid PATH=/usr/bin:/bin "$@"); }
+        [ -d /run/user/$uid ] || { echo "skipped: $acct has no running user manager"; exit 0; }
+        img=""
+        for i in $(as podman images --format '{{ "{{" }}.ID{{ "}}" }}' 2>/dev/null); do
+          if as podman run --rm --network none --pull never --entrypoint /bin/sh "$i" -c true >/dev/null 2>&1; then img=$i; break; fi
+        done
+        [ -n "$img" ] || { echo "skipped: $acct holds no image with /bin/sh"; exit 0; }
+        ctx=$(as mktemp -d "$home/.kernel-test-ctx.XXXXXX")
+        as sh -c "printf '#!/bin/sh\necho context-script-ran\n' > $ctx/hello.sh && chmod 0755 $ctx/hello.sh"
+        as sh -c "printf 'FROM %s\nCOPY hello.sh /hello.sh\nRUN /hello.sh\nRUN --mount=type=bind,target=/ctx /ctx/hello.sh\n' $img > $ctx/Containerfile"
+        tag=localhost/kernel-test-storage:$$
+        if out=$(as podman build --network none --pull never --no-cache -t "$tag" "$ctx" 2>&1); then
+          echo "built as $acct from $img: $(echo "$out" | grep -c context-script-ran) script run(s)"
+          as podman rmi -f "$tag" >/dev/null 2>&1 || true
+        else
+          echo "failed as $acct: $(echo "$out" | tail -n 5 | tr '\n' ' ')"
+        fi
+        rm -rf -- "$ctx"
+      args:
+        executable: /bin/bash
+      register: _build
+      changed_when: false
+      when: _platform == 'podman'
+
+    - name: Remove the test's directory
+      ansible.builtin.file:
+        path: "{{ _dir }}"
+        state: absent
+
+    # ---- The verdict ---------------------------------------------------------
+    - name: Report what the host did
+      vars:
+        _booted: "{{ _times.stdout_lines[0] | int }}"
+        _fstab_changed: "{{ _times.stdout_lines[1] | int }}"
+        # {volume: {mount, fstab, lv}} from the lines "mount=...", "fstab=...", "lv=...".
+        _read: >-
+          {%- set r = {} -%}
+          {%- for res in _mounts.results -%}
+          {%-   set _ = r.update({res.item.key: dict(res.stdout_lines | map('regex_replace', '=.*', '')
+                                              | zip(res.stdout_lines | map('regex_replace', '^[a-z]+=', '')))}) -%}
+          {%- endfor -%}
+          {{ r }}
+        _hidden_counts: >-
+          {{ dict(_hidden.stdout_lines | default([]) | map('split') | map('first')
+                  | zip(_hidden.stdout_lines | default([]) | map('split') | map('last') | map('int'))) }}
+        _did: >-
+          {{ dict(_behaviour.results | map(attribute='item.key') | zip(_behaviour.results | map(attribute='stdout_lines'))) }}
+        _problems: >-
+          {%- set p = [] -%}
+          {%- if _layout == 'volumes' and _volumes | length > 0 and _fstab_changed | int > _booted | int -%}
+          {%- set _ = p.append('/etc/fstab changed after the host booted: reboot, then run the test again') -%}
+          {%- endif -%}
+          {%- for name, v in _volumes.items() -%}
+          {%-   set r = _read[name] | default({}) -%}
+          {%-   set m = (r.mount | default('')).split() -%}
+          {%-   if m | length < 3 -%}
+          {%-     set _ = p.append(v.path ~ ' is not a mount of its own (the role warns why on each run: free space?)') -%}
+          {%-   else -%}
+          {%-     if (r.lv | default('')).split() | last | default('') != name -%}
+          {%-       set _ = p.append(v.path ~ ' is mounted from ' ~ m[0] ~ ', not a logical volume named ' ~ name) -%}
+          {%-     endif -%}
+          {%-     if m[1] != 'ext4' -%}
+          {%-       set _ = p.append(v.path ~ ' is ' ~ m[1] ~ ', not ext4') -%}
+          {%-     endif -%}
+          {%-     for o in v.options if o not in m[2].split(',') -%}
+          {%-       set _ = p.append(v.path ~ ' is mounted without ' ~ o ~ ': ' ~ m[2]) -%}
+          {%-     endfor -%}
+          {%-   endif -%}
+          {%-   if not r.fstab | default('') -%}
+          {%-     set _ = p.append(v.path ~ ' has no line in /etc/fstab: it would not come back at boot') -%}
+          {%-   endif -%}
+          {%-   if _hidden_counts[v.path] | default(0) > 0 -%}
+          {%-     set _ = p.append(v.path ~ ' still holds ' ~ _hidden_counts[v.path] ~ ' files on /, under the mount') -%}
+          {%-   endif -%}
+          {%-   set d = _did[name] | default([]) -%}
+          {%-   if 'noexec' in v.options and 'program ran' in d -%}
+          {%-     set _ = p.append('a program on ' ~ v.path ~ ' ran') -%}
+          {%-   endif -%}
+          {%-   if 'noexec' not in v.options and 'program refused' in d -%}
+          {%-     set _ = p.append('a program on ' ~ v.path ~ ' was refused: containers could not run') -%}
+          {%-   endif -%}
+          {%-   if 'device opened' in d -%}
+          {%-     set _ = p.append('a device file on ' ~ v.path ~ ' opened') -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {%- for line in _labels.stdout_lines | default([]) if line.startswith('mislabelled ') -%}
+          {%-   set _ = p.append(line) -%}
+          {%- endfor -%}
+          {%- if 'audit' in _volumes and (_labels.stdout | default('')) is search('audit-dir')
+                 and (_labels.stdout | default('')) is not search('auditd_log_t') -%}
+          {%-   set _ = p.append('/var/log/audit is not labelled auditd_log_t: auditd cannot write') -%}
+          {%- endif -%}
+          {%- if 'audit' in _volumes and not (_auditd.stdout | default('')).startswith('found on') -%}
+          {%-   set _ = p.append('auditd\'s message did not reach /var/log/audit/audit.log') -%}
+          {%- elif 'audit' in _volumes and (_read.audit.mount | default('')).split() | first | default('-') not in _auditd.stdout -%}
+          {%-   set _ = p.append('auditd writes to ' ~ _auditd.stdout ~ ', not the audit volume') -%}
+          {%- endif -%}
+          {%- if (_build.stdout | default('')).startswith('failed') -%}
+          {%-   set _ = p.append('the build with /var/tmp ' ~ _var_tmp_wanted | join(',') ~ ' ' ~ _build.stdout) -%}
+          {%- elif (_build.stdout | default('')).startswith('built') and _build.stdout is search(': 0 script') -%}
+          {%-   set _ = p.append('the build\'s RUN step did not run the context\'s script: ' ~ _build.stdout) -%}
+          {%- endif -%}
+          {{ p }}
+      ansible.builtin.assert:
+        that: _problems | length == 0
+        fail_msg: "{{ _problems }}"
+        success_msg: >-
+          OK: layout {{ _layout }};
+          {% for name, v in _volumes.items() %}{{ v.path }} on {{ _read[name].mount }}; {% endfor %}
+          {{ (_labels.stdout_lines | default(['labels not checked'])) | first }};
+          auditd {{ _auditd.stdout | default('not checked') }};
+          build: {{ _build.stdout | default('not a Podman host') }}
