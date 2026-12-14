@@ -1,0 +1,61 @@
+---
+# Alertmanager — groups Prometheus' alerts and sends them on. One of the
+# three monitoring samples (README.md, beside this directory): each runs
+# as a project of its own, in its own account.
+#
+# On a host this playbook provisions, the monitoring_server role runs it
+# and gives it its configuration (./config is replaced by the host's,
+# checked with amtool first; alerts then go to the host's alert bridge,
+# and from there to email and chat) and its password (web_password).
+# Elsewhere it runs as it stands, with the files here.
+
+services:
+  alertmanager:
+    # Exact release, pinned to its digest (ci/image-digests.lock).
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.config.file=/etc/alertmanager/web-config.yml
+      - --web.listen-address=:9093
+      # Empty: no cluster listener. Port 9094 would otherwise accept
+      # cluster peers, which could add silences.
+      - --cluster.listen-address=
+    volumes:
+      - ./config:/etc/alertmanager:ro
+      # Silences and the notification log.
+      - alertmanager-data:/alertmanager:Z
+    secrets: [web_password]
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    # Loopback only: Prometheus and Grafana reach it there. Its API can
+    # silence alerts, so it is never put on the network.
+    ports:
+      - "127.0.0.1:9093:9093"
+    healthcheck:
+      # busybox wget, signed in with the password the three share.
+      test: ["CMD-SHELL", "wget -q -O /dev/null \"http://monitoring:$$(cat /run/secrets/web_password)@127.0.0.1:9093/-/healthy\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+# The password the three share, one file beside the three directories
+# (Prometheus' docker-compose.yml). On this playbook's hosts the host's
+# file replaces it.
+secrets:
+  web_password:
+    file: ../web_password.txt
+
+# Named for this service, so the three keep apart when combined
+# (../compose.all.yml).
+volumes:
+  alertmanager-data:

@@ -433,6 +433,10 @@ pipelines:
       #       as projects (Podman on Debian 13, rootless Docker on Rocky 10), each
       #       host attacking the other: nothing sent out, CrowdSec bans and alerts
       #       raised from their events.
+      #     - The monitoring_samples scenario runs the monitoring samples
+      #       (Prometheus, Alertmanager, Grafana) as three linked projects on
+      #       Podman and rootless Docker: configuration from the host checked in
+      #       their images, the password on, unlinked accounts refused.
       #     - The first_site scenario runs playbook.yml from nothing, as a new admin
       #       would: its prompts answered in a terminal create the deployment and
       #       vault, then the hardened WordPress sample is provisioned behind the
@@ -513,6 +517,7 @@ pipelines:
           - step: {<<: *molecule-own, name: "Molecule: projects_podman", script: [ci/molecule-run.sh projects_podman]}
           - step: {<<: *molecule-own, name: "Molecule: projects_docker", script: [ci/molecule-run.sh projects_docker]}
           - step: {<<: *molecule-own, name: "Molecule: honeypot", script: [ci/molecule-run.sh honeypot]}
+          - step: {<<: *molecule-own, name: "Molecule: monitoring_samples", script: [ci/molecule-run.sh monitoring_samples]}
           - step: {<<: *molecule-own, name: "Molecule: first_site", script: [ci/molecule-run.sh first_site]}
           - step: {<<: *molecule-own, name: "Molecule: bunkerweb_k8s", script: [ci/molecule-run.sh bunkerweb_k8s]}
           - step: {<<: *molecule-own, name: "Molecule: security_scanning", script: [ci/molecule-run.sh security_scanning]}

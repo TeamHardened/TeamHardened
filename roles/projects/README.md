@@ -378,7 +378,7 @@ The host writes them to a directory of the account's home that only root can cha
 
 A whole directory is mounted, not single files: a file renamed into a mounted directory shows at once, while a single-file mount (what Compose's own `configs:` are, outside Swarm) keeps showing the old file until the container is recreated. Keep passwords out of these files: the playbook prints an entry, its files' text included, when a check on it fails, so give the service its passwords as [secrets from the vault](#secrets-from-the-vault).
 
-**In the code:** [what is checked](tasks/validate.yml#L212 "§doc projects.configs-check"), [the files written](tasks/configs.yml#L2 "§doc projects.configs"), [each checked, then put in place](tasks/configs.yml#L85 "§doc projects.configs-write").
+**In the code:** [what is checked](tasks/validate.yml#L214 "§doc projects.configs-check"), [the files written](tasks/configs.yml#L2 "§doc projects.configs"), [each checked, then put in place](tasks/configs.yml#L85 "§doc projects.configs-write").
 
 ### Links between projects
 
@@ -396,6 +396,8 @@ The dashboard's services reach it as `http://metrics:9090` (or `host-loopback:90
 
 A port that is not linked is refused: a service that cannot reach another may simply be missing from `connects_to`. A change to a project's links restarts it, since only new containers get the new address.
 
+The [monitoring samples](../../samples/monitoring/README.md) use both: Prometheus' and Alertmanager's configuration from the host, and Grafana linked to the other two.
+
 ### Links to another host, over the VPN
 
 A link can also reach a project on another host of the deployment, when the two hosts share a VPN ([WireGuard](../wireguard/README.md) with a `wireguard_ip` on both, or [Tailscale](../tailscale/README.md) on both):
@@ -411,7 +413,7 @@ The dashboard's services still reach it as `http://metrics:9090`, which now reso
 
 The project linked to must run on a Podman host (`container_platform: podman`, the default); a project on a Docker host may link to it. A rootless Docker daemon binds its ports inside a network namespace of its own, where the host's VPN address doesn't exist, and passes traffic from outside to that namespace's own address, never to a publication on loopback. A Docker project could only be offered to another host by publishing it on every address, so the playbook refuses the link.
 
-Without a shared VPN the playbook refuses the link: the services' passwords, and everything else they send, would cross the internet in plain text ([the check](tasks/validate.yml#L319 "§doc projects.remote-links-check")). Both hosts must be in the same run when they use Tailscale, whose address is read from the host. The provider's VPN address may not exist yet when the project starts at boot, so a host that provides such a link lets ports be bound on an address it doesn't have yet (`net.ipv4.ip_nonlocal_bind`, [why](tasks/firewall.yml#L114 "§doc projects.vpn-bind")); the port answers once the VPN is up, and never listens on a public address.
+Without a shared VPN the playbook refuses the link: the services' passwords, and everything else they send, would cross the internet in plain text ([the check](tasks/validate.yml#L321 "§doc projects.remote-links-check")). Both hosts must be in the same run when they use Tailscale, whose address is read from the host. The provider's VPN address may not exist yet when the project starts at boot, so a host that provides such a link lets ports be bound on an address it doesn't have yet (`net.ipv4.ip_nonlocal_bind`, [why](tasks/firewall.yml#L114 "§doc projects.vpn-bind")); the port answers once the VPN is up, and never listens on a public address.
 
 ### Admin ports through an SSH tunnel
 
@@ -465,7 +467,7 @@ To take a project off for a while and keep its data, set `keep_data_on_removal: 
 projects_purge_kept_data: [chat]
 ```
 
-Kept data belongs to its engine: a project added back after `container_platform` changed is refused, since it would start on empty volumes ([the check](tasks/validate.yml#L378 "§doc projects.keep-data-check")).
+Kept data belongs to its engine: a project added back after `container_platform` changed is refused, since it would start on empty volumes ([the check](tasks/validate.yml#L380 "§doc projects.keep-data-check")).
 
 ### Changing a host's engine
 

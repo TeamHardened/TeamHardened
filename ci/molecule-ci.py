@@ -15,7 +15,7 @@ runs"), and by hand:
 reads) and, on stderr, why each was chosen.
 
 WHY ONLY THE CHANGED SCENARIOS:
-  All 22 scenarios take about ten hours of runner time and pull about 25 GB
+  All 23 scenarios take about ten hours of runner time and pull about 25 GB
   of images and packages. A change to one role needs only the scenarios
   that run that role. "changed" maps each changed file to them:
 
@@ -220,6 +220,11 @@ class Repo:
         readers = {r for r, reads in self.role_reads.items() if path in reads}
         if readers:
             hit = {s for s in self.scenarios if self.scenario_roles[s] & readers}
+            # A sample's file a role reads too (the Grafana sample's
+            # dashboard): the sample's own scenarios as well.
+            m = re.match(r"samples/([^/]+)/", path)
+            if m:
+                hit |= {s for s in self.scenarios if f"samples/{m.group(1)}/" in self.scenario_refs[s]}
             return hit, "read by role " + ", ".join(sorted(readers))
         if any(re.match(p, path) for p in NONE_PATTERNS):
             return set(), "no scenario runs it"

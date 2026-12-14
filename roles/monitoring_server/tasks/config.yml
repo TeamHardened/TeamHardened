@@ -357,7 +357,8 @@
 
 - name: Install the starter dashboard
   ansible.builtin.copy:
-    src: node-overview.json
+    # The Grafana sample's starter dashboard, one copy for both.
+    src: "{{ role_path }}/../../samples/monitoring/grafana/config/dashboards/node-overview.json"
     dest: "{{ monitoring_server_dir }}/grafana/dashboards/node-overview.json"
     owner: root
     group: "{{ monitoring_server_accounts.grafana }}"

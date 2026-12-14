@@ -1,0 +1,76 @@
+---
+# Prometheus — collects the hosts' metrics and evaluates the alert rules.
+# One of the three monitoring samples (README.md, beside this directory):
+# each runs as a project of its own, in its own account.
+#
+# On a host this playbook provisions, the monitoring_server role runs it
+# and gives it its configuration (./config is replaced by the host's,
+# checked with promtool first) and its password (web_password). Elsewhere
+# it runs as it stands, with the files here (README.md, "Running them
+# elsewhere").
+
+services:
+  prometheus:
+    # Exact release, pinned to its digest (ci/image-digests.lock): a tag
+    # the publisher's account republishes cannot bring other code. The
+    # distroless image has no shell or package manager for an intruder.
+    image: prom/prometheus:v3.16.0-distroless@sha256:e8b8fb0e336fe0affce6f9ea347b11d24975465fd3ba8119420186679c3efd5f
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # The oldest data goes once either limit is reached.
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=8GB
+      # Its users and response headers (config/web-config.yml).
+      - --web.config.file=/etc/prometheus/web-config.yml
+      - --web.listen-address=:9090
+      # Not enabled, on purpose: --web.enable-admin-api (deletes series)
+      # and --web.enable-lifecycle (shutdown and reload over HTTP). A
+      # changed configuration is applied with SIGHUP instead.
+    # Read-only from this directory, so Prometheus cannot change its own
+    # rules or the password file's path.
+    volumes:
+      - ./config:/etc/prometheus:ro
+      # :Z: on SELinux hosts, relabelled for this container at each start
+      # (the projects README, "Writing Compose files for a rootless host").
+      - prometheus-data:/prometheus:Z
+    secrets: [web_password]
+    # The image read-only: a compromised Prometheus cannot replace a
+    # program in it. It writes its data (the volume) and nothing else.
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+    # No capabilities: it listens on 9090 and reads files.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # A runaway query stops here, not at the host's other projects.
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 256
+    # Loopback only: Grafana and admins (an SSH tunnel) reach it there.
+    ports:
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      # promtool is in the image; it signs in as the other two do
+      # (config/promtool-http.yml).
+      test: ["CMD", "/bin/promtool", "check", "healthy", "--url=http://127.0.0.1:9090",
+             "--http.config.file=/etc/prometheus/promtool-http.yml"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+# The password the three use between them, one file beside the three
+# directories. On this playbook's hosts the host's file replaces it;
+# elsewhere, put a random one in it (README.md; never committed:
+# .gitignore).
+secrets:
+  web_password:
+    file: ../web_password.txt
+
+# Named for this service, so the three keep apart when combined
+# (../compose.all.yml).
+volumes:
+  prometheus-data:

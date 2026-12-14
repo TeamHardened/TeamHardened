@@ -1,0 +1,33 @@
+{
+  "id": "grafana",
+  "name": "Grafana, with login throttling",
+  "settings": {
+    "SERVER_NAME": "grafana.example.com",
+    "USE_REVERSE_PROXY": "yes",
+    "REVERSE_PROXY_HOST": "http://grafana:3000",
+    "REVERSE_PROXY_URL": "/",
+    "REVERSE_PROXY_WS": "yes",
+    "AUTO_LETS_ENCRYPT": "yes",
+    "REDIRECT_HTTP_TO_HTTPS": "yes",
+    "USE_ANTIBOT": "no",
+    "LIMIT_REQ_URL_1": "^/login$",
+    "LIMIT_REQ_RATE_1": "1r/s"
+  },
+  "steps": [
+    {
+      "title": "Adjust domains",
+      "subtitle": "Grafana's host name, and where BunkerWeb reaches it",
+      "settings": ["SERVER_NAME", "REVERSE_PROXY_HOST", "AUTO_LETS_ENCRYPT"]
+    },
+    {
+      "title": "Live dashboards",
+      "subtitle": "WebSockets for Grafana Live; no bot challenge, which would break the dashboards' API calls",
+      "settings": ["REVERSE_PROXY_WS", "USE_ANTIBOT"]
+    },
+    {
+      "title": "Protect logins",
+      "subtitle": "HTTPS only, and one login attempt a second per address",
+      "settings": ["REDIRECT_HTTP_TO_HTTPS", "LIMIT_REQ_URL_1", "LIMIT_REQ_RATE_1"]
+    }
+  ]
+}

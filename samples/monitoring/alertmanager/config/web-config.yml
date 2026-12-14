@@ -1,0 +1,20 @@
+---
+# Who may use Alertmanager's web interface and API (the exporter toolkit's
+# format), re-read on every request.
+#
+# As shipped: no password. The port is on 127.0.0.1 only, but every
+# account on that machine can connect there and silence alerts. Give it
+# the password the other two use:
+#
+#   htpasswd -nbBC 10 monitoring "$(cat web_password.txt)"
+#
+# and put the hash after "monitoring:" below (README.md). On this
+# playbook's hosts the monitoring_server role writes this file with it.
+#
+# basic_auth_users:
+#   monitoring: "$2y$10$..."
+
+http_server_config:
+  headers:
+    X-Content-Type-Options: nosniff
+    X-Frame-Options: deny

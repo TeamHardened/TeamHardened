@@ -1,0 +1,128 @@
+---
+# =============================================================================
+# molecule/monitoring_samples/converge.yml — users, firewall and projects,
+# with the three monitoring samples as projects
+#
+# The real defaults (roles/common and each role's own) are loaded; only what
+# the test needs is overridden (as role parameters, which take precedence
+# over the defaults):
+#   container_platform — podman on Debian, docker on Rocky
+#   projects — the three samples, as the monitoring_server role will give
+#       them (docs/design/monitoring-podman-plan.md, §3.3): Prometheus' and
+#       Alertmanager's files from the host with the password turned on,
+#       Grafana with the sample's own data sources
+#   projects_docker_registry_mirrors — Docker Hub through mirror.gcr.io
+# =============================================================================
+
+- name: Converge — the monitoring samples as projects
+  hosts: all
+  become: true
+  vars:
+    test_vars: &test_vars
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      server_timezone: UTC
+      alert_email_from: alerts@molecule.test
+      alert_email: ops@molecule.test
+      alert_email_subject_prefix: "[MOLECULE]"
+      alert_email_ops: ""
+      container_platform: "{{ 'podman' if ansible_facts.os_family == 'Debian' else 'docker' }}"
+      admin_group: admins
+      admin_users:
+        - name: opsadmin
+          uid: 1001
+          comment: "Molecule superuser"
+          email: opsadmin@molecule.test
+          ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINY9gjOlPyLG7RwPzaordBJz87EeL9dzwFC5XjTLZQB2 opsadmin@molecule"
+      port_knocking_enabled: false
+      tailscale_enabled: false
+      tailscale_ssh: false
+      cloudflared_enabled: false
+      wireguard_enabled: false
+      webhook_enabled: false
+      ids_enabled: false
+      gui_x11_forwarding_enabled: false
+      syslog_remote_host: ""
+      firewall_egress_enabled: false
+      crowdsec_enabled: false
+      projects_docker_registry_mirrors: ["https://mirror.gcr.io"]
+      # Stands in for a vault value (F3): the password the three share.
+      molecule_web_password: "molecule-web-password-0123456789"
+      projects: "{{ [_prometheus, _alertmanager, _grafana] }}"
+    _sample: "{{ playbook_dir }}/../../samples/monitoring"
+    # The samples' web-config.yml, with the password turned on, as the
+    # monitoring_server role writes it. A fixed salt keeps the file the
+    # same on every run.
+    _web_config: |
+      {{ lookup('file', _sample ~ '/prometheus/config/web-config.yml') }}
+      basic_auth_users:
+        monitoring: "{{ molecule_web_password | password_hash('bcrypt', salt='moleculemonitoringwebe', rounds=10) }}"
+    _prometheus:
+      name: prometheus
+      repo: samples/monitoring/prometheus
+      secrets: [{ name: web_password, var: molecule_web_password }]
+      configs:
+        - service: prometheus
+          mount: /etc/prometheus
+          files:
+            prometheus.yml:
+              content: "{{ lookup('file', _sample ~ '/prometheus/config/prometheus.yml') }}"
+              check: [/bin/promtool, check, config, --syntax-only, /check/file]
+            rules/watchdog.yml:
+              content: "{{ lookup('file', _sample ~ '/prometheus/config/rules/watchdog.yml') }}"
+              check: [/bin/promtool, check, rules, /check/file]
+            promtool-http.yml:
+              content: "{{ lookup('file', _sample ~ '/prometheus/config/promtool-http.yml') }}"
+            web-config.yml:
+              content: "{{ _web_config }}"
+              check: [/bin/promtool, check, web-config, /check/file]
+          on_change: reload
+      connects_to:
+        - { project: alertmanager, port: 9093 }
+      admin_ports: [9090]
+      egress_ports: []
+      egress_dns: false
+    _alertmanager:
+      name: alertmanager
+      repo: samples/monitoring/alertmanager
+      secrets: [{ name: web_password, var: molecule_web_password }]
+      configs:
+        - service: alertmanager
+          mount: /etc/alertmanager
+          files:
+            alertmanager.yml:
+              content: "{{ lookup('file', _sample ~ '/alertmanager/config/alertmanager.yml') }}"
+              check: [/bin/amtool, check-config, /check/file]
+            web-config.yml:
+              content: "{{ _web_config }}"
+          on_change: reload
+      egress_ports: []
+      egress_dns: false
+    _grafana:
+      name: grafana
+      repo: samples/monitoring/grafana
+      secrets: [admin_password, { name: web_password, var: molecule_web_password }]
+      connects_to:
+        - { project: prometheus, port: 9090 }
+        - { project: alertmanager, port: 9093 }
+      admin_ports: [3000]
+      egress_ports: []
+      egress_dns: false
+
+  pre_tasks:
+    - name: Resolve each host's address for its peers (as playbook.yml does)
+      ansible.builtin.set_fact:
+        _vpn_ip: "{{ ansible_facts.default_ipv4.address }}"
+
+    - name: Install the alert helper (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: alerts
+      vars: *test_vars
+
+  roles:
+    - role: users
+      vars: *test_vars
+    - role: firewall
+      vars: *test_vars
+    - role: projects
+      vars: *test_vars

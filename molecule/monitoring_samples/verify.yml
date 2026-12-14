@@ -1,0 +1,134 @@
+---
+# =============================================================================
+# molecule/monitoring_samples/verify.yml — the three samples, working
+# together as projects, and held to their links
+# =============================================================================
+
+- name: Verify — the monitoring samples
+  hosts: all
+  become: true
+  vars:
+    _pw: "molecule-web-password-0123456789"
+  tasks:
+    - name: Read the project services' states
+      ansible.builtin.command: systemctl is-active project-prometheus project-alertmanager project-grafana
+      register: units
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the three projects run
+      ansible.builtin.assert:
+        that: units.stdout_lines == ['active', 'active', 'active']
+        fail_msg: "{{ units.stdout_lines }}"
+
+    # Prometheus scrapes every 30 seconds, and Watchdog needs one rule
+    # evaluation and one notification: up to two minutes after the start.
+    - name: Wait for both targets to be up and Watchdog to reach Alertmanager
+      ansible.builtin.shell: |
+        set -o pipefail
+        targets=$(runuser -u opsadmin -- curl -s -m 5 -u 'monitoring:{{ _pw }}' http://127.0.0.1:9090/api/v1/targets)
+        alerts=$(curl -s -m 5 -u 'monitoring:{{ _pw }}' http://127.0.0.1:9093/api/v2/alerts)
+        printf '%s\n' "$targets" | python3 -c 'import json,sys; t=json.load(sys.stdin)["data"]["activeTargets"]; print("targets:", " ".join(sorted("%s=%s" % (x["labels"]["job"], x["health"]) for x in t)))'
+        printf '%s\n' "$alerts" | python3 -c 'import json,sys; print("alerts:", " ".join(sorted(a["labels"]["alertname"] for a in json.load(sys.stdin))))'
+      args:
+        chdir: /
+        executable: /bin/bash
+      register: stack
+      changed_when: false
+      until: >-
+        'targets: alertmanager=up prometheus=up' in stack.stdout
+        and 'Watchdog' in stack.stdout
+      retries: 24
+      delay: 5
+
+    # Grafana's data sources reach the other two by their project names,
+    # signed in with the shared password (F2, F3); the admin signs in with
+    # the generated password, through the admin port's guard (F5).
+    - name: Ask Grafana about its data sources, as the superuser
+      ansible.builtin.shell: |
+        set -o pipefail
+        ap=$(cat /var/lib/project-accounts/ct-grafana/project-secrets/admin_password)
+        g() { runuser -u opsadmin -- curl -s -m 10 -u "admin:$ap" "http://127.0.0.1:3000$1"; }
+        printf 'prometheus-ds: %s\n' "$(g /api/datasources/uid/monitoring-prometheus/health | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status"))')"
+        printf 'alertmanager-ds: %s\n' "$(g /api/datasources/proxy/uid/monitoring-alertmanager/api/v2/alerts | python3 -c 'import json,sys; print(" ".join(a["labels"]["alertname"] for a in json.load(sys.stdin)))')"
+        printf 'dashboard: %s\n' "$(g /api/dashboards/uid/monitoring-node-overview | python3 -c 'import json,sys; print(json.load(sys.stdin)["dashboard"]["title"])')"
+      args:
+        chdir: /
+        executable: /bin/bash
+      register: grafana
+      changed_when: false
+
+    - name: Assert Grafana reaches both, and has its starter dashboard
+      ansible.builtin.assert:
+        that:
+          - "'prometheus-ds: OK' in grafana.stdout"
+          - "'alertmanager-ds: Watchdog' in grafana.stdout"
+          - "'dashboard: Hosts overview' in grafana.stdout"
+        fail_msg: "{{ grafana.stdout }}"
+
+    # The password is on (the host's web-config.yml), and the loopback
+    # ports admit the linked accounts, the admins and root only.
+    - name: Connect without the password, and as accounts that are not linked
+      ansible.builtin.shell: |
+        # 000: no answer (the guard refuses the connection).
+        c() { runuser -u "$1" -- curl -s -o /dev/null -m 5 -w '%{http_code}' -u 'monitoring:{{ _pw }}' "http://127.0.0.1:$2/" 2>/dev/null; }
+        printf 'no-password: %s\n' "$(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:9090/api/v1/targets)"
+        printf 'am-no-password: %s\n' "$(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:9093/api/v2/alerts)"
+        printf 'nobody-9090: %s\n' "$(c nobody 9090)"
+        printf 'nobody-9093: %s\n' "$(c nobody 9093)"
+        printf 'nobody-3000: %s\n' "$(c nobody 3000)"
+        printf 'alertmanager-9090: %s\n' "$(c ct-alertmanager 9090)"
+        printf 'prometheus-3000: %s\n' "$(c ct-prometheus 3000)"
+        printf 'grafana-9093: %s\n' "$(c ct-grafana 9093)"
+      args:
+        chdir: /
+      register: guards
+      changed_when: false
+
+    - name: Assert the password is asked, and only linked accounts get through
+      ansible.builtin.assert:
+        that:
+          - "'no-password: 401' in guards.stdout"
+          - "'am-no-password: 401' in guards.stdout"
+          - "'nobody-9090: 000' in guards.stdout"
+          - "'nobody-9093: 000' in guards.stdout"
+          - "'nobody-3000: 000' in guards.stdout"
+          - "'alertmanager-9090: 000' in guards.stdout"
+          - "'prometheus-3000: 000' in guards.stdout"
+          # The control: a linked account gets an answer.
+          - "'grafana-9093: 200' in guards.stdout"
+        fail_msg: "{{ guards.stdout }}"
+
+    # The check the host runs before a file replaces the live one (F1), in
+    # Prometheus' own image: a rule file with a broken expression fails.
+    - name: Write a broken rule file
+      ansible.builtin.copy:
+        dest: /root/bad-rules.yml
+        mode: "0644"
+        content: |
+          groups:
+            - name: broken
+              rules:
+                - alert: Broken
+                  expr: up ==
+      changed_when: false
+
+    - name: Check it as the host would
+      ansible.builtin.shell: |
+        /usr/local/sbin/projectctl check prometheus prometheus /root/bad-rules.yml -- /bin/promtool check rules /check/file >/dev/null 2>&1 && echo passed || echo refused
+        /usr/local/sbin/projectctl check prometheus prometheus /var/lib/project-accounts/ct-prometheus/project-configs/prometheus/rules/watchdog.yml -- /bin/promtool check rules /check/file >/dev/null 2>&1 && echo good-passed || echo good-refused
+      args:
+        chdir: /
+      register: checks
+      changed_when: false
+
+    - name: Assert the broken file is refused and the live one passes
+      ansible.builtin.assert:
+        that:
+          - "'refused' in checks.stdout_lines"
+          - "'good-passed' in checks.stdout_lines"
+        fail_msg: "{{ checks.stdout }}"
+
+    - name: Show what was found
+      ansible.builtin.debug:
+        msg: "{{ stack.stdout_lines + grafana.stdout_lines + guards.stdout_lines }}"

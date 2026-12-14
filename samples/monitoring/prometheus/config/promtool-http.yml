@@ -1,0 +1,7 @@
+---
+# How the health check (promtool check healthy) signs in: with the
+# password the three share. Sent even while web-config.yml asks for none,
+# which Prometheus then ignores.
+basic_auth:
+  username: monitoring
+  password_file: /run/secrets/web_password

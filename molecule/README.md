@@ -371,6 +371,20 @@ The [honeypot guide](../samples/honeypot/README.md)'s two Compose projects, from
 
 Not covered: a real VPN interface (the lan network stands for it; `molecule/wireguard/` tests WireGuard), the placement warning's text, Telnet and port forwarding (off in the Compose files).
 
+### `molecule/monitoring_samples/` — the monitoring samples as projects (users + firewall + projects roles)
+
+The [monitoring samples](../samples/monitoring/README.md) (Prometheus, Alertmanager and Grafana), each a project of its own from the playbook's copy (`repo: samples/monitoring/<service>`), on Debian 13 (Podman) and Rocky Linux 10 (rootless Docker), configured as the samples' README shows: Prometheus' and Alertmanager's files from the host with the password turned on, the password from the inventory, Grafana's admin password generated, Grafana linked to the other two and Prometheus to Alertmanager, no egress and no DNS. Docker Hub is reached through `mirror.gcr.io`. Needs internet access (Docker CE packages, the three images).
+
+| Assertion | Why it matters |
+|---|---|
+| The three projects run; both Prometheus targets are up and Watchdog reaches Alertmanager | Prometheus reaches Alertmanager by its project name, signed in, and rules are evaluated |
+| Grafana's Prometheus data source is healthy, its Alertmanager data source shows Watchdog, and the starter dashboard is there, asked through the admin port as the superuser | Grafana's links and the shared password work, and an admin reaches it through the guard |
+| Without the password Prometheus and Alertmanager answer 401; `nobody`, and project accounts that aren't linked, get no answer from 9090, 9093 or 3000; Grafana's account reaches 9093 | The configuration from the host turns the password on, and each port admits its linked accounts only |
+| A rule file with a broken expression fails `projectctl check` in Prometheus' image; the live rule file passes | A configuration that would break Prometheus never reaches it |
+| Idempotence | Re-runs change nothing; the configuration files are not rewritten |
+
+Not covered: the monitoring_server role (it still runs its own stack, `molecule/monitoring_server/`), scraping other hosts, an alert delivered to a receiver.
+
 ### `molecule/first_site/` — a first website from the prompts alone (playbook.yml: users + firewall + projects + mail_relay roles)
 
 The real `playbook.yml`, on Debian 13, as a new admin would run it, with no file prepared in advance: `-i` names a deployment directory that does not exist yet (in the scenario's temporary directory; Molecule recreates its own inventory directory before every step), and the playbook's first play creates it from the answers. Ansible reaches the container through Docker as root (`ANSIBLE_TRANSPORT`), where a real first run uses SSH with `-u root -k`, so the host key check is skipped. `prepare.yml` answers the playbook's first-run prompts in a terminal, as a person would: `files/answer-prompts.py` runs `ansible-playbook playbook.yml --tags always` under a pseudo-terminal, answers each prompt by its wording, and stops on any prompt it does not know. The website answers are its host name, then Enter twice: the [WordPress sample](../samples/wordpress/README.md), named after the host name. `converge.yml` then runs `playbook.yml` itself, with the files the answers wrote in that deployment and the vault password chosen there (`vault-pass`). It runs the roles a site needs, and the mail relay, which uses the vault's SMTP login: a container cannot run every role. Test-only, in `tests/overrides.yml`: no Let's Encrypt (the name does not resolve publicly), and no JavaScript challenge, rate limits or bad-behaviour bans, so plain requests pass. Needs internet access (packages, the WordPress, MariaDB and BunkerWeb images).
@@ -417,7 +431,7 @@ Always run Molecule from the project root and name the scenario with `-s` (short
 molecule test -s ssh
 ```
 
-The other scenarios are `firewall`, `projects_podman`, `projects_docker`, `honeypot`, `first_site`, `docker_root`, `bunkerweb_k8s`, `mail_relay`, `ids`, `gui`, `webhook`, `monitoring_exporter`, `monitoring_server`, `security_scanning`, `knockd`, `wazuh_agent`, `wireguard`, `tailscale`, `backup`, `base` and `updates`; each has its own section below.
+The other scenarios are `firewall`, `projects_podman`, `projects_docker`, `honeypot`, `monitoring_samples`, `first_site`, `docker_root`, `bunkerweb_k8s`, `mail_relay`, `ids`, `gui`, `webhook`, `monitoring_exporter`, `monitoring_server`, `security_scanning`, `knockd`, `wazuh_agent`, `wireguard`, `tailscale`, `backup`, `base` and `updates`; each has its own section below.
 
 **Which scenarios a change needs**, as CI chooses them: `python3 ci/molecule-ci.py select changed` lists the scenarios that run the files your branch changed, and why each was chosen. `ci/molecule-run.sh <scenario>` runs one scenario the way a CI job does (its own virtualenv and Molecule state, cleaned up afterwards). CI runs Molecule on a runner of your own, not on the forge's: see [Where Molecule runs](../ci/README.md#where-molecule-runs). If that runner is this machine, don't start a scenario by hand while a CI job runs the same one: both would use the same container names (the job refuses to start in that case, but cannot stop you from starting second).
 

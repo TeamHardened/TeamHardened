@@ -574,7 +574,7 @@ Findings from the weekly CVE scan appear in **GitHub → Security → Code scann
 
 ## Where Molecule runs
 
-The [Molecule tests](#7-molecule-role-tests) are the only heavy part of CI. All 22 scenarios take about ten hours of runner time and pull about 25 GB of images and packages. A hosted plan of, say, 2,000 minutes and 20 GB of downloads a month covers three such runs at most, and most hosted runners cannot run them at all: every scenario needs privileged containers that run systemd, several run Docker or Podman inside those, and the wireguard scenario needs a kernel module on the runner. So Molecule runs on **a runner of your own**, and the forge's runners only when you ask for it by hand:
+The [Molecule tests](#7-molecule-role-tests) are the only heavy part of CI. All 23 scenarios take about ten hours of runner time and pull about 25 GB of images and packages. A hosted plan of, say, 2,000 minutes and 20 GB of downloads a month covers three such runs at most, and most hosted runners cannot run them at all: every scenario needs privileged containers that run systemd, several run Docker or Podman inside those, and the wireguard scenario needs a kernel module on the runner. So Molecule runs on **a runner of your own**, and the forge's runners only when you ask for it by hand:
 
 - **On every push to `main`/`master`**: the scenarios the push's changes need, on your runner. A fork or copy of this repository without a runner of its own runs no Molecule job and spends nothing. Bitbucket is the exception: its push pipelines cannot depend on a runner that may not exist, so there you start the `molecule-own-runner` pipeline by hand or on a schedule.
 - **By hand, on any branch** (a branch to be merged, or `main` to re-run everything): the scenarios you name, `all`, or `changed`, on your runner or, with a warning, on the forge's.
@@ -619,12 +619,12 @@ Push a commit that changes one role (or start Molecule by hand with one scenario
 ### Running on the forge's runners
 
 > [!WARNING]
-> A hosted run spends your CI allowance: roughly 30 minutes and 1 GB of downloads per scenario, ten hours and 25 GB for all 22. Most hosted Forgejo and Gitea runners cannot start the privileged containers the scenarios need; the job then stops within a few minutes at `molecule create`. Name the few scenarios you need rather than `all`.
+> A hosted run spends your CI allowance: roughly 30 minutes and 1 GB of downloads per scenario, ten hours and 25 GB for all 23. Most hosted Forgejo and Gitea runners cannot start the privileged containers the scenarios need; the job then stops within a few minutes at `molecule create`. Name the few scenarios you need rather than `all`.
 
 | Forge | How |
 |---|---|
 | Forgejo, Gitea, GitHub | Actions → **Molecule role tests** → Run workflow: `runner` = `hosted`, the scenarios, and tick `hosted_confirmed` (without it the run stops, saying why). If your forge's hosted runners are not labelled `ubuntu-latest` , set the variable `MOLECULE_HOSTED_RUNNER` to their label. |
-| GitLab | Build → Pipelines → Run pipeline: `MOLECULE_WHERE` = `hosted`, `MOLECULE_HOSTED_CONFIRMED` = `yes`, and `MOLECULE_SCENARIOS` naming the scenarios or `all` (`changed` needs your own runner). GitLab's shared runners can run Docker-in-Docker. All 22 scenario jobs start; the ones you didn't name end within a minute, but each still starts a machine. |
+| GitLab | Build → Pipelines → Run pipeline: `MOLECULE_WHERE` = `hosted`, `MOLECULE_HOSTED_CONFIRMED` = `yes`, and `MOLECULE_SCENARIOS` naming the scenarios or `all` (`changed` needs your own runner). GitLab's shared runners can run Docker-in-Docker. All 23 scenario jobs start; the ones you didn't name end within a minute, but each still starts a machine. |
 | Bitbucket | Not possible: Bitbucket Cloud's runners refuse privileged containers, so every scenario would fail. Use your own runner. |
 
 ### Keeping your runner safe

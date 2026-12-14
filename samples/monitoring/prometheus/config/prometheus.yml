@@ -1,0 +1,40 @@
+---
+# Prometheus' configuration: a working start that watches the monitoring
+# services themselves. Add your hosts' exporters under scrape_configs.
+# On this playbook's hosts the monitoring_server role writes its own
+# (the hosts from the exporters' records), checked with promtool first.
+
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+  scrape_timeout: 10s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+# Every alert goes to Alertmanager, which signs in with the password the
+# three share (web_password).
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+      basic_auth:
+        username: monitoring
+        password_file: /run/secrets/web_password
+
+scrape_configs:
+  # Prometheus' and Alertmanager's own health: configuration reloads, rule
+  # evaluation, notification errors.
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:9090"]
+    basic_auth:
+      username: monitoring
+      password_file: /run/secrets/web_password
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
+    basic_auth:
+      username: monitoring
+      password_file: /run/secrets/web_password

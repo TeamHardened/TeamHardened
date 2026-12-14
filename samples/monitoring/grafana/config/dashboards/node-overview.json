@@ -5,7 +5,7 @@
     "monitoring_server",
     "node_exporter"
   ],
-  "description": "Starter dashboard provisioned by the monitoring_server role (read-only; save a copy to change it).",
+  "description": "Starter dashboard of the Grafana monitoring sample (read-only; save a copy to change it).",
   "editable": false,
   "graphTooltip": 1,
   "refresh": "1m",

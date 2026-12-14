@@ -1,0 +1,40 @@
+---
+# Grafana's data sources, read-only (they cannot be edited or deleted in
+# the web interface). Both sign in with the password the three share,
+# which Grafana reads from its file ($__file{}), so it is never stored here
+# or in Grafana's database. "prometheus" and "alertmanager" are the
+# projects' names: the host resolves each to where that project listens
+# (the projects README, "Links between projects").
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: monitoring-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    basicAuth: true
+    basicAuthUser: monitoring
+    jsonData:
+      httpMethod: POST
+      timeInterval: 30s
+    secureJsonData:
+      basicAuthPassword: $__file{/run/secrets/web_password}
+
+  # Alertmanager's alerts, and silences made from Grafana (Alerting →
+  # Silences, this Alertmanager).
+  - name: Alertmanager
+    uid: monitoring-alertmanager
+    type: alertmanager
+    access: proxy
+    url: http://alertmanager:9093
+    editable: false
+    basicAuth: true
+    basicAuthUser: monitoring
+    jsonData:
+      implementation: prometheus
+      handleGrafanaManagedAlerts: false
+    secureJsonData:
+      basicAuthPassword: $__file{/run/secrets/web_password}

@@ -1,0 +1,101 @@
+---
+# =============================================================================
+# molecule/monitoring_samples/molecule.yml — the three monitoring samples
+# (samples/monitoring/) as ordinary projects
+#
+# Debian 13 runs them on Podman, Rocky Linux 10 on rootless Docker, each
+# from the playbook's own copy (repo: samples/monitoring/<service>), with
+# the project features the monitoring_server role will give them
+# (docs/design/monitoring-podman-plan.md, phase 2):
+#   - Prometheus' and Alertmanager's configuration from the host (F1),
+#     checked with promtool and amtool in their own images, with the
+#     password turned on (web-config.yml)
+#   - the password the three share from the inventory (F3), Grafana's
+#     admin password generated
+#   - Grafana reaches Prometheus and Alertmanager, Prometheus reaches
+#     Alertmanager, each by the other's project name on loopback (F2), and
+#     no other account does
+#   - Watchdog fires and reaches Alertmanager; both targets are up
+#   - the three accounts send nothing out, DNS included
+#   - Grafana and Prometheus are admin ports (F5): the superuser reaches
+#     them through the guard
+#   - a configuration that fails its check is refused and the live one kept
+#
+# About 3 GB of free RAM and 5 GB of disk.
+# Run from the project root:
+#   molecule test -s monitoring_samples
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: mon-debian13
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    # Its anonymous volumes are deleted with it: Molecule keeps them by
+    # default, a few GB left behind per run.
+    keep_volumes: false
+    privileged: true
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling (molecule/projects_podman/molecule.yml).
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
+    # Disk-backed, for the accounts' image stores (molecule/projects_podman/molecule.yml).
+    volumes:
+      - /var/lib/project-accounts
+
+  - name: mon-rockylinux10
+    image: "geerlingguy/docker-rockylinux10-ansible:latest"
+    pre_build_image: true
+    keep_volumes: false
+    privileged: true
+    cgroupns_mode: private
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /usr/lib/systemd/systemd'
+    volumes:
+      - /var/lib/project-accounts
+
+provisioner:
+  name: ansible
+  inventory:
+    group_vars:
+      all:
+        ansible_user: root
+    host_vars:
+      mon-debian13:
+        ansible_python_interpreter: /usr/bin/python3
+      mon-rockylinux10:
+        ansible_python_interpreter: /usr/bin/python3
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+    # See molecule/docker_root/molecule.yml: a stray top-level fact fails here.
+    ANSIBLE_INJECT_FACT_VARS: "False"
+
+verifier:
+  name: ansible
+
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - destroy

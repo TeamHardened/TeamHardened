@@ -1,0 +1,12 @@
+---
+# The three monitoring samples as one Compose project, for a machine this
+# playbook doesn't provision (README.md, "Running them elsewhere"). They
+# share the project's network, where each reaches the others by name
+# (prometheus, alertmanager) as on a provisioned host, and nothing else
+# listens. On a provisioned host each runs as a project of its own.
+#
+#   docker compose -f compose.all.yml up -d --wait
+include:
+  - prometheus/docker-compose.yml
+  - alertmanager/docker-compose.yml
+  - grafana/docker-compose.yml
