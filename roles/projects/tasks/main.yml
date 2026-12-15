@@ -74,3 +74,15 @@
 
 - name: Deploy the log alerts of projects that ask for them
   ansible.builtin.include_tasks: log_alerts.yml
+
+# The monitoring server's Grafana keeps the admin password from its first
+# start; this sets it to the vault's when they differ (monitoring_server role).
+- name: Match Grafana's admin password to the vault (monitoring server)
+  ansible.builtin.include_role:
+    name: monitoring_server
+    tasks_from: grafana_admin.yml
+    apply:
+      tags: [always] # the included tasks run whenever this include does
+  when:
+    - monitoring_server_active | bool
+    - projects_running | selectattr('name', 'equalto', 'monitoring-grafana') | list | length > 0

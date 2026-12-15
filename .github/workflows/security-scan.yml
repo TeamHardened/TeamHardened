@@ -54,7 +54,8 @@ jobs:
   # severity CVEs using Aqua Security's Trivy scanner.
   #
   # Images scanned: BunkerWeb, and Prometheus, Alertmanager and Grafana
-  # (monitoring_server role; same tags as roles/monitoring_server/vars/main.yml)
+  # (the monitoring samples the monitoring_server role runs; same tags as
+  # samples/monitoring/*/docker-compose.yml)
   # Additional images can be added to the matrix as more features use containers.
   #
   # SARIF upload: findings appear in GitHub → Security → Code scanning alerts.

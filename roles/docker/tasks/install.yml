@@ -3,8 +3,8 @@
 # =============================================================================
 # Docker CE packages, from Docker's repository with its signing key checked
 # against a pinned fingerprint (openSUSE: the distribution's packages).
-# Included by main.yml for the root daemon (Kubernetes nodes,
-# container_platform: docker_root, the monitoring server), and by the projects role for rootless Docker
+# Included by main.yml for the root daemon (Kubernetes nodes and
+# container_platform: docker_root), and by the projects role for rootless Docker
 # (docker_install_rootless: true adds the rootless extras: RootlessKit and
 # dockerd-rootless.sh). It installs and configures no daemon.
 # =============================================================================

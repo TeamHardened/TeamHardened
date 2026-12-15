@@ -13,8 +13,7 @@
 # dockerd-rootless.sh), from Docker's repository with its signing key checked
 # against a pinned fingerprint, as for the root daemon (docker role). The
 # packages also install and start a ROOT dockerd and containerd: they are
-# stopped and masked here unless this host needs them anyway (docker_rootful:
-# the monitoring server's stack). A root daemon next to rootless projects
+# stopped and masked here. A root daemon next to rootless projects
 # would bring back what rootless mode removes: a socket that is root.
 - name: Install Docker CE with its rootless extras (Docker engine)
   ansible.builtin.include_role:
@@ -32,9 +31,7 @@
     masked: true
   loop: [docker.socket, docker.service, containerd.service]
   failed_when: false
-  when:
-    - container_platform == 'docker'
-    - not (docker_rootful | default(false) | bool)
+  when: container_platform == 'docker'
   # failed_when: false — containerd.service is not installed on openSUSE
   # (its docker package runs containerd under dockerd).
 
@@ -81,33 +78,25 @@
     executable: /bin/bash
   register: _projects_rootful_leftovers
   changed_when: _projects_rootful_leftovers.stdout | length > 0
-  when:
-    - container_platform == 'docker'
-    - not (docker_rootful | default(false) | bool)
+  when: container_platform == 'docker'
 
 # On Debian and Ubuntu the distribution's docker-compose and Docker CE's
 # docker-compose-plugin install the same file
 # (/usr/libexec/docker/cli-plugins/docker-compose) without declaring it, so
-# dpkg refuses the second. A host that keeps Docker CE (docker_rootful: the
-# monitoring server) has Podman's projects use Docker's plugin, which talks
-# to Podman like any Compose; on any other Podman host the plugin is what a
-# Docker engine left behind, and it makes way for the distribution's.
+# dpkg refuses the second. On a Podman host the plugin is what a Docker
+# engine left behind, and it makes way for the distribution's.
 - name: Remove Docker's Compose plugin left from the Docker engine (Debian/Ubuntu)
   ansible.builtin.apt:
     name: docker-compose-plugin
     state: absent
-  when:
-    - container_platform == 'podman' and ansible_facts.os_family == 'Debian'
-    - not (docker_rootful | default(false) | bool)
+  when: container_platform == 'podman' and ansible_facts.os_family == 'Debian'
 
 - name: Install docker-compose from the distribution (Debian/Ubuntu)
   ansible.builtin.apt:
     name: "{{ projects_compose_package[ansible_facts.distribution] | default(projects_compose_package['Debian']) }}"
     state: present
     install_recommends: false
-  when:
-    - container_platform == 'podman' and ansible_facts.os_family == 'Debian'
-    - not (docker_rootful | default(false) | bool)
+  when: container_platform == 'podman' and ansible_facts.os_family == 'Debian'
   # install_recommends: false — Ubuntu's docker-compose-v2 recommends
   # docker.io, which would install and START the Docker engine: a root-
   # equivalent daemon this role exists to avoid.
@@ -137,7 +126,6 @@
     projects_compose_bin: >-
       {{ projects_docker_compose_bin_path[ansible_facts.os_family]
          if container_platform == 'docker'
-            or (ansible_facts.os_family == 'Debian' and docker_rootful | default(false) | bool)
          else projects_compose_bin_path[ansible_facts.distribution]
               | default(projects_compose_bin_path[ansible_facts.os_family]) }}
 

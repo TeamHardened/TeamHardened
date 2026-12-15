@@ -9,6 +9,14 @@ global:
   evaluation_interval: 30s
   scrape_timeout: 10s
 
+# The oldest data goes once either limit is reached. Here rather than as
+# command-line flags, so a change is applied by a reload.
+storage:
+  tsdb:
+    retention:
+      time: 30d
+      size: 8GB
+
 rule_files:
   - /etc/prometheus/rules/*.yml
 

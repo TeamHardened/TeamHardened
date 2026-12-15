@@ -1,10 +1,11 @@
 # {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
-# {{ monitoring_server_dir }}/alertmanager/alertmanager.yml — mounted read-only at
-# /etc/alertmanager. Validated with `amtool check-config` before it replaces
-# the live file.
+# alertmanager.yml of the monitoring-alertmanager project, in its configs
+# directory (/etc/alertmanager in the container, read-only). Validated with
+# `amtool check-config` before it replaces the live file.
 #
 # Every alert goes to ONE receiver: the alert bridge, a sandboxed host
-# service on the internal network's gateway ({{ monitoring_server_internal_gateway }}:{{ monitoring_alert_bridge_port }}).
+# service on the host's loopback (127.0.0.1:{{ monitoring_alert_bridge_port }}, which the
+# container reaches as host-loopback).
 # The bridge raises one email per notification with host-alert (base role,
 # recorded in syslog, then emailed to {{ alert_email | default('the alert address') }}) and writes one
 # syslog line per alert, which the webhook role
@@ -46,7 +47,7 @@ inhibit_rules:
 receivers:
   - name: alert-bridge
     webhook_configs:
-      - url: "http://{{ monitoring_server_internal_gateway }}:{{ monitoring_alert_bridge_port }}/alert"
+      - url: "http://host-loopback:{{ monitoring_alert_bridge_port }}/alert"
         # "Resolved" messages are delivered too, so the mailbox and the chat
         # channel show when a problem is over.
         send_resolved: true
@@ -55,10 +56,11 @@ receivers:
         max_alerts: 50
         timeout: 15s
         http_config:
-          # The bridge accepts only requests with this token (and only from
-          # Alertmanager's address — systemd IP filter and UFW).
+          # The bridge accepts only requests with the stack's web password
+          # (and only from 127.0.0.1, where the firewall lets only this
+          # project's account and root connect to its port).
           authorization:
             type: Bearer
-            credentials_file: /etc/alertmanager/bridge_token
+            credentials_file: /run/secrets/web_password
           follow_redirects: false
           enable_http2: false

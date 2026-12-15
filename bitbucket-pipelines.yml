@@ -275,7 +275,7 @@ pipelines:
 
       # ---------------------------------------------------------------------
       # Trivy CVE scan: the monitoring_server images (Prometheus,
-      # Alertmanager, Grafana) — same tags as roles/monitoring_server/vars/main.yml
+      # Alertmanager, Grafana) — same tags as samples/monitoring/*/docker-compose.yml
       # ---------------------------------------------------------------------
       - step:
           name: "Trivy CVE scan: monitoring_server images"

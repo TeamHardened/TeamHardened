@@ -16,8 +16,8 @@
 #       same per-target alert_level filtering as every other alert.
 #
 # Units:
-#   monitoring-alert-bridge.socket      listens on the internal network's
-#                                       gateway, Alertmanager's address only
+#   monitoring-alert-bridge.socket      listens on 127.0.0.1, where only
+#                                       Alertmanager's account may connect
 #   monitoring-alert-bridge@.service    one sandboxed process per request
 #   monitoring-alert-mail.path/.service sends the queued mail jobs
 # =============================================================================
@@ -79,23 +79,6 @@
   loop:
     - "{{ monitoring_server_bridge_script }}"
     - "{{ monitoring_server_mail_script }}"
-
-- name: Create the alert bridge configuration directory
-  ansible.builtin.file:
-    path: "{{ monitoring_server_bridge_config_dir }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-
-# The sender, recipients and subject prefix come from host-alert's own
-# configuration (/etc/host-alert.conf, base role): the bridge, which faces
-# the network, never chooses an address. The settings file the mail service
-# once read is no longer used.
-- name: Remove the old alert email settings
-  ansible.builtin.file:
-    path: "{{ monitoring_server_bridge_config_dir }}/mail.json"
-    state: absent
 
 - name: Install the alert bridge systemd units
   ansible.builtin.template:

@@ -70,11 +70,14 @@
 #   as described in ci/README.md .
 #
 # SCOPE: CI pipeline images (GitHub, Bitbucket, GitLab, Forgejo, Gitea
-#   configs) and the images roles deploy with an exact tag, declared as
-#   `image: "<image:tag>"` lines in roles/*/vars/main.yml (the
-#   monitoring_server role deploys "<tag>@<digest>" with the digest read
-#   from this lockfile, so the lockfile is what production runs). Molecule
-#   test images and docs/ compose examples are out of scope; see
+#   configs), the images roles deploy with an exact tag, declared as
+#   `image: "<image:tag>"` lines in roles/*/vars/main.yml, and the
+#   monitoring samples the monitoring_server role runs
+#   (samples/monitoring/*/docker-compose.yml). Those pin
+#   `image: <image:tag>@sha256:<digest>` inline, which is what production
+#   runs; `check` also fails when an inline digest differs from this
+#   lockfile's, so the two are changed together. Molecule test images, the
+#   other samples and docs/ compose examples are out of scope; see
 #   ci/README.md for why.
 # =============================================================================
 set -euo pipefail
@@ -92,7 +95,11 @@ CI_GLOBS=(
   ".gitea/workflows/*.yml"
   # Role-deployed images (see SCOPE above).
   "roles/*/vars/main.yml"
+  "samples/monitoring/*/docker-compose.yml"
 )
+
+# An inline digest pin after a tag (samples' Compose files).
+PIN_RE='@sha256:[0-9a-f]{64}'
 
 # An image reference: optional registry host, path components, and a tag.
 # Digest-pinned references (image@sha256:...) are already immutable and are
@@ -140,12 +147,32 @@ extract_images() {
   for f in "${files[@]}"; do
     sed -E 's/^[[:space:]]+//' "$f" | grep -E \
       -e "^(- )?(image|name):[[:space:]]*${Q}${REF_RE}${Q}([[:space:]]+#.*)?$" \
+      -e "^(- )?image:[[:space:]]*${Q}${REF_RE}${PIN_RE}${Q}([[:space:]]+#.*)?$" \
       -e "^-[[:space:]]+${Q}${REF_RE}${Q}([[:space:]]+#.*)?$" \
       -e "^(- )?trivy image .*[[:space:]]${Q}${REF_RE}${Q}$" \
       -e "^${Q}${REF_RE}${Q}$" \
-      | sed -E 's/[[:space:]]+#.*$//; s/["'"'"']//g; s/.*[[:space:]]//' \
+      | sed -E 's/[[:space:]]+#.*$//; s/["'"'"']//g; s/.*[[:space:]]//; s/@sha256:[0-9a-f]+$//' \
       || true
   done | grep -E "^${REF_RE}$" | LC_ALL=C sort -u
+}
+
+# -----------------------------------------------------------------------------
+# extract_inline_pins — print "image:tag sha256:<digest> file" for every
+# `image: <image:tag>@sha256:<digest>` line in the scanned files.
+# -----------------------------------------------------------------------------
+extract_inline_pins() {
+  local f
+  shopt -s nullglob
+  for g in "${CI_GLOBS[@]}"; do
+    # shellcheck disable=SC2206  # intentional glob expansion
+    for f in ${ROOT}/${g}; do
+      sed -E 's/^[[:space:]]+//' "$f" \
+        | grep -E "^(- )?image:[[:space:]]*${Q}${REF_RE}${PIN_RE}${Q}([[:space:]]+#.*)?$" \
+        | sed -E 's/[[:space:]]+#.*$//; s/["'"'"']//g; s/.*[[:space:]]//; s/@(sha256:[0-9a-f]+)$/ \1/' \
+        | sed "s|\$| ${f#"${ROOT}"/}|" || true
+    done
+  done
+  shopt -u nullglob
 }
 
 # -----------------------------------------------------------------------------
@@ -571,6 +598,14 @@ EOF
       rc_sync=1
     fi
   done
+  local pin_ref pin_digest pin_file
+  while read -r pin_ref pin_digest pin_file; do
+    [[ -n "$pin_ref" && -n "${LOCK[$pin_ref]:-}" ]] || continue
+    if [[ "$pin_digest" != "${LOCK[$pin_ref]}" ]]; then
+      echo "PIN-DIFFERS ${pin_ref} — ${pin_file} pins ${pin_digest}, the lockfile ${LOCK[$pin_ref]}"
+      rc_sync=1
+    fi
+  done < <(extract_inline_pins)
 
   if (( rc_sync )); then
     cat <<'EOF'

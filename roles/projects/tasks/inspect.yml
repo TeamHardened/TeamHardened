@@ -141,8 +141,10 @@
           'vpn_ports': projects_remote_consumers | selectattr('project', 'equalto', r.item.name)
                        | map(attribute='port') | unique | list,
           'admin_ports': r.item.admin_ports | default([]) | map('int') | list,
+          'host_services': r.item.host_services | default([]),
           'host_loopback': (r.item.host_loopback | default([])
                             + (local | map(attribute='port') | map('int') | list)
+                            + (r.item.host_services | default([]) | map(attribute='port') | map('int') | list)
                             + ((ns.loopback | select('match', '^[0-9]+/tcp$') | map('regex_replace', '/tcp$', '')
                                 | map('int') | list) if local | length > 0 else []))
                            | unique | list,

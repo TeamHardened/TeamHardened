@@ -1861,22 +1861,55 @@
 
     # -------------------------------------------------------------------------
     # 11. The ROOT Docker daemon, hardened, where one is still needed
-    #    (docker_rootful): Kubernetes nodes, container_platform: docker_root, the
-    #    monitoring server's stack. Projects never run on it.
+    #    (docker_rootful): Kubernetes nodes and container_platform:
+    #    docker_root. Projects never run on it.
     # -------------------------------------------------------------------------
     - role: docker
       tags: [docker]
       when: docker_rootful | bool
 
     # -------------------------------------------------------------------------
-    # 11b. Compose projects, rootless (container_platform: podman or
+    # 11a. Monitoring exporter — Prometheus node_exporter for the monitoring
+    #    server (inventory group monitoring_server): host metrics, systemd
+    #    unit states and S.M.A.R.T. disk health. Listens on the VPN address
+    #    when WireGuard/Tailscale is enabled, otherwise TLS + basic auth;
+    #    UFW and systemd allow only the monitoring server to connect.
+    #    Must run after firewall (UFW rule) and tailscale/wireguard (VPN
+    #    address to bind to), and before monitoring_server (its scrape
+    #    target records). Always runs: installs when monitoring_enabled:
+    #    true, removes the exporter, its keys and its firewall rule when
+    #    false (the role branches internally, like cloudflared).
+    #    See roles/monitoring_exporter/README.md .
+    # -------------------------------------------------------------------------
+    - role: monitoring_exporter
+      tags: [monitoring_exporter, monitoring]
+
+    # -------------------------------------------------------------------------
+    # 11b. Monitoring server — Prometheus, Alertmanager and Grafana as three
+    #    rootless projects on the host(s) in the monitoring_server inventory
+    #    group, plus the alert bridge that turns Alertmanager notifications
+    #    into email (mail relay) and syslog lines (webhook pipeline). It
+    #    renders the projects' configuration from the records
+    #    monitoring_exporter wrote (just before, on every host); the projects
+    #    role, next, runs them. Tagged projects too, and the projects role
+    #    monitoring_server, so either tag runs both.
+    #    Always runs: prepares an active monitoring server, removes the alert
+    #    bridge everywhere else (the projects role removes the projects,
+    #    keeping their data).
+    #    See roles/monitoring_server/README.md .
+    # -------------------------------------------------------------------------
+    - role: monitoring_server
+      tags: [monitoring_server, monitoring, projects]
+
+    # -------------------------------------------------------------------------
+    # 11c. Compose projects, rootless (container_platform: podman or
     #    docker): every projects entry runs as its own unprivileged account
     #    with its own UID range and egress rules, on Podman or rootless
     #    Docker; one separate account pulls all images. Needs
     #    the firewall role (its UFW block) — see roles/projects/README.md .
     # -------------------------------------------------------------------------
     - role: projects
-      tags: [projects]
+      tags: [projects, monitoring_server, monitoring]
       when: container_platform in ['podman', 'docker']
 
     # -------------------------------------------------------------------------
@@ -2011,40 +2044,7 @@
         and container_platform == 'kubernetes'
 
     # -------------------------------------------------------------------------
-    # 23. Monitoring exporter — Prometheus node_exporter for the monitoring
-    #    server (inventory group monitoring_server): host metrics, systemd
-    #    unit states and S.M.A.R.T. disk health. Listens on the VPN address
-    #    when WireGuard/Tailscale is enabled, otherwise TLS + basic auth;
-    #    UFW and systemd allow only the monitoring server to connect.
-    #    Must run after firewall (UFW rule) and tailscale/wireguard (VPN
-    #    address to bind to). Runs before sbom_scan so the SBOM includes it.
-    #    Always runs: installs when monitoring_enabled: true, removes the
-    #    exporter, its keys and its firewall rule when false (the role
-    #    branches internally, like cloudflared).
-    #    See roles/monitoring_exporter/README.md .
-    # -------------------------------------------------------------------------
-    - role: monitoring_exporter
-      tags: [monitoring_exporter, monitoring]
-
-    # -------------------------------------------------------------------------
-    # 24. Monitoring server — Prometheus, Alertmanager and Grafana as hardened
-    #    Docker Compose containers on the host(s) in the monitoring_server
-    #    inventory group, plus the alert bridge that turns Alertmanager
-    #    notifications into email (mail relay) and syslog lines (webhook
-    #    pipeline). Scrape targets come from the records monitoring_exporter
-    #    wrote (it runs just before, on every host).
-    #    Must run after docker (Compose, ufw-docker), firewall (UFW rule for
-    #    the bridge), mail_relay and webhook (alert paths), and
-    #    monitoring_exporter (target records, CA, the local exporter rule).
-    #    Always runs: deploys on an active monitoring server, removes the
-    #    stack (keeping its data volumes) everywhere else.
-    #    See roles/monitoring_server/README.md .
-    # -------------------------------------------------------------------------
-    - role: monitoring_server
-      tags: [monitoring_server, monitoring]
-
-    # -------------------------------------------------------------------------
-    # 25. SBOM scan — generates a CycloneDX SBOM from installed OS packages and
+    # 23. SBOM scan — generates a CycloneDX SBOM from installed OS packages and
     #    scans it weekly for CVEs using trivy. Runs last so the SBOM captures
     #    every package installed by all preceding roles. Alerts via the mail relay
     #    and the webhook pipeline. Skipped when sbom_scan_enabled: false (default).

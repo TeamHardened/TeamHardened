@@ -4,14 +4,11 @@
 # they are derived from instead.
 
 # Where a ROOT Docker daemon is still needed (derived; do not set it):
-# Kubernetes nodes (the kubelet's containerd and Docker for builds),
+# Kubernetes nodes (the kubelet's containerd and Docker for builds) and
 # container_platform: docker_root (Docker CE for containers you manage
-# yourself), and the monitoring server, whose stack runs on it
-# (docs/design/podman-plan.md, phase 3). Projects never run on it.
-docker_rootful: >-
-  {{ container_platform in ['kubernetes', 'docker_root']
-     or ((monitoring_enabled | default(false) | bool)
-         and inventory_hostname in (groups['monitoring_server'] | default([]))) }}
+# yourself). Projects never run on it, the monitoring server's included
+# (rootless projects too).
+docker_rootful: "{{ container_platform in ['kubernetes', 'docker_root'] }}"
 
 # The rootless engine of this host's Compose projects (derived; do not set
 # it): container_platform on a Compose host (podman or docker), 'none' on
@@ -34,7 +31,93 @@ host_projects: >-
         or (container_platform == 'kubernetes' and p.kubernetes is defined) -%}
     {%- set _ = out.append(p) -%}
   {%- endfor -%}
-  {{ out }}
+  {{ out + monitoring_server_projects }}
+
+# §doc mon.active — Where the monitoring server runs
+# Whether this host runs the monitoring server's projects (derived; do not
+# set it): monitoring is on and the host is in [monitoring_server].
+monitoring_server_active: >-
+  {{ (monitoring_enabled | default(false) | bool)
+     and inventory_hostname in (groups['monitoring_server'] | default([])) }}
+
+# §doc mon.projects — The monitoring server's three projects
+# Prometheus, Alertmanager and Grafana, each a project of its own from its
+# sample (samples/monitoring/), on an active monitoring server with a
+# rootless engine (derived; do not set it). Each role sees the three (the
+# backup role backs up their volumes); what the monitoring_server role works
+# out on each run (the files from the host, Prometheus' targets) it puts in
+# monitoring_server_render, which this reads, before the projects role runs.
+#   - Grafana links to Prometheus and Alertmanager, Prometheus to
+#     Alertmanager, on loopback (connects_to); Alertmanager reaches the alert
+#     bridge and Prometheus this host's node_exporter, host services on
+#     loopback that admit those accounts alone (host_services).
+#   - Prometheus may send only to each other host's exporter port; the other
+#     two send nothing, and none of them may use DNS.
+#   - The password the three share is generated on the host
+#     (monitoring_server_web_password); Grafana's admin password and the
+#     exporters' scrape password come from the vault.
+#   - Removed with their data kept; monitoring_server_data_purge_enabled
+#     deletes it.
+monitoring_server_projects: >-
+  {{ monitoring_server_project_entries
+     if (monitoring_server_active | bool) and container_platform in ['podman', 'docker']
+     else [] }}
+
+# The three entries (YAML, each value one expression, so lists and mappings
+# stay lists and mappings). Read only through monitoring_server_projects.
+monitoring_server_project_entries:
+  - name: monitoring-prometheus
+    repo: samples/monitoring/prometheus
+    secrets:
+      - {name: web_password, var: monitoring_server_web_password}
+      - name: scrape_password
+        var: >-
+          {{ 'vault_monitoring_scrape_password' if (monitoring_server_render | default({})).tls | default(false)
+             else 'monitoring_server_no_scrape_password' }}
+    configs:
+      - service: prometheus
+        mount: /etc/prometheus
+        files: "{{ (monitoring_server_render | default({})).prometheus_files | default({}) }}"
+        on_change: reload
+    connects_to:
+      - {project: monitoring-alertmanager, port: 9093}
+    host_services: "{{ (monitoring_server_render | default({})).prometheus_host_services | default([]) }}"
+    admin_ports: [9090]
+    egress_ports: "{{ (monitoring_server_render | default({})).prometheus_egress | default([]) }}"
+    egress_dns: false
+    keep_data_on_removal: true
+  - name: monitoring-alertmanager
+    repo: samples/monitoring/alertmanager
+    secrets:
+      - {name: web_password, var: monitoring_server_web_password}
+    configs:
+      - service: alertmanager
+        mount: /etc/alertmanager
+        files: "{{ (monitoring_server_render | default({})).alertmanager_files | default({}) }}"
+        on_change: reload
+    host_services:
+      - {port: "{{ monitoring_alert_bridge_port | int }}", name: the alert bridge}
+    egress_ports: []
+    egress_dns: false
+    keep_data_on_removal: true
+  - name: monitoring-grafana
+    repo: samples/monitoring/grafana
+    secrets:
+      - {name: admin_password, var: vault_monitoring_grafana_admin_password}
+      - {name: web_password, var: monitoring_server_web_password}
+    configs:
+      - service: grafana
+        mount: /etc/grafana/provisioning
+        files: "{{ (monitoring_server_render | default({})).grafana_files | default({}) }}"
+        on_change: restart
+    connects_to:
+      - {project: monitoring-prometheus, port: 9090}
+      - {project: monitoring-alertmanager, port: 9093}
+    admin_ports: [3000]
+    egress_ports: []
+    egress_dns: false
+    rollback_wait_seconds: 180
+    keep_data_on_removal: true
 
 # Whether the WAF runs on this host (derived; do not set it): exactly when
 # the host runs a projects entry with a waf: section. A host with none opens

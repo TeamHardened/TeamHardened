@@ -86,9 +86,6 @@ SOURCES=(
 {%   else %}
     {{ projects_accounts_home | quote }}/*/.local/share/docker/volumes
 {%   endif %}
-{%   if docker_rootful | default(false) | bool %}
-    /var/lib/docker/volumes
-{%   endif %}
 {% endif %}
 )
 shopt -u nullglob

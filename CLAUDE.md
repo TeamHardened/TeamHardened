@@ -94,7 +94,8 @@ Roles run in sequence; order matters for dependencies and lockout safety:
 
 ```
 base → dns → users → ssh → firewall      ← tagged "bootstrap" (safe first run)
-     → <remote access> → auditd → logging → docker (root daemon, where needed) → projects → <detection, optional roles>
+     → <remote access> → auditd → logging → docker (root daemon, where needed)
+     → monitoring_exporter → monitoring_server → projects → <detection, optional roles>
 ```
 
 The bootstrap tag covers only the first 5 roles to avoid locking yourself out before SSH and firewall are configured (dns before firewall: with egress filtering the firewall lets DNS reach only the chosen provider). The playbook's `pre_tasks` (validation, placeholder prompts, and derived facts such as `alert_email`) are tagged `always` so they run on every `--tags` invocation; never pass `--skip-tags always`.
@@ -154,7 +155,7 @@ Roles should be narrow in scope. Each role owns one concern:
 - `ssh` — sshd_config hardening, mandatory TOTP/2FA
 - `dns` — systemd-resolved with DNS over TLS to `dns_provider` (Quad9 by default), checked after the change and undone if no lookup works
 - `firewall` — UFW rules (deny by default, allow only SSH initially)
-- `docker` — Docker CE from a verified repository, the hardened root daemon (daemon.json , UFW owns DOCKER-USER) where one is needed: Kubernetes nodes, `container_platform: docker_root`, the monitoring server (`docker_rootful`)
+- `docker` — Docker CE from a verified repository, the hardened root daemon (daemon.json , UFW owns DOCKER-USER) where one is needed: Kubernetes nodes and `container_platform: docker_root` (`docker_rootful`)
 - `projects` — every Compose host's projects, rootless, on `container_platform: podman` (default) or `docker` (one rootless dockerd per account): one unprivileged account and UID range per project, a pull-only account for images, ID-checked image hand-over, per-account egress and the low-port redirect in UFW's before.rules
 - `auditd` — syscall audit rules
 - `launch` — run by `launch.yml`, not `playbook.yml`: creates the hosts with `launch_platform` on Linode, Hetzner, Proxmox or vSphere from the newest golden image in the deployment's `.packer-manifest.json`, after one confirmation; records each address in `host_vars/<host>/launched.yml`; never changes or deletes an existing server

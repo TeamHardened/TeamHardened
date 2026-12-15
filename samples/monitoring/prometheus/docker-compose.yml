@@ -5,7 +5,8 @@
 #
 # On a host this playbook provisions, the monitoring_server role runs it
 # and gives it its configuration (./config is replaced by the host's,
-# checked with promtool first) and its password (web_password). Elsewhere
+# checked with promtool first) and its passwords (web_password; scrape_password, the exporters'
+# where they are scraped over TLS). Elsewhere
 # it runs as it stands, with the files here (README.md, "Running them
 # elsewhere").
 
@@ -18,10 +19,9 @@ services:
     restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yml
+      # How long it keeps its data: storage.tsdb.retention in
+      # config/prometheus.yml, so a change needs no restart.
       - --storage.tsdb.path=/prometheus
-      # The oldest data goes once either limit is reached.
-      - --storage.tsdb.retention.time=30d
-      - --storage.tsdb.retention.size=8GB
       # Its users and response headers (config/web-config.yml).
       - --web.config.file=/etc/prometheus/web-config.yml
       - --web.listen-address=:9090
@@ -35,7 +35,7 @@ services:
       # :Z: on SELinux hosts, relabelled for this container at each start
       # (the projects README, "Writing Compose files for a rootless host").
       - prometheus-data:/prometheus:Z
-    secrets: [web_password]
+    secrets: [web_password, scrape_password]
     # The image read-only: a compromised Prometheus cannot replace a
     # program in it. It writes its data (the volume) and nothing else.
     read_only: true
@@ -69,6 +69,11 @@ services:
 secrets:
   web_password:
     file: ../web_password.txt
+  # The password of the exporters this Prometheus scrapes over TLS, for
+  # scrape_configs' basic_auth (password_file: /run/secrets/scrape_password).
+  # Unused by the configuration here; put any text in it.
+  scrape_password:
+    file: ./scrape_password.txt
 
 # Named for this service, so the three keep apart when combined
 # (../compose.all.yml).

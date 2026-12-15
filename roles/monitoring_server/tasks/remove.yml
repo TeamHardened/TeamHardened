@@ -1,54 +1,31 @@
 ---
 # =============================================================================
-# tasks/remove.yml — take the monitoring stack off a host
+# tasks/remove.yml — take the monitoring server off a host
 #
 # Runs when monitoring_enabled is false or the host is not (any more) in the
-# [monitoring_server] inventory group. On a host that never ran the stack
-# every task is a no-op.
+# [monitoring_server] inventory group. On a host that never ran it every
+# task is a no-op.
 #
-# WHY: a monitoring stack nobody maintains keeps the scrape password, a
+# WHY: a monitoring server nobody maintains keeps the scrape password, a
 # map of the fleet and an outdated Grafana on the host. Switching it off
 # must stop and remove it for real.
 #
-# Removed: the containers and networks (`docker compose down`), the systemd
-# units, /opt/monitoring-server (configuration and generated secrets), the
-# alert bridge (units, scripts, settings, outbox) and the accounts.
-# The UFW rule for the bridge is no longer recorded, so the prune step
-# (playbook.yml post_tasks) deletes it on the same full run.
+# The three projects are no longer in host_projects, so the projects role
+# removes them on the same run (their services, checkouts and firewall
+# rules). Their accounts' homes, with the metrics history, Grafana's
+# database and Alertmanager's silences, are KEPT (keep_data_on_removal)
+# unless monitoring_server_data_purge_enabled is true.
 #
-# KEPT unless monitoring_server_data_purge_enabled is true: the Docker volumes with
-# the metrics history, Grafana's database (users, saved dashboards) and
-# Alertmanager's silences — so re-enabling continues where it left off.
-# Kept always: the pulled images (`docker image prune -a` frees the space).
+# Removed here: the alert bridge (units, scripts, outbox, account) and the
+# password the three shared.
 # =============================================================================
 
-- name: Check whether the monitoring stack was deployed here
-  ansible.builtin.stat:
-    path: "{{ monitoring_server_dir }}/compose.yml"
-  register: _monitoring_server_compose_file
-
-# The stack ran on Docker's root daemon. A host whose Compose projects run
-# on rootless Docker (container_platform: docker) has the docker command but
-# its root daemon masked (roles/projects/tasks/install.yml), and its socket
-# file can outlive it: there nothing below can reach a daemon, and nothing
-# of the stack is left to remove. LoadState is "masked" there, "not-found"
-# without Docker, "loaded" where the root daemon can run.
-- name: Check whether Docker's root daemon can run here
-  ansible.builtin.command:
-    argv: [systemctl, show, --property=LoadState, --value, docker.service]
-  register: _monitoring_server_docker_state
-  changed_when: false
-  check_mode: false
-
-# `systemctl stop` runs `docker compose down` (ExecStopPost): containers and
-# networks go, the external data volumes stay.
-- name: Stop and disable the monitoring stack and the alert bridge
+- name: Stop and disable the alert bridge
   ansible.builtin.systemd:
     name: "{{ item }}"
     state: stopped
     enabled: false
   loop:
-    - "{{ monitoring_server_unit }}.service"
     - monitoring-alert-bridge.socket
     - monitoring-alert-mail.path
   register: _monitoring_server_stop
@@ -56,75 +33,43 @@
     - _monitoring_server_stop.failed | default(false)
     - "'Could not find the requested service' not in (_monitoring_server_stop.msg | default(''))"
 
-# If the unit was already gone (e.g. removed by hand), remove the containers
-# directly from the compose file.
-- name: Remove the monitoring containers and networks
-  ansible.builtin.command:
-    argv: [docker, compose, -f, "{{ monitoring_server_dir }}/compose.yml", down, --remove-orphans]
-  register: _monitoring_server_down
-  changed_when: "'Removed' in _monitoring_server_down.stderr or 'Removed' in _monitoring_server_down.stdout"
-  when:
-    - _monitoring_server_compose_file.stat.exists
-    - _monitoring_server_docker_state.stdout == 'loaded'
-
-- name: Remove the monitoring stack's files, units and scripts
+- name: Remove the alert bridge's units, scripts and outbox, and the shared password
   ansible.builtin.file:
     path: "{{ item }}"
     state: absent
   loop:
-    - "/etc/systemd/system/{{ monitoring_server_unit }}.service"
-    - "/etc/systemd/system/{{ monitoring_server_unit }}.service.d"
     - /etc/systemd/system/monitoring-alert-bridge.socket
     - /etc/systemd/system/monitoring-alert-bridge@.service
     - /etc/systemd/system/monitoring-alert-mail.service
     - /etc/systemd/system/monitoring-alert-mail.path
-    - "{{ monitoring_server_dir }}"
     - "{{ monitoring_server_bridge_script }}"
     - "{{ monitoring_server_mail_script }}"
-    - "{{ monitoring_server_bridge_config_dir }}"
     - "{{ monitoring_server_bridge_state_dir }}"
+    - "{{ monitoring_server_secrets_dir }}"
   notify: Reload systemd after monitoring server removal
 
-- name: Remove the monitoring accounts
+# Its UID leaves the list of trusted alert senders before the account goes,
+# so an account created later with the same UID cannot raise alerts.
+- name: Look up the alert bridge account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ monitoring_server_bridge_user }}"
+    fail_key: false
+
+- name: Stop trusting the alert bridge account's alerts
+  ansible.builtin.lineinfile:
+    path: /etc/syslog-ng/host-alert-trusted-uids
+    line: "{{ ansible_facts.getent_passwd[monitoring_server_bridge_user][1] }}"
+    state: absent
+  when: ((ansible_facts.getent_passwd | default({})).get(monitoring_server_bridge_user) | default([], true) | length) > 0
+  notify: Reload syslog-ng for trusted alert senders
+
+- name: Remove the alert bridge account
   ansible.builtin.user:
-    name: "{{ item }}"
+    name: "{{ monitoring_server_bridge_user }}"
     state: absent
-  loop: "{{ (monitoring_server_accounts.values() | list) + [monitoring_server_bridge_user] }}"
 
-- name: Remove the monitoring groups
+- name: Remove the alert bridge group
   ansible.builtin.group:
-    name: "{{ item }}"
+    name: "{{ monitoring_server_bridge_user }}"
     state: absent
-  loop: "{{ (monitoring_server_accounts.values() | list) + [monitoring_server_bridge_user] }}"
-
-# --- Optional: delete the data -------------------------------------------------
-
-- name: List the monitoring data volumes
-  ansible.builtin.command:
-    argv: [docker, volume, ls, --quiet, --filter, "label=monitoring_server.role=monitoring_server"]
-  register: _monitoring_server_volumes_left
-  changed_when: false
-  check_mode: false
-  when: _monitoring_server_docker_state.stdout == 'loaded'
-
-- name: Note that the monitoring data volumes were kept
-  ansible.builtin.debug:
-    msg: >-
-      The monitoring stack was removed, but its data volumes were kept
-      ({{ _monitoring_server_volumes_left.stdout_lines | join(', ') }}): metrics
-      history, Grafana's database and Alertmanager's silences. Re-enabling
-      monitoring on this host reuses them. To delete them, set
-      monitoring_server_data_purge_enabled: true and run the playbook again.
-  when:
-    - _monitoring_server_docker_state.stdout == 'loaded'
-    - not (monitoring_server_data_purge_enabled | bool)
-    - _monitoring_server_volumes_left.stdout_lines | default([]) | length > 0
-
-- name: Delete the monitoring data volumes (monitoring_server_data_purge_enabled)
-  ansible.builtin.command:
-    argv: [docker, volume, rm, "{{ item }}"]
-  loop: "{{ _monitoring_server_volumes_left.stdout_lines | default([]) }}"
-  changed_when: true
-  when:
-    - _monitoring_server_docker_state.stdout == 'loaded'
-    - monitoring_server_data_purge_enabled | bool

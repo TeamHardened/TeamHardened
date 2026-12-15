@@ -11,8 +11,8 @@
 #   monitoring_scrape_address — each container's own IP (molecule's docker
 #       connection has no ansible_host another container could use)
 #   firewall_egress_enabled — ON for the monitoring server: Prometheus can
-#       reach the Rocky exporter only through the docker role's container
-#       egress rule for the exporter port
+#       reach the Rocky exporter only through its account's egress rule
+#   admin_users — one superuser, for the admin ports' guard
 #   short Prometheus/Alertmanager intervals, so verify.yml does not wait
 #       minutes for an alert
 # Roles that only the monitoring server needs carry a `when:`; the
@@ -32,6 +32,15 @@
       alert_email_subject_prefix: "[MOLECULE]"
       alert_email_ops: ""
       container_platform: podman
+      admin_group: admins
+      admin_users:
+        - name: opsadmin
+          uid: 1001
+          comment: "Molecule superuser"
+          email: opsadmin@molecule.test
+          ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINY9gjOlPyLG7RwPzaordBJz87EeL9dzwFC5XjTLZQB2 opsadmin@molecule"
+      gui_x11_forwarding_enabled: false
+      crowdsec_enabled: false
       port_knocking_enabled: false
       tailscale_enabled: false
       cloudflared_enabled: false
@@ -63,7 +72,6 @@
       monitoring_prometheus_scrape_interval: "10s"
       monitoring_alertmanager_group_wait: "5s"
       monitoring_alertmanager_group_interval: "10s"
-      monitoring_prometheus_memory_limit: "512m"
 
   pre_tasks:
     # set_fact (not a play var) so other hosts see it through hostvars —
@@ -82,24 +90,26 @@
       vars: *test_vars
 
   roles:
+    - role: users
+      vars: *test_vars
     - role: firewall
       vars: *test_vars
     - role: logging
-      vars: *test_vars
-      when: "'monitoring_server' in group_names"
-    - role: docker
-      vars: *test_vars
-      when: "'monitoring_server' in group_names"
-    - role: webhook
       vars: *test_vars
       when: "'monitoring_server' in group_names"
     - role: monitoring_exporter
       vars: *test_vars
     - role: monitoring_server
       vars: *test_vars
+    - role: projects
+      vars: *test_vars
+      when: "'monitoring_server' in group_names"
+    - role: webhook
+      vars: *test_vars
+      when: "'monitoring_server' in group_names"
 
   # The firewall prune step, as playbook.yml post_tasks runs it. Every rule
-  # (SSH, exporter, local Prometheus, alert bridge) is recorded as wanted,
+  # (SSH, exporter) is recorded as wanted,
   # so it must delete nothing.
   post_tasks:
     - name: Delete playbook-created firewall rules that are no longer configured

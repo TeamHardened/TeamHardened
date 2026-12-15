@@ -1,9 +1,9 @@
 # {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
 # Grafana data sources, provisioned read-only (they cannot be edited or
-# deleted in the UI). Both talk over the stack's internal network and
-# authenticate with the stack's internal password, which Grafana reads from
-# a file ($__file{}), so it is not stored in this file or in Grafana's
-# database in plain text.
+# deleted in the UI). Both reach the other projects through their links
+# (connects_to, by project name) and authenticate with the password the
+# three share, which Grafana reads from its secret ($__file{}), so it is not
+# stored in this file or in Grafana's database in plain text.
 apiVersion: 1
 
 datasources:
@@ -11,7 +11,7 @@ datasources:
     uid: monitoring-prometheus
     type: prometheus
     access: proxy
-    url: http://prometheus:9090
+    url: http://monitoring-prometheus:9090
     isDefault: true
     editable: false
     basicAuth: true
@@ -20,16 +20,16 @@ datasources:
       httpMethod: POST
       timeInterval: {{ monitoring_prometheus_scrape_interval }}
     secureJsonData:
-      basicAuthPassword: $__file{/etc/grafana/secrets/web_password}
+      basicAuthPassword: $__file{/run/secrets/web_password}
 
   # Shows Alertmanager's alerts and lets admins create silences from
   # Grafana (Alerting → Silences, choose this Alertmanager). Alertmanager
-  # has no web interface of its own outside the internal network.
+  # has no web interface of its own for the admins but its admin port.
   - name: Alertmanager
     uid: monitoring-alertmanager
     type: alertmanager
     access: proxy
-    url: http://alertmanager:9093
+    url: http://monitoring-alertmanager:9093
     editable: false
     basicAuth: true
     basicAuthUser: {{ monitoring_server_web_user }}
@@ -37,4 +37,4 @@ datasources:
       implementation: prometheus
       handleGrafanaManagedAlerts: false
     secureJsonData:
-      basicAuthPassword: $__file{/etc/grafana/secrets/web_password}
+      basicAuthPassword: $__file{/run/secrets/web_password}

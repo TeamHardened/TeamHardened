@@ -442,11 +442,15 @@ def write_override(name, images, services, cfg):
         # has none: the engines refuse host entries there.
         # A link to a project on another host (address: its VPN address,
         # F6) resolves to that address instead.
+        # A host service an internal project reaches (host_services: the
+        # monitoring server's alert bridge, its node_exporter) is reached as
+        # host-loopback:<port>, the same way.
         links = project(name).get("links") or []
+        host_services = project(name).get("host_services") or []
         mode = str(cfg.get("services", {}).get(svc, {}).get("network_mode") or "")
-        if links and mode.split(":")[0] in ("", "bridge", "pasta", "slirp4netns"):
+        if (links or host_services) and mode.split(":")[0] in ("", "bridge", "pasta", "slirp4netns"):
             hosts = {str(lk["project"]): str(lk.get("address") or HOST_LOOPBACK[ENGINE]) for lk in links}
-            if any(not lk.get("address") for lk in links):
+            if host_services or any(not lk.get("address") for lk in links):
                 hosts["host-loopback"] = HOST_LOOPBACK[ENGINE]
             entry["extra_hosts"] = ["%s:%s" % (h, hosts[h]) for h in sorted(hosts)]
         # §doc projects.vpn-ports — A port other hosts link to, on the VPN

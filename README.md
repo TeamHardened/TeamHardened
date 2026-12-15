@@ -194,7 +194,7 @@ ansible-playbook launch.yml -i inventories/production --ask-vault-pass
 <details>
 <summary>The order playbook.yml runs its roles</summary>
 
-Seven stages run top to bottom on every host. pre_tasks, tagged always: check the distribution and settings, ask for placeholders, derive alert_email. Bootstrap, tagged bootstrap and safe on a fresh server: base, users, ssh, firewall. Remote access: knockd, tailscale, cloudflared, wireguard, all off by default. Audit, logs, containers: auditd, logging, docker or podman as container_platform chooses, and k8s_storage, off by default. Alerting and detection: mail_relay, webhook (off by default), crowdsec (off by default), ids, falco (off by default), wazuh_agent (off by default), security_scanning. Optional services, all off by default: gui, backup, bunkerweb, monitoring_exporter, monitoring_server, sbom_scan. post_tasks: prune stale firewall rules, check logrotate, print a summary.
+Seven stages run top to bottom on every host. pre_tasks, tagged always: check the distribution and settings, ask for placeholders, derive alert_email. Bootstrap, tagged bootstrap and safe on a fresh server: base, users, ssh, firewall. Remote access: knockd, tailscale, cloudflared, wireguard, all off by default. Audit, logs, containers: auditd, logging, docker (the root daemon, where one is needed), monitoring_exporter and monitoring_server (both off by default), projects (container_platform podman or docker), and k8s_storage, off by default. Alerting and detection: mail_relay, webhook (off by default), crowdsec (off by default), ids, falco (off by default), wazuh_agent (off by default), security_scanning. Optional services, all off by default: gui, backup, bunkerweb, sbom_scan. post_tasks: prune stale firewall rules, check logrotate, print a summary.
 
 </details>
 
@@ -620,7 +620,7 @@ The [security_scanning](roles/security_scanning/README.md) role schedules indepe
 
 ### Container and deployed service security
 
-On Compose hosts the [projects](roles/projects/README.md) role runs every project rootless, on Podman (the default `container_platform`) or Docker: each as its own unprivileged account with its own UID range and outbound rules, from images pulled and verified by a separate account. Where a root Docker daemon is needed (Kubernetes nodes, `container_platform: docker_root`, the monitoring server), the [docker](roles/docker/README.md) role hardens it (no-new-privileges, disabled inter-container communication). The [sbom_scan](roles/sbom_scan/README.md) role generates a weekly Software Bill of Materials for every running container, on Podman, Docker or Kubernetes, with immediate alerts for CRITICAL/HIGH CVEs.
+On Compose hosts the [projects](roles/projects/README.md) role runs every project rootless, on Podman (the default `container_platform`) or Docker: each as its own unprivileged account with its own UID range and outbound rules, from images pulled and verified by a separate account. Where a root Docker daemon is needed (Kubernetes nodes and `container_platform: docker_root`), the [docker](roles/docker/README.md) role hardens it (no-new-privileges, disabled inter-container communication). The [sbom_scan](roles/sbom_scan/README.md) role generates a weekly Software Bill of Materials for every running container, on Podman, Docker or Kubernetes, with immediate alerts for CRITICAL/HIGH CVEs.
 
 ☑ [Rootless projects: one unprivileged account per project](roles/projects/README.md#why-rootless)<br>
 ☐ [Rootless Docker: one daemon per project](roles/projects/README.md#docker-engine) (with `container_platform: docker`)<br>
@@ -656,7 +656,7 @@ With `monitoring_enabled: true`, the [monitoring_exporter](roles/monitoring_expo
 ☐ [Exporter port restricted to the monitoring server](roles/monitoring_exporter/README.md#firewall)<br>
 ☐ [Sandboxed exporter service](roles/monitoring_exporter/README.md#sandboxing)<br>
 ☐ [S.M.A.R.T. disk health](roles/monitoring_exporter/README.md#smart-disk-health)<br>
-☐ [Hardened Prometheus, Alertmanager and Grafana containers](roles/monitoring_server/README.md#the-containers)<br>
+☐ [Prometheus, Alertmanager and Grafana as rootless projects](roles/monitoring_server/README.md#the-projects)<br>
 ☐ [Alert rules](roles/monitoring_server/README.md#alert-rules)<br>
 ☐ [Alert bridge to email and webhooks](roles/monitoring_server/README.md#alert-bridge)<br>
 ☐ [Grafana and Prometheus over an SSH tunnel only](roles/monitoring_server/README.md#accessing-grafana-and-prometheus)

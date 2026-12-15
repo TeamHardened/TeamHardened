@@ -37,10 +37,10 @@ With WireGuard or Tailscale, the exporter listens on the tunnel address only, in
 
 | Threat | Mitigation in the code |
 |---|---|
-| Anyone on the network reading the host's map | [the port open to the monitoring server only](tasks/firewall.yml#L22 "§doc mexp.firewall"), and [the same in systemd's IP filter](templates/node_exporter.service.j2#L152 "§doc mexp.ipfilter") |
+| Anyone on the network reading the host's map | [the port open to the monitoring server only](tasks/firewall.yml#L22 "§doc mexp.firewall"), and [the same in systemd's IP filter](templates/node_exporter.service.j2#L158 "§doc mexp.ipfilter") |
 | Scrapes read or altered on the way | [a tunnel, or TLS with a private CA](tasks/transport.yml#L22 "§doc mexp.transport"); [the CA](tasks/tls.yml#L44 "§doc mexp.ca") and [host certificates](tasks/tls.yml#L105 "§doc mexp.host-cert") |
 | Anyone who reaches the port reading the metrics | [TLS and a password](templates/web-config.yml.j2#L10 "§doc mexp.web-config") without a VPN |
-| A bug in node_exporter becoming root | [a role-owned unit](tasks/install.yml#L110 "§doc mexp.unit"): [no root, no capabilities, a read-only system](templates/node_exporter.service.j2#L96 "§doc mexp.sandbox") |
+| A bug in node_exporter becoming root | [a role-owned unit](tasks/install.yml#L110 "§doc mexp.unit"): [no root, no capabilities, a read-only system](templates/node_exporter.service.j2#L102 "§doc mexp.sandbox") |
 | A compromised exporter reporting a failing disk as healthy | [the textfile directory written by root only](tasks/install.yml#L51 "§doc mexp.textfile") |
 | A forgotten exporter after monitoring is turned off | [stopped and removed](tasks/remove.yml#L22 "§doc mexp.disable"), its firewall rule pruned |
 
@@ -79,9 +79,9 @@ With WireGuard or Tailscale, the exporter listens on the tunnel address only, in
 
 > **UFW allows the port from the monitoring server only, and the unit's `IPAddressDeny=any` / `IPAddressAllow=` drops everyone else even if UFW changes.**
 >
-> The second filter matters inside a VPN: WireGuard and Tailscale trust their whole interface in UFW, so every mesh or tailnet member passes the firewall; the IP filter still admits only the monitoring server. On the monitoring server itself, one more address is allowed: its own Prometheus container's fixed address.
+> The second filter matters inside a VPN: WireGuard and Tailscale trust their whole interface in UFW, so every mesh or tailnet member passes the firewall; the IP filter still admits only the monitoring server. On the monitoring server itself, its own Prometheus connects from `127.0.0.1`, where the firewall lets only Prometheus' account reach the port ([scraping the monitoring host itself](../monitoring_server/README.md#scraping-the-monitoring-host-itself)); in the VPN modes its exporter listens there as well.
 >
-> **In the code:** [the UFW rules](tasks/firewall.yml#L22 "§doc mexp.firewall"), [the IP filter](templates/node_exporter.service.j2#L152 "§doc mexp.ipfilter").
+> **In the code:** [the UFW rules](tasks/firewall.yml#L22 "§doc mexp.firewall"), [the IP filter](templates/node_exporter.service.j2#L158 "§doc mexp.ipfilter").
 
 </details>
 
@@ -92,7 +92,7 @@ With WireGuard or Tailscale, the exporter listens on the tunnel address only, in
 >
 > It runs as the package's `prometheus` account with no capabilities, no new privileges, a read-only system, hidden processes, only the address families it needs, and a system call allow-list. In TLS mode systemd hands it private copies of the key and web configuration (`LoadCredential=`), so the account cannot read the root-only originals. `systemd-analyze security` rates it 1.5 ("OK"); the package's unit 9.0 ("UNSAFE"). Why each setting is as it is (D-Bus for the systemd collector, `statfs()` on `/home`, `adjtimex` for the time collector) is in the template.
 >
-> **In the code:** [the unit](tasks/install.yml#L110 "§doc mexp.unit"), [the sandbox](templates/node_exporter.service.j2#L96 "§doc mexp.sandbox").
+> **In the code:** [the unit](tasks/install.yml#L110 "§doc mexp.unit"), [the sandbox](templates/node_exporter.service.j2#L102 "§doc mexp.sandbox").
 
 </details>
 
@@ -167,8 +167,8 @@ The default collectors, plus `systemd` (a "failed unit" alert for any failed ser
 ## Where it lives in the code
 
 - **Settings you change:** [on or off](../common/defaults/main/monitoring.yml#L6 "§doc mon.enable-setting"); [port, scrape user, S.M.A.R.T., exclusions, alert thresholds](defaults/main.yml#L10 "§doc mexp.settings"); `vault_monitoring_scrape_password` (`secrets.yml`); `monitoring_scrape_address` (`host_vars`, optional).
-- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc mexp.overview") · [the transport](tasks/transport.yml#L22 "§doc mexp.transport") · [the CA](tasks/tls.yml#L44 "§doc mexp.ca") · [host certificates](tasks/tls.yml#L105 "§doc mexp.host-cert") · [the unit](tasks/install.yml#L110 "§doc mexp.unit") · [the textfile directory](tasks/install.yml#L51 "§doc mexp.textfile") · [S.M.A.R.T.](tasks/smart.yml#L18 "§doc mexp.smart") · [the firewall](tasks/firewall.yml#L22 "§doc mexp.firewall") · [the scrape target](tasks/firewall.yml#L68 "§doc mexp.targets") · [turning it off](tasks/remove.yml#L22 "§doc mexp.disable")
-- **Templates:** [the sandbox](templates/node_exporter.service.j2#L96 "§doc mexp.sandbox") · [the IP filter](templates/node_exporter.service.j2#L152 "§doc mexp.ipfilter") · [TLS and the password](templates/web-config.yml.j2#L10 "§doc mexp.web-config")
+- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc mexp.overview") · [the transport](tasks/transport.yml#L22 "§doc mexp.transport") · [the CA](tasks/tls.yml#L44 "§doc mexp.ca") · [host certificates](tasks/tls.yml#L105 "§doc mexp.host-cert") · [the unit](tasks/install.yml#L110 "§doc mexp.unit") · [the textfile directory](tasks/install.yml#L51 "§doc mexp.textfile") · [S.M.A.R.T.](tasks/smart.yml#L18 "§doc mexp.smart") · [the firewall](tasks/firewall.yml#L22 "§doc mexp.firewall") · [the scrape target](tasks/firewall.yml#L51 "§doc mexp.targets") · [turning it off](tasks/remove.yml#L22 "§doc mexp.disable")
+- **Templates:** [the sandbox](templates/node_exporter.service.j2#L102 "§doc mexp.sandbox") · [the IP filter](templates/node_exporter.service.j2#L158 "§doc mexp.ipfilter") · [TLS and the password](templates/web-config.yml.j2#L10 "§doc mexp.web-config")
 - **Tests:** the [monitoring_exporter scenario](../../molecule/README.md#moleculemonitoring_exporter--node_exporter-on-managed-hosts) checks the sandbox, 401 without or with a wrong password, the IP filter and removal; the monitoring_server scenario scrapes a real exporter in TLS mode. A real WireGuard or Tailscale tunnel and real S.M.A.R.T. disks are not covered.
 
 ## Trade-offs

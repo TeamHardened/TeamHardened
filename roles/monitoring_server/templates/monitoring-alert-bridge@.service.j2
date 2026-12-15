@@ -42,9 +42,10 @@ Group={{ monitoring_server_bridge_user }}
 # The outbox (/var/lib/monitoring-alert-bridge), the only writable path.
 StateDirectory=monitoring-alert-bridge
 StateDirectoryMode=0700
-# Bearer token: root-only file on disk, handed to this service as a private,
-# read-only in-memory copy ($CREDENTIALS_DIRECTORY/bridge_token).
-LoadCredential=bridge_token:{{ monitoring_server_dir }}/secrets/bridge_token
+# Bearer token: the password the monitoring projects share, a root-only file
+# on disk, handed to this service as a private, read-only in-memory copy
+# ($CREDENTIALS_DIRECTORY/bridge_token).
+LoadCredential=bridge_token:{{ monitoring_server_secrets_dir }}/web_password
 
 # --- Privileges -----------------------------------------------------------------
 CapabilityBoundingSet=

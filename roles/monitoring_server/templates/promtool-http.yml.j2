@@ -4,4 +4,4 @@
 # own basic auth (web-config.yml). The password is read from a file.
 basic_auth:
   username: {{ monitoring_server_web_user }}
-  password_file: /etc/prometheus/web_password
+  password_file: /run/secrets/web_password

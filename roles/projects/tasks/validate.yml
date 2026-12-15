@@ -123,7 +123,7 @@
   ansible.builtin.assert:
     that:
       - item.name is match('^[a-z][a-z0-9-]{0,22}$')
-      - projects | selectattr('name', 'equalto', item.name) | list | length == 1
+      - host_projects | selectattr('name', 'equalto', item.name) | list | length == 1
     fail_msg: >-
       projects entry '{{ item.name }}': a project name must start with a lowercase letter, contain only a-z, 0-9
       and "-", be at most 23 characters (it becomes the account names
@@ -132,6 +132,28 @@
   loop: "{{ host_projects }}"
   loop_control:
     label: "{{ item.name }}"
+
+# §doc projects.reserved — What the monitoring server keeps for itself
+# The monitoring server's three projects (monitoring_server role) are added
+# by the playbook, under these names, and only they may reach a host
+# service (host_services: the alert bridge, node_exporter on loopback).
+- name: Refuse the monitoring server's project names and host services
+  ansible.builtin.assert:
+    that:
+      - _reserved | length == 0
+      - (projects | default([]) | select('mapping') | selectattr('host_services', 'defined') | list | length) == 0
+    fail_msg: >-
+      {% if _reserved | length > 0 %}projects entries named {{ _reserved | join(', ') }}: these names
+      are the monitoring server's own projects, which the playbook adds where
+      monitoring runs (roles/monitoring_server/README.md). Rename them.
+      {% else %}A projects entry sets host_services, which only the
+      monitoring server's own projects may use. Link to another project with
+      connects_to instead.{% endif %}
+    quiet: true
+  vars:
+    _reserved: >-
+      {{ projects | default([]) | select('mapping') | map(attribute='name', default='')
+         | select('in', ['monitoring-prometheus', 'monitoring-alertmanager', 'monitoring-grafana']) | list }}
 
 # repo: a Git URL (cloned), or a sample shipped with this playbook, by its
 # path (copied, project_repos.yml): samples/<name>, or one of a group of
@@ -530,9 +552,8 @@
   loop_control:
     label: "{{ item.0.name }}: {{ item.1.port }}"
 
-# A root dockerd belongs only where docker_rootful says (the monitoring
-# server's stack). Anywhere else it is a root-equivalent socket next to the
-# rootless projects. (The Docker engine's own packages start one; install.yml
+# A root dockerd next to the rootless projects is a root-equivalent socket
+# they were meant to do without. (The Docker engine's own packages start one; install.yml
 # stops and masks it.)
 - name: Check whether a root Docker daemon is running on this host
   ansible.builtin.systemd:
@@ -544,11 +565,10 @@
   ansible.builtin.debug:
     msg: >-
       ⚠️  WARNING: the root docker.service is active on {{ inventory_hostname }},
-      a host whose projects run rootless. It is not needed here (only the
-      monitoring server keeps one), and it is root-equivalent: members of the
+      a host whose projects run rootless. It is not needed here, and it is
+      root-equivalent: members of the
       docker group, and every container it runs, have root on this host. Stop
       and remove it: systemctl disable --now docker.service docker.socket .
   when:
     - _projects_docker_unit.status.ActiveState | default('inactive') == 'active'
-    - not (docker_rootful | default(false) | bool)
     - container_platform == 'podman'

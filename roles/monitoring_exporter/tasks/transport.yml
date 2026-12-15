@@ -170,27 +170,21 @@
       (defaults/main.yml).
     quiet: true
 
-# The monitoring server scraping ITSELF. Prometheus runs in a container
-# (monitoring_server role), so its connection to the exporter on its own
-# host arrives from the container's address on the stack's scrape network —
-# not from the host address every other exporter allows. That one address
-# (Prometheus' fixed .2 in monitoring_server_scrape_subnet; only Prometheus
-# is on that network) is allowed in addition, on monitoring servers only.
-# Prometheus connects to this host's VPN address (VPN modes) or to the
-# scrape network's gateway .1 (TLS mode: always local, also behind cloud
-# NAT, certificate verified for the scrape address). The monitoring_server
-# role derives the same addresses (its tasks/validate.yml) — keep in step.
-# Rejected alternative: host networking for Prometheus (it would see every
-# loopback service of the host and could not join the stack's internal
-# network). See roles/monitoring_server/README.md .
-- name: Allow the local Prometheus container to scrape this host (monitoring server)
+# §doc mexp.loopback — The monitoring server scraping itself
+# The monitoring server scraping ITSELF. Prometheus runs in a rootless
+# project (monitoring_server role) and reaches the exporter on its own host
+# at 127.0.0.1, as host-loopback: its engine's network helper makes the
+# connection from the host, as the project's account, and the firewall lets
+# only that account and root connect to the port there (host_services,
+# roles/projects/tasks/firewall.yml). In TLS mode the exporter listens on
+# every address, 127.0.0.1 included; in the VPN modes it listens on the VPN
+# address, so a monitoring server's exporter listens on 127.0.0.1 as well.
+# localhost is already allowed by the unit's IP filter.
+- name: Listen on 127.0.0.1 too for the local Prometheus (monitoring server)
   ansible.builtin.set_fact:
-    monitoring_exporter_local_prometheus: >-
-      {{ (monitoring_server_scrape_subnet | regex_replace('0/[0-9]+$', '') ~ '2')
-         if inventory_hostname in monitoring_exporter_servers else '' }}
-    monitoring_exporter_local_prometheus_to: >-
-      {{ monitoring_exporter_listen_address if monitoring_exporter_listen_address | length > 0
-         else (monitoring_server_scrape_subnet | regex_replace('0/[0-9]+$', '') ~ '1') }}
+    monitoring_exporter_loopback_listen: >-
+      {{ inventory_hostname in monitoring_exporter_servers
+         and monitoring_exporter_listen_address | length > 0 }}
 
 - name: Require the scrape password (TLS mode)
   ansible.builtin.assert:

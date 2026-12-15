@@ -6,7 +6,7 @@
 
 Where a host needs Docker's root daemon, this role installs it from a verified source, sets the daemon's safer defaults, and makes the firewall, not Docker, decide which container ports the internet can reach.
 
-**Assumes:** [least privilege](../../README.md#principle-of-least-privilege) and [attack surfaces](../../README.md#attack-surfaces). **Builds on:** the [firewall](../firewall/README.md) role (UFW, which this role hands container traffic to) and the [users](../users/README.md) role (who may use Docker). It runs on Kubernetes nodes, with `container_platform: docker_root` (Docker CE for containers you manage yourself) and on the monitoring server. Compose projects never run on it: the [projects](../projects/README.md) role runs them rootless, on Podman or on one rootless Docker daemon per project, and uses this role's verified installation for the latter.
+**Assumes:** [least privilege](../../README.md#principle-of-least-privilege) and [attack surfaces](../../README.md#attack-surfaces). **Builds on:** the [firewall](../firewall/README.md) role (UFW, which this role hands container traffic to) and the [users](../users/README.md) role (who may use Docker). It runs on Kubernetes nodes, and with `container_platform: docker_root` (Docker CE for containers you manage yourself). Compose projects never run on it: the [projects](../projects/README.md) role runs them rootless, on Podman or on one rootless Docker daemon per project, and uses this role's verified installation for the latter.
 
 ## Concepts
 
@@ -44,8 +44,8 @@ A few daemon settings close common escape routes for every container at once, wh
 | A tampered Docker package | [the repository key checked](tasks/install.yml#L83 "§doc docker.key") against [a pinned fingerprint](vars/Debian.yml#L35 "§doc docker.fingerprint-debian") |
 | Published ports open behind the firewall's back | [UFW owns DOCKER-USER](tasks/ufw_docker.yml#L2 "§doc docker.ufw"), [its rules](templates/ufw-docker-after.rules.j2#L25 "§doc docker.after-rules") |
 | A compromised container calling out | [the container allow-list](tasks/ufw_docker.yml#L85 "§doc docker.egress") |
-| Privilege escalation inside a container, lateral movement | [daemon defaults](templates/daemon.json.j2#L1 "§doc docker.daemon"), [warned when relaxed](tasks/main.yml#L39 "§doc docker.daemon-deploy") |
-| Docker access handed to the wrong person | [the docker group managed by the users role](tasks/main.yml#L125 "§doc docker.group") |
+| Privilege escalation inside a container, lateral movement | [daemon defaults](templates/daemon.json.j2#L1 "§doc docker.daemon"), [warned when relaxed](tasks/main.yml#L37 "§doc docker.daemon-deploy") |
+| Docker access handed to the wrong person | [the docker group managed by the users role](tasks/main.yml#L123 "§doc docker.group") |
 
 ### Security measures in detail
 
@@ -69,7 +69,7 @@ A few daemon settings close common escape routes for every container at once, wh
 >
 > With a `dns_provider`, every container's DNS server is the host's own resolver, which sends lookups on over TLS ([`dns`](templates/daemon.json.j2#L51 "§doc docker.container-dns"); [why](../dns/README.md#on-your-runtime)).
 >
-> **Configurable:** those three, `docker_log_max_size`, `docker_log_max_file`. **In the code:** [the settings](templates/daemon.json.j2#L1 "§doc docker.daemon"), [their deployment](tasks/main.yml#L39 "§doc docker.daemon-deploy"), [the defaults](defaults/main.yml#L10 "§doc docker.settings").
+> **Configurable:** those three, `docker_log_max_size`, `docker_log_max_file`. **In the code:** [the settings](templates/daemon.json.j2#L1 "§doc docker.daemon"), [their deployment](tasks/main.yml#L37 "§doc docker.daemon-deploy"), [the defaults](defaults/main.yml#L10 "§doc docker.settings").
 
 </details>
 
@@ -89,7 +89,7 @@ A few daemon settings close common escape routes for every container at once, wh
 
 > **With egress filtering, containers may open connections only to the listed ports and addresses.**
 >
-> The list is every `firewall_egress_allowlist` entry with `process: docker_user`, shared by all containers. (A project's `egress_ports` belong to its own account, never to this list: [projects](../projects/README.md#firewall).) **Mode A** (egress filtering off, or any entry with `port: "any"`) restricts nothing. **Mode B** allows only the listed `proto`/`port`/`dest` and logs the rest as `[UFW DOCKER EGRESS BLOCK]`, which the [logging](../logging/README.md) role reports. Destinations must be addresses, never host names: UFW loads these rules at boot, before DNS works, and a name would stop UFW from starting. Containers' DNS needs no entry: with a `dns_provider` they ask the host's resolver, which this filter never sees, and DNS to any other server is refused before it ([containers' DNS](../dns/README.md#on-your-runtime)); with `dns_provider: dhcp` list `udp` and `tcp` port 53. On an active monitoring server one more rule lets Prometheus, and only Prometheus, reach the exporters.
+> The list is every `firewall_egress_allowlist` entry with `process: docker_user`, shared by all containers. (A project's `egress_ports` belong to its own account, never to this list: [projects](../projects/README.md#firewall).) **Mode A** (egress filtering off, or any entry with `port: "any"`) restricts nothing. **Mode B** allows only the listed `proto`/`port`/`dest` and logs the rest as `[UFW DOCKER EGRESS BLOCK]`, which the [logging](../logging/README.md) role reports. Destinations must be addresses, never host names: UFW loads these rules at boot, before DNS works, and a name would stop UFW from starting. Containers' DNS needs no entry: with a `dns_provider` they ask the host's resolver, which this filter never sees, and DNS to any other server is refused before it ([containers' DNS](../dns/README.md#on-your-runtime)); with `dns_provider: dhcp` list `udp` and `tcp` port 53.
 >
 > **Configurable:** `firewall_egress_enabled`, `firewall_egress_allowlist`. **In the code:** [the allow-list](tasks/ufw_docker.yml#L85 "§doc docker.egress").
 
@@ -97,7 +97,7 @@ A few daemon settings close common escape routes for every container at once, wh
 
 ## On your runtime
 
-With `container_platform: docker_root` this role installs and hardens Docker and nothing more: you run the containers. On Kubernetes nodes ([mode notes](tasks/mode_kubernetes.yml#L2 "§doc docker.k8s")) it prepares containerd and leaves the firewall to the cluster, but for one rule: pods' DNS goes to the host's resolver ([the kubelet's resolver file](tasks/mode_kubernetes.yml#L57 "§doc docker.k8s-dns")), and nowhere outside the cluster. On the monitoring server it is the daemon the [monitoring_server](../monitoring_server/README.md) stack runs on. On every other Compose host the root daemon is stopped and masked ([projects](../projects/README.md#docker-engine)).
+With `container_platform: docker_root` this role installs and hardens Docker and nothing more: you run the containers. On Kubernetes nodes ([mode notes](tasks/mode_kubernetes.yml#L2 "§doc docker.k8s")) it prepares containerd and leaves the firewall to the cluster, but for one rule: pods' DNS goes to the host's resolver ([the kubelet's resolver file](tasks/mode_kubernetes.yml#L57 "§doc docker.k8s-dns")), and nowhere outside the cluster. On a Compose host the root daemon is stopped and masked ([projects](../projects/README.md#docker-engine)).
 
 ## Check it yourself
 
@@ -160,7 +160,7 @@ Docker's packages come from Docker's repository, which the distribution's update
 ## Where it lives in the code
 
 - **Settings you change:** [`container_platform`](../common/defaults/main/host.yml#L16 "§doc projects.platform-setting"); [the Docker settings](defaults/main.yml#L10 "§doc docker.settings").
-- **Installation**: [overview](tasks/main.yml#L2 "§doc docker.install") · [Docker CE from a verified repository](tasks/install.yml#L2 "§doc docker.install-tasks") · [the key check](tasks/install.yml#L83 "§doc docker.key") · [daemon.json](tasks/main.yml#L39 "§doc docker.daemon-deploy") · [the docker group](tasks/main.yml#L125 "§doc docker.group"); [the daemon settings](templates/daemon.json.j2#L1 "§doc docker.daemon"); the pins: [Debian, Ubuntu](vars/Debian.yml#L35 "§doc docker.fingerprint-debian") · [Rocky, AlmaLinux](vars/RedHat.yml#L34 "§doc docker.fingerprint-redhat")
+- **Installation**: [overview](tasks/main.yml#L2 "§doc docker.install") · [Docker CE from a verified repository](tasks/install.yml#L2 "§doc docker.install-tasks") · [the key check](tasks/install.yml#L83 "§doc docker.key") · [daemon.json](tasks/main.yml#L37 "§doc docker.daemon-deploy") · [the docker group](tasks/main.yml#L123 "§doc docker.group"); [the daemon settings](templates/daemon.json.j2#L1 "§doc docker.daemon"); the pins: [Debian, Ubuntu](vars/Debian.yml#L35 "§doc docker.fingerprint-debian") · [Rocky, AlmaLinux](vars/RedHat.yml#L34 "§doc docker.fingerprint-redhat")
 - **The firewall**: [UFW owns DOCKER-USER](tasks/ufw_docker.yml#L2 "§doc docker.ufw") · [the allow-list](tasks/ufw_docker.yml#L85 "§doc docker.egress") · [the rules](templates/ufw-docker-after.rules.j2#L25 "§doc docker.after-rules")
 - **Modes**: [Kubernetes nodes](tasks/mode_kubernetes.yml#L2 "§doc docker.k8s")
 

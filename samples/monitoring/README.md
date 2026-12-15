@@ -6,7 +6,7 @@ Three services that together watch your hosts and tell you when something is wro
 - **[Alertmanager](alertmanager/)** groups the alerts Prometheus raises and sends them on: to a webhook here, to email and chat on a provisioned host.
 - **[Grafana](grafana/)** shows dashboards over Prometheus, and Alertmanager's alerts and silences.
 
-Each directory is a sample of its own, so each runs as its own [project](../../roles/projects/README.md), in its own account, with its own engine and firewall rules: a compromised Grafana can't use Prometheus' way out to every host, and reaches the other two only through the ports it is linked to. The [monitoring_server role](../../roles/monitoring_server/README.md) still runs its own stack on a root Docker daemon; the [plan](../../docs/design/monitoring-podman-plan.md) moves it onto these samples.
+Each directory is a sample of its own, so each runs as its own [project](../../roles/projects/README.md), in its own account, with its own engine and firewall rules: a compromised Grafana can't use Prometheus' way out to every host, and reaches the other two only through the ports it is linked to. The [monitoring_server role](../../roles/monitoring_server/README.md) runs these three on the monitoring server, as `monitoring-prometheus`, `monitoring-alertmanager` and `monitoring-grafana`, with the configuration it writes from your fleet; the entries below are for running them yourself, on any other host.
 
 ---
 
@@ -14,7 +14,7 @@ Each directory is a sample of its own, so each runs as its own [project](../../r
 
 Prometheus sends alerts to Alertmanager on port 9093, and Grafana reads both, on 9090 and 9093. Each finds the other by its project name (`prometheus`, `alertmanager`), on either engine: on a provisioned host the name leads to the other project's port on `127.0.0.1` ([Links between projects](../../roles/projects/README.md#links-between-projects)), and elsewhere to the other container on the Compose network they share.
 
-The three sign in to one another with **one password**, `web_password`. Prometheus and Alertmanager ask for it once their `web-config.yml` lists its hash; Grafana's data sources and the health checks read it from a file, never from their configuration. Grafana's own admin has a password of its own, `admin_password`.
+The three sign in to one another with **one password**, `web_password`. Prometheus and Alertmanager ask for it once their `web-config.yml` lists its hash; Grafana's data sources and the health checks read it from a file, never from their configuration. Grafana's own admin has a password of its own, `admin_password`. Prometheus has one more, `scrape_password`, for exporters it scrapes over TLS with a password (as this playbook's [monitoring_exporter](../../roles/monitoring_exporter/README.md) serves them without a VPN).
 
 Prometheus' starting configuration watches the monitoring services themselves and carries one rule, **Watchdog**, an alert that always fires. While it reaches Alertmanager, rules are evaluated and alerts are delivered. An outside check service that stops hearing about it knows alerting has stopped. Alertmanager's configuration routes Watchdog nowhere until you give it such a service.
 
@@ -26,7 +26,9 @@ Add an entry per service to `projects` (`settings.yml`). Prometheus' and Alertma
 projects:
   - name: prometheus
     repo: samples/monitoring/prometheus
-    secrets: [{ name: web_password, var: vault_monitoring_web_password }]
+    # scrape_password: your exporters' password, if Prometheus scrapes them
+    # over TLS (as a var from the vault); generated, and unused, otherwise.
+    secrets: [{ name: web_password, var: vault_monitoring_web_password }, scrape_password]
     configs:
       - service: prometheus
         mount: /etc/prometheus
@@ -95,6 +97,7 @@ On any machine with Docker or Podman, the three run together as one Compose proj
 ```bash
 openssl rand -hex 20 > web_password.txt              # the password the three share
 openssl rand -hex 20 > grafana/admin_password.txt    # Grafana's admin
+openssl rand -hex 20 > prometheus/scrape_password.txt  # exporters' password, if scraped over TLS
 docker compose -f compose.all.yml up -d --wait
 ```
 

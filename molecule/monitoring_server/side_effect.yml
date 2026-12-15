@@ -4,9 +4,9 @@
 #
 # Converges the monitoring server again with monitoring_enabled: false (the
 # same roles as converge.yml, then the prune step), and checks that the
-# stack, its units, configuration, secrets, the alert bridge, the accounts
-# and the bridge's UFW rule are gone — while the three data volumes are
-# kept (monitoring_server_data_purge_enabled is false).
+# three projects stop and their services go, the alert bridge, its account
+# and the shared password are gone, and the projects' accounts are kept
+# with their data (monitoring_server_data_purge_enabled is false).
 # =============================================================================
 
 - name: Side effect — switch monitoring off on the monitoring server
@@ -20,6 +20,15 @@
       alert_email: ops@molecule.test
       alert_email_subject_prefix: "[MOLECULE]"
       container_platform: podman
+      admin_group: admins
+      admin_users:
+        - name: opsadmin
+          uid: 1001
+          comment: "Molecule superuser"
+          email: opsadmin@molecule.test
+          ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINY9gjOlPyLG7RwPzaordBJz87EeL9dzwFC5XjTLZQB2 opsadmin@molecule"
+      gui_x11_forwarding_enabled: false
+      crowdsec_enabled: false
       port_knocking_enabled: false
       tailscale_enabled: false
       cloudflared_enabled: false
@@ -39,13 +48,15 @@
       monitoring_enabled: false
       monitoring_pki_dir: "{{ test_pki_dir }}"
   roles:
-    - role: firewall
+    - role: users
       vars: *test_vars
-    - role: docker
+    - role: firewall
       vars: *test_vars
     - role: monitoring_exporter
       vars: *test_vars
     - role: monitoring_server
+      vars: *test_vars
+    - role: projects
       vars: *test_vars
   post_tasks:
     - name: Delete playbook-created firewall rules that are no longer configured
@@ -58,26 +69,32 @@
   become: true
   gather_facts: false
   tasks:
-    - name: List monitoring containers, volumes and accounts
+    # bridge-units counts unit files only: monitoring-alert-mail.service.d
+    # is the test's own drop-in (prepare.yml).
+    - name: List what is left of the monitoring server
       ansible.builtin.shell: |
-        echo "containers: $(docker ps -a --format '{{ '{{' }}.Names{{ '}}' }}' | grep -c '^monitoring-' || true)"
-        echo "volumes: $(docker volume ls -q | grep -c '^monitoring-server-' || true)"
-        echo "accounts: $(getent passwd monitoring-prometheus monitoring-alertmanager monitoring-grafana monitoring-alert-bridge | wc -l)"
-        echo "units: $(ls /etc/systemd/system/monitoring-server.service /etc/systemd/system/monitoring-alert-bridge.socket 2>/dev/null | wc -l)"
-        echo "dir: $(test -e /opt/monitoring-server && echo present || echo absent)"
-        echo "socket: $(ss -Htln 'sport = :9095' | wc -l)"
-        echo "ufw: $(ufw show added | grep -c 'monitoring alert bridge' || true)"
+        a=/var/lib/project-accounts
+        echo "services: $(ls /etc/systemd/system/project-monitoring-* 2>/dev/null | wc -l)"
+        echo "listening: $(ss -Htln '( sport = :3000 or sport = :9090 or sport = :9093 or sport = :9095 )' | wc -l)"
+        echo "accounts: $(getent passwd ct-monitoring-prometheus ct-monitoring-alertmanager ct-monitoring-grafana | wc -l)"
+        echo "data: $(ls -d $a/ct-monitoring-prometheus/.local/share/containers/storage/volumes/*prometheus-data* \
+                         $a/ct-monitoring-grafana/.local/share/containers/storage/volumes/*grafana-data* 2>/dev/null | wc -l)"
+        echo "bridge-account: $(getent passwd monitoring-alert-bridge | wc -l)"
+        echo "bridge-units: $(ls -d /etc/systemd/system/monitoring-alert-*.socket /etc/systemd/system/monitoring-alert-*.service /etc/systemd/system/monitoring-alert-*.path 2>/dev/null | wc -l)"
+        echo "secrets: $(test -e /etc/monitoring-server && echo present || echo absent)"
+      args:
+        executable: /bin/bash
       register: removal
       changed_when: false
 
-    - name: Assert the stack is gone and the data volumes are kept
+    - name: Assert the projects and the bridge are gone and the data is kept
       ansible.builtin.assert:
         that:
-          - "'containers: 0' in removal.stdout"
-          - "'volumes: 3' in removal.stdout"
-          - "'accounts: 0' in removal.stdout"
-          - "'units: 0' in removal.stdout"
-          - "'dir: absent' in removal.stdout"
-          - "'socket: 0' in removal.stdout"
-          - "'ufw: 0' in removal.stdout"
+          - "'services: 0' in removal.stdout"
+          - "'listening: 0' in removal.stdout"
+          - "'accounts: 3' in removal.stdout"
+          - "'data: 2' in removal.stdout"
+          - "'bridge-account: 0' in removal.stdout"
+          - "'bridge-units: 0' in removal.stdout"
+          - "'secrets: absent' in removal.stdout"
         fail_msg: "{{ removal.stdout }}"

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 636" width="800" role="img" aria-labelledby="title desc">
   <title id="title">The order playbook.yml runs its roles</title>
-  <desc id="desc">Seven stages run top to bottom on every host. pre_tasks, tagged always: check the distribution and settings, ask for placeholders, derive alert_email. Bootstrap, tagged bootstrap and safe on a fresh server: base, users, ssh, firewall. Remote access: knockd, tailscale, cloudflared, wireguard, all off by default. Audit, logs, containers: auditd, logging, docker or podman as container_platform chooses, and k8s_storage, off by default. Alerting and detection: mail_relay, webhook (off by default), crowdsec (off by default), ids, falco (off by default), wazuh_agent (off by default), security_scanning. Optional services, all off by default: gui, backup, bunkerweb, monitoring_exporter, monitoring_server, sbom_scan. post_tasks: prune stale firewall rules, check logrotate, print a summary.</desc>
+  <desc id="desc">Seven stages run top to bottom on every host. pre_tasks, tagged always: check the distribution and settings, ask for placeholders, derive alert_email. Bootstrap, tagged bootstrap and safe on a fresh server: base, users, ssh, firewall. Remote access: knockd, tailscale, cloudflared, wireguard, all off by default. Audit, logs, containers: auditd, logging, docker (the root daemon, where one is needed), monitoring_exporter and monitoring_server (both off by default), projects (container_platform podman or docker), and k8s_storage, off by default. Alerting and detection: mail_relay, webhook (off by default), crowdsec (off by default), ids, falco (off by default), wazuh_agent (off by default), security_scanning. Optional services, all off by default: gui, backup, bunkerweb, sbom_scan. post_tasks: prune stale firewall rules, check logrotate, print a summary.</desc>
   <style>
     /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
     .panel { fill: #f8fafc; stroke: #d0d7de; }
@@ -82,7 +82,7 @@
   <!-- Stage 4: Audit, logs, containers -->
   <rect class="protected" x="24" y="276" width="752" height="60" rx="8"/>
   <text class="t-protected title" x="40" y="300">Audit, logs, containers</text>
-  <text class="ink" x="40" y="322" font-size="13">auditd · logging · docker or podman (container_platform) · k8s_storage *</text>
+  <text class="ink" x="40" y="322" font-size="13">auditd · logging · docker · monitoring_exporter * · monitoring_server * · projects · k8s_storage *</text>
   <path class="line" d="M400 336V356" marker-end="url(#arrow)"/>
   <!-- Stage 5: Alerting and detection -->
   <rect class="detection" x="24" y="360" width="752" height="60" rx="8"/>
@@ -92,7 +92,7 @@
   <!-- Stage 6: Optional services -->
   <rect class="neutral" x="24" y="444" width="752" height="60" rx="8"/>
   <text class="ink title" x="40" y="468">Optional services</text>
-  <text class="ink" x="40" y="490" font-size="13">gui * · backup * · bunkerweb * · monitoring_exporter * · monitoring_server * · sbom_scan *</text>
+  <text class="ink" x="40" y="490" font-size="13">gui * · backup * · bunkerweb * · sbom_scan *</text>
   <path class="line" d="M400 504V524" marker-end="url(#arrow)"/>
   <!-- Stage 7: post_tasks -->
   <rect class="neutral" x="24" y="528" width="752" height="60" rx="8"/>

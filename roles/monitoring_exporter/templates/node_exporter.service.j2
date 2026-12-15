@@ -15,9 +15,12 @@
 {% else %}
 #   {{ monitoring_exporter_mode | capitalize }} VPN: listens ONLY on the VPN address
 #   {{ monitoring_exporter_listen_address }}; the tunnel encrypts and authenticates.
+{% if monitoring_exporter_loopback_listen | default(false) | bool %}
+#   And on 127.0.0.1, for this monitoring server's own Prometheus.
+{% endif %}
 {% endif %}
 # Either way, only these sources may connect (UFW and IPAddressAllow= below):
-#   {{ monitoring_exporter_allowed_sources | join(', ') }}{{ (', ' ~ monitoring_exporter_local_prometheus ~ ' (local Prometheus container)') if monitoring_exporter_local_prometheus | default('') | length > 0 else '' }}
+#   {{ monitoring_exporter_allowed_sources | join(', ') }}, and localhost
 #
 # Check the sandbox with: systemd-analyze security {{ monitoring_exporter_service }}.service
 
@@ -82,6 +85,9 @@ LoadCredential=tls.key:{{ monitoring_exporter_config_dir }}/tls.key
 # load, pressure, ...) stay on.
 ExecStart={{ monitoring_exporter_bin_path }} \
   --web.listen-address={{ (monitoring_exporter_listen_address ~ ':' ~ monitoring_exporter_port) if monitoring_exporter_listen_address | length > 0 else (':' ~ monitoring_exporter_port) }} \
+{% if monitoring_exporter_loopback_listen | default(false) | bool %}
+  --web.listen-address=127.0.0.1:{{ monitoring_exporter_port }} \
+{% endif %}
 {% if monitoring_exporter_mode == 'tls' %}
   --web.config.file=${CREDENTIALS_DIRECTORY}/web-config.yml \
 {% endif %}
@@ -151,11 +157,7 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 # localhost stays allowed for on-host checks.
 {# §doc mexp.ipfilter — Only the monitoring server, even if UFW changes #}
 IPAddressDeny=any
-{% if monitoring_exporter_local_prometheus | default('') | length > 0 %}
-# This host is a monitoring server: its own Prometheus container scrapes
-# from {{ monitoring_exporter_local_prometheus }} (the stack's scrape network).
-{% endif %}
-IPAddressAllow=localhost {{ (monitoring_exporter_allowed_sources + ([monitoring_exporter_local_prometheus] if monitoring_exporter_local_prometheus | default('') | length > 0 else [])) | join(' ') }}
+IPAddressAllow=localhost {{ monitoring_exporter_allowed_sources | join(' ') }}
 RestrictNamespaces=yes
 RestrictRealtime=yes
 LockPersonality=yes

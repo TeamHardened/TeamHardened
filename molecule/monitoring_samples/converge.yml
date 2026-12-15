@@ -59,7 +59,7 @@
     _prometheus:
       name: prometheus
       repo: samples/monitoring/prometheus
-      secrets: [{ name: web_password, var: molecule_web_password }]
+      secrets: [{ name: web_password, var: molecule_web_password }, scrape_password]
       configs:
         - service: prometheus
           mount: /etc/prometheus

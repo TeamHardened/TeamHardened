@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 370" width="960" role="img" aria-labelledby="title desc">
   <title id="title">The monitoring stack and its exits</title>
-  <desc id="desc">On the monitoring server, Prometheus, Alertmanager and Grafana run on an internal network with no route out. Each container runs as its own host account, read-only, with no capabilities and no Docker socket, from an image pinned by digest. Prometheus alone also has a scrape network, through which it reaches node_exporter on each host, over the VPN or over HTTPS with a password and the monitoring CA. Alertmanager hands alerts to the alert bridge, a sandboxed host service that accepts only Alertmanager with its token and raises them through host-alert and syslog, the host’s one alert path to email and chat. Admins reach Grafana and Prometheus on 127.0.0.1 through an SSH tunnel, with passwords.</desc>
+  <desc id="desc">On the monitoring server, Prometheus, Alertmanager and Grafana run as three rootless projects, each in its own unprivileged account, read-only, with no capabilities, from an image pinned by digest. They reach one another only through links on 127.0.0.1, which the firewall opens to the linked account alone. Only Prometheus’ account may send anything out: to node_exporter on each host, over the VPN or over HTTPS with a password and the monitoring CA. Alertmanager hands alerts to the alert bridge, a sandboxed host service on 127.0.0.1 that accepts only Alertmanager’s account with its token and raises them through host-alert and syslog, the host’s one alert path to email and chat. Admins reach Grafana and Prometheus on 127.0.0.1 through an SSH tunnel, with passwords.</desc>
   <style>
     /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
     .panel { fill: #f8fafc; stroke: #d0d7de; }
@@ -64,9 +64,9 @@
   <rect class="panel" x="0.5" y="0.5" width="959" height="369" rx="12"/>
   <rect class="panel" x="20" y="20" width="640" height="330" rx="10"/>
   <text class="ink title" x="34" y="44">Monitoring server</text>
-  <!-- internal network -->
+  <!-- the three projects -->
   <rect class="neutral" x="34" y="60" width="430" height="150" rx="8"/>
-  <text class="muted small" x="44" y="78">internal network: no route out</text>
+  <text class="muted small" x="44" y="78">three rootless projects, linked on 127.0.0.1</text>
   <rect class="detection" x="48" y="90" width="120" height="56" rx="6"/>
   <text class="t-detection small" x="58" y="111">Prometheus</text>
   <text class="muted small" x="58" y="127">rules, history</text>
@@ -77,12 +77,12 @@
   <text class="ink small" x="344" y="111">Grafana</text>
   <text class="muted small" x="344" y="127">dashboards</text>
   <path class="line" d="M170 118 H194" marker-end="url(#arrow)"/>
-  <text class="muted small" x="48" y="172">each container: its own account, read-only,</text>
-  <text class="muted small" x="48" y="187">no capabilities, no Docker socket; images by digest</text>
+  <text class="muted small" x="48" y="172">each project: its own account, read-only,</text>
+  <text class="muted small" x="48" y="187">no capabilities; images by digest</text>
   <!-- bridge -->
   <rect class="control" x="196" y="236" width="200" height="96" rx="8"/>
   <text class="t-control title" x="206" y="257">Alert bridge</text>
-  <text class="muted small" x="206" y="275">host service, sandboxed;</text>
+  <text class="muted small" x="206" y="275">host service on 127.0.0.1;</text>
   <text class="muted small" x="206" y="290">Alertmanager only, token</text>
   <text class="muted small" x="206" y="314">→ host-alert, syslog</text>
   <path class="line" d="M256 148 V234" marker-end="url(#arrow)"/>
@@ -106,5 +106,5 @@
   <text class="muted small" x="710" y="114">with a password and the</text>
   <text class="muted small" x="710" y="129">monitoring CA</text>
   <path class="line" d="M108 88 V50 H680 V110 H698" marker-end="url(#arrow)"/>
-  <text class="muted small" x="480" y="44">scrape network: Prometheus only</text>
+  <text class="muted small" x="480" y="44">egress: Prometheus’ account only</text>
 </svg>

@@ -1,5 +1,5 @@
 ---
-# Monitoring settings both monitoring roles (and the docker role) read. Each
+# Monitoring settings both monitoring roles (and the projects role) read. Each
 # role's own settings are in roles/monitoring_exporter/defaults/main.yml and
 # roles/monitoring_server/defaults/main.yml .
 
@@ -11,14 +11,14 @@
 # Installs node_exporter on every host: CPU, memory, disk, network, failed
 # systemd units and S.M.A.R.T. disk health. The host(s) in the
 # [monitoring_server] inventory group (required when this is true) run
-# Prometheus, Alertmanager and Grafana as hardened containers (that host
+# Prometheus, Alertmanager and Grafana as three rootless projects (that host
 # needs container_platform podman or docker) and send alerts by email and to your
 # webhook targets. Only that server may scrape the exporters: over
 # WireGuard/Tailscale when one is enabled, otherwise with TLS + a password
 # (vault_monitoring_scrape_password). Grafana's admin password is
 # vault_monitoring_grafana_admin_password (secrets.yml).
-# false removes the exporter from every host and stops the monitoring stack
-# (its data volumes are kept). Tuning is in roles/monitoring_exporter/ and
+# false removes the exporter from every host and the monitoring projects
+# (their data is kept). Tuning is in roles/monitoring_exporter/ and
 # roles/monitoring_server/defaults/main.yml .
 # Learn: roles/monitoring_server/README.md#collect-decide-tell
 # -----------------------------------------------------------------------------
@@ -51,7 +51,15 @@ monitoring_excluded_services:
   - "session-*.scope" # PAM login sessions — created and destroyed per login
   - "user@*.service" # Per-user systemd manager — starts/stops per session
 
-# The monitoring server's scrape network (Prometheus only, at .2): its way out
-# to the exporters, and the address the exporter on that host allows. Change
-# it only if it clashes with a network the host uses (LAN, VPN, Docker).
-monitoring_server_scrape_subnet: "172.31.251.0/24"
+# TCP port of the alert bridge on the monitoring server: a host service that
+# turns Alertmanager's notifications into email and syslog lines. It listens
+# on 127.0.0.1 only, and the firewall admits Alertmanager's account alone
+# (the projects role reads it for that guard).
+monitoring_alert_bridge_port: 9095
+
+# Removal (monitoring_enabled: false, or the host left [monitoring_server]):
+# the three projects and the alert bridge go, but their accounts' homes,
+# with the metrics history, Grafana's database and Alertmanager's silences,
+# are KEPT (locked), so re-enabling picks up where it left off. true also
+# deletes them, irreversibly (the projects role's projects_purge_kept_data).
+monitoring_server_data_purge_enabled: false

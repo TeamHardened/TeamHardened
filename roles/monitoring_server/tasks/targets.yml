@@ -19,17 +19,12 @@
 #   tls                 — HTTPS, certificate verified against the monitoring
 #                         CA only, HTTP basic auth with the scrape password
 #
-# THIS host (self-scrape): Prometheus runs in a container, so its
-# connections to the host it runs on arrive from the container's address,
-# not from the host's inventory address that every other exporter allows.
-# The fix (see README "Scraping the monitoring host itself"): the
-# exporter on this host also allows Prometheus' fixed scrape-network
-# address, and Prometheus reaches it locally —
-#   tls mode: via the scrape network's gateway address (always local, also
-#             behind cloud NAT where the public address is not on any
-#             interface), verifying the certificate for the recorded
-#             address (tls_config.server_name)
-#   VPN mode: via this host's own VPN address (local as well)
+# THIS host (self-scrape): Prometheus runs in a project, so it reaches the
+# exporter on the host it runs on through the host's loopback, as a host
+# service (host-loopback:<port>, monitoring_server_projects): the exporter
+# on a monitoring server listens on 127.0.0.1 too (monitoring_exporter role),
+# and the firewall admits Prometheus' account alone there. In TLS mode the
+# certificate is verified for the recorded address (tls_config.server_name).
 # =============================================================================
 
 - name: Resolve the controller-side monitoring PKI directory
@@ -94,7 +89,7 @@
               'mode': r.mode,
               'tls': r.mode == 'tls',
               'self': self,
-              'address': (monitoring_server_scrape_gateway if (self and r.mode == 'tls') else r.address),
+              'address': ('host-loopback' if self else r.address),
               'server_name': r.address,
               'port': r.port | int}] -%}
       {%- endfor -%}

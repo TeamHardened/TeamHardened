@@ -287,23 +287,21 @@ Not covered: a real WireGuard/Tailscale tunnel (simulated with a dummy interface
 
 ### `molecule/monitoring_server/` — Prometheus, Alertmanager, Grafana and the alert bridge
 
-Two containers. `monserver-debian13` (in `monitoring_server`) converges `firewall` (with `firewall_egress_enabled: true`), `logging`, `docker` (Docker in Docker; `/var/lib/docker` is an anonymous volume, because the three images would fill a RAM-backed tmpfs), `webhook` (targets `all` and `warn` with `alert_level: warning`, both on the local sink from `molecule/webhook/files/webhook-sink.py`), `monitoring_exporter` (TLS) and `monitoring_server`; `monhost-rockylinux10` converges `firewall`, `monitoring_exporter` (TLS) and `monitoring_server` (its no-op removal path). There is no mail relay: a drop-in set in `prepare.yml` gives the alert mail service `MONITORING_ALERT_SENDMAIL=cat`, so every alert email is printed to the journal. Prometheus and Alertmanager intervals are shortened. The sequence adds `side_effect` after `verify`. Needs internet access (packages, Docker Hub images) and about 2.5 GB of free memory; `molecule destroy` deletes the ~1.5 GB anonymous volume with the container.
+Two containers. `monserver-debian13` (in `monitoring_server`, `container_platform: podman`) converges `users` (one superuser), `firewall` (with `firewall_egress_enabled: true`), `logging`, `monitoring_exporter` (TLS), `monitoring_server`, `projects` (which runs its three projects; the accounts' image stores on a disk-backed volume) and `webhook` (targets `all` and `warn` with `alert_level: warning`, both on the local sink from `molecule/webhook/files/webhook-sink.py`); `monhost-rockylinux10` converges `users`, `firewall`, `monitoring_exporter` (TLS) and `monitoring_server` (its no-op removal path). There is no mail relay: a drop-in set in `prepare.yml` gives the alert mail service `HOST_ALERT_DRY_RUN=1`, so every alert email is printed to the journal. Docker Hub images come through `mirror.gcr.io`. Prometheus and Alertmanager intervals are shortened. The sequence adds `side_effect` after `verify`. Needs internet access (packages, images).
 
 | Assertion | Why it matters |
 |---|---|
-| All three containers healthy; image referenced by digest; non-root `user:`; read-only root (a write fails); `CapDrop: ALL`, no added capabilities, `no-new-privileges`, not privileged; memory and CPU limits; every bind mount read-only; no `docker.sock`; published ports only on `127.0.0.1` | The container hardening is really applied |
-| `/proc/<pid>/status` of each container process: UID ≠ 0, `CapEff`/`CapPrm`/`CapBnd` all zero, `NoNewPrivs: 1`, seccomp filter on | The kernel's view matches the configuration |
-| Prometheus API: 401 without the stack password; with it, all four targets up — the server itself via `https://172.31.251.1:9100` (self-scrape through the scrape gateway) and the Rocky host via `https://<ip>:9100` | Self-scrape works, remote TLS + basic auth + CA verification works, local users cannot read metrics |
-| `promtool check config` and `amtool check-config` (pinned images, container accounts) succeed on the live files | What runs is valid and readable by the containers |
-| Grafana: `/api/health` OK; anonymous and a wrong password get 401; the vault password works; org creation and anonymous access off; Prometheus data source health OK; Alertmanager reachable through its data source; dashboard provisioned | Grafana is locked down and wired correctly |
-| Bridge: 401 for Alertmanager without the token; no connection from the Grafana container, from the host itself, or from the Rocky host; Grafana/Prometheus/Alertmanager ports unreachable from the Rocky host | Only Alertmanager, with the token, can submit alerts; nothing is exposed |
-| UFW: bridge rule from Alertmanager's address only; local-Prometheus exporter rule; container egress rule for port 9100 limited to `-s 172.31.251.2` (egress filtering is on, and the remote scrape still works) | Firewall rules are minimal and recorded for pruning |
-| `systemd-analyze security monitoring-alert-bridge@x.service` ≤ 1.0 (measured 0.2; the mail service's 5.0 is printed) | The network-facing bridge stays sandboxed |
+| The three project services active; each container healthy, running the image the projects role checked against the pinned digest, read-only root, no effective capabilities, `no-new-privileges`; `/proc/<pid>` of each container process: not owned by root on the host, `CapEff`/`CapBnd` zero, `NoNewPrivs: 1`, seccomp filter on | The hardening is really applied, as the kernel sees it |
+| Prometheus API: 401 without the password; with it, all four targets up: the server itself via `https://host-loopback:9100` and the Rocky host via `https://<ip>:9100` | Self-scrape over the host's loopback works, remote TLS + basic auth + CA verification works |
+| The Rocky exporter: 401 for Prometheus' account, no answer for Grafana's | Egress filtering opens the exporter port to Prometheus alone |
+| Grafana: anonymous and a wrong password get 401; the vault password works; after its admin password is changed in Grafana, the role's check sets it back (the vault's 200, the other 401); sign-up, anonymous access and plugin installs off; Prometheus data source health OK; Alertmanager reachable through its data source; dashboard provisioned | Grafana is locked down, wired correctly, and its password follows the vault |
+| Bridge: 401 for Alertmanager without the token, 401 for root (the control); no connection from Grafana's container, `nobody` or Prometheus' account; Grafana/Prometheus/Alertmanager/bridge ports unreachable from the Rocky host | Only Alertmanager, with the token, can submit alerts; nothing is exposed |
+| `systemd-analyze security monitoring-alert-bridge@x.service` ≤ 1.0 (measured 0.2; the mail service's 5.0 is printed) | The bridge stays sandboxed |
 | A transient unit failing on the Rocky host (plus an `info` test alert): `[FIRING]` line on both webhook targets, the `info` alert only on the `all` target, a `crit` syslog line tagged `monitoring-alert`, and an email with `From`/`To`/prefix/`Auto-Submitted`; after `reset-failed`, `[RESOLVED]` on the webhook and by email | The whole path node_exporter → Prometheus → Alertmanager → bridge → mail + webhooks works, including severity mapping and resolution |
 | Idempotence; the prune step finds nothing to delete | Re-runs change nothing; recorded firewall rules match |
-| Side effect, `monitoring_enabled: false` on the server: containers, unit files, `/opt/monitoring-server`, bridge units and accounts gone, bridge UFW rule pruned, the three data volumes kept | Removal is real, and data survives unless purged |
+| Side effect, `monitoring_enabled: false` on the server: the project services, the bridge's units and account and `/etc/monitoring-server` gone, nothing listening on the four ports, the three accounts kept with Prometheus' and Grafana's data | Removal is real, and data survives unless purged |
 
-Not covered: a real mail relay (the mail is captured), WireGuard/Tailscale scraping (plain HTTP to a VPN address), and openSUSE (SELinux `:z` labels) as the monitoring server.
+Not covered: a real mail relay (the mail is captured), WireGuard/Tailscale scraping (plain HTTP to a VPN address), rootless Docker and openSUSE as the monitoring server.
 
 ### `molecule/projects_podman/` — rootless Podman projects and the BunkerWeb WAF (users + firewall + projects + crowdsec roles)
 
@@ -383,7 +381,7 @@ The [monitoring samples](../samples/monitoring/README.md) (Prometheus, Alertmana
 | A rule file with a broken expression fails `projectctl check` in Prometheus' image; the live rule file passes | A configuration that would break Prometheus never reaches it |
 | Idempotence | Re-runs change nothing; the configuration files are not rewritten |
 
-Not covered: the monitoring_server role (it still runs its own stack, `molecule/monitoring_server/`), scraping other hosts, an alert delivered to a receiver.
+Not covered: scraping other hosts and an alert delivered to a receiver (`molecule/monitoring_server/` runs the samples through the monitoring_server role and covers both).
 
 ### `molecule/first_site/` — a first website from the prompts alone (playbook.yml: users + firewall + projects + mail_relay roles)
 

@@ -24,6 +24,7 @@
         'secrets': p.secrets,
         'configs': p.config_mounts,
         'links': p.links_json,
+        'host_services': p.host_services,
         'vpn_ports': p.vpn_ports | map('community.general.dict_kv', 'port')
                      | map('combine', {'address': p.vpn_address}) | list,
         'admin_ports': p.admin_ports

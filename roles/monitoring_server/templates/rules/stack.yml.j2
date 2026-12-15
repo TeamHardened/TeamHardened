@@ -23,7 +23,7 @@ groups:
           severity: critical
         annotations:
           summary: "Prometheus on {{ $labels.monitoring_server }} rejected its new configuration"
-          description: "It keeps running the previous configuration. Check `docker logs monitoring-prometheus`."
+          description: "It keeps running the previous configuration. Check `sudo project-logs monitoring-prometheus`."
 
       - alert: PrometheusRuleEvaluationFailing
         expr: increase(prometheus_rule_evaluation_failures_total[10m]) > 0
@@ -31,7 +31,7 @@ groups:
           severity: critical
         annotations:
           summary: "Prometheus alert rules fail to evaluate ({{ $labels.rule_group }})"
-          description: "Alerts in this group may not fire. Check `docker logs monitoring-prometheus`."
+          description: "Alerts in this group may not fire. Check `sudo project-logs monitoring-prometheus`."
 
       - alert: PrometheusNotificationsFailing
         expr: rate(prometheus_notifications_errors_total[5m]) > 0
@@ -60,7 +60,7 @@ groups:
           severity: warning
         annotations:
           summary: "Prometheus storage reports errors"
-          description: "Compactions, truncations or the write-ahead log failed. Check free disk space and `docker logs monitoring-prometheus`."
+          description: "Compactions, truncations or the write-ahead log failed. Check free disk space and `sudo project-logs monitoring-prometheus`."
 
       - alert: AlertmanagerConfigReloadFailed
         expr: alertmanager_config_last_reload_successful == 0
@@ -69,7 +69,7 @@ groups:
           severity: critical
         annotations:
           summary: "Alertmanager rejected its new configuration"
-          description: "It keeps running the previous configuration. Check `docker logs monitoring-alertmanager`."
+          description: "It keeps running the previous configuration. Check `sudo project-logs monitoring-alertmanager`."
 
       # The alert bridge refused or failed a notification. This alert itself
       # goes the same way, so it is mainly visible in Grafana and Prometheus;

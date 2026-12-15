@@ -3,38 +3,22 @@
 # tasks/validate.yml — prerequisites, checked before anything is changed
 # =============================================================================
 
-# The stack runs as a Docker Compose project. container_platform docker_root would mean
-# no Compose plugin and no ufw-docker integration (published ports and
-# container egress are governed by the docker role's DOCKER-USER block);
-# kubernetes hands the data plane to a CNI plugin.
+# The three services run as rootless Compose projects (the projects role).
+# container_platform docker_root runs no projects; kubernetes hands the
+# data plane to a CNI plugin.
 # §doc mon.validate — Prerequisites checked
-- name: Require a Compose host on the monitoring server
+- name: Require a rootless Compose host on the monitoring server
   ansible.builtin.assert:
     that:
       - container_platform in ['podman', 'docker']
     fail_msg: >-
       {{ inventory_hostname }} is in the [monitoring_server] inventory group
       and monitoring_enabled is true, so it runs Prometheus, Alertmanager
-      and Grafana as Docker Compose containers — but container_platform is
+      and Grafana as rootless projects — but container_platform is
       "{{ container_platform }}". Set container_platform: podman (or docker) for this host
       (e.g. in host_vars/{{ inventory_hostname }}.yml or
       group_vars/monitoring_server/), or move the monitoring server role to
       a host that runs Compose. See roles/monitoring_server/README.md .
-    quiet: true
-
-- name: Check that Docker is installed (docker role)
-  ansible.builtin.stat:
-    path: /usr/bin/docker
-  register: _monitoring_server_docker_bin
-
-- name: Require Docker (docker role) before deploying the stack
-  ansible.builtin.assert:
-    that:
-      - _monitoring_server_docker_bin.stat.exists
-    fail_msg: >-
-      /usr/bin/docker is missing. The docker role installs it and hands
-      container traffic to UFW; run it first (a full run, or
-      --tags docker,monitoring_server).
     quiet: true
 
 - name: Require the Grafana admin password
@@ -49,67 +33,15 @@
       vault/secrets.yml.example . Generate one with: openssl rand -base64 32
     quiet: true
 
-# Both subnets are written into the compose file, the exporter's allow-list
-# (monitoring_exporter role) and the docker role's egress rule. Fixed
-# addresses inside them (.1 gateway, .2 Prometheus, ...) are derived by
-# replacing the last octet, so the network address must end in .0 and leave
-# room for them.
-- name: Validate the monitoring network subnets
+- name: Validate the alert bridge port
   ansible.builtin.assert:
     that:
-      - item is match('^([0-9]{1,3}[.]){3}0/(1[6-9]|2[0-8])$')
-      - monitoring_server_internal_subnet != monitoring_server_scrape_subnet
+      - monitoring_alert_bridge_port | int >= 1024
+      - monitoring_alert_bridge_port | int < 65536
+      - monitoring_alert_bridge_port | int not in [3000, 9090, 9093, monitoring_exporter_port | int]
     fail_msg: >-
-      monitoring_server_internal_subnet and monitoring_server_scrape_subnet
-      (roles/common/defaults/main/monitoring.yml) must be two different IPv4 networks written as
-      a.b.c.0/16 to a.b.c.0/28 (got {{ item | to_json }}).
-    quiet: true
-  loop:
-    - "{{ monitoring_server_internal_subnet }}"
-    - "{{ monitoring_server_scrape_subnet }}"
-
-- name: Validate the alert bridge and web interface ports
-  ansible.builtin.assert:
-    that:
-      - item | int > 0
-      - item | int < 65536
-      - "[monitoring_grafana_port | int, monitoring_prometheus_port | int, monitoring_alert_bridge_port | int] | unique | length == 3"
-    fail_msg: >-
-      monitoring_grafana_port, monitoring_prometheus_port and
-      monitoring_alert_bridge_port must be three different TCP ports.
-    quiet: true
-  loop:
-    - "{{ monitoring_grafana_port }}"
-    - "{{ monitoring_prometheus_port }}"
-    - "{{ monitoring_alert_bridge_port }}"
-
-# Fixed container addresses. Fixed (not Docker-assigned) because two firewall
-# layers name them: the alert bridge accepts only Alertmanager's address,
-# and the exporter on this host accepts only Prometheus' scrape address.
-# The exporter role derives the scrape addresses the same way
-# (roles/monitoring_exporter/tasks/transport.yml) — keep them in step.
-- name: Derive the stack's fixed network addresses
-  ansible.builtin.set_fact:
-    monitoring_server_internal_gateway: "{{ _internal ~ '1' }}"
-    monitoring_server_internal_prometheus_ip: "{{ _internal ~ '2' }}"
-    monitoring_server_internal_alertmanager_ip: "{{ _internal ~ '3' }}"
-    monitoring_server_internal_grafana_ip: "{{ _internal ~ '4' }}"
-    monitoring_server_scrape_gateway: "{{ _scrape ~ '1' }}"
-    monitoring_server_scrape_prometheus_ip: "{{ _scrape ~ '2' }}"
-  vars:
-    _internal: "{{ monitoring_server_internal_subnet | regex_replace('0/[0-9]+$', '') }}"
-    _scrape: "{{ monitoring_server_scrape_subnet | regex_replace('0/[0-9]+$', '') }}"
-
-# A projects entry with the same Compose project name would share
-# containers and networks with this stack.
-- name: Refuse a projects entry named like the monitoring stack
-  ansible.builtin.assert:
-    that:
-      - monitoring_server_project not in (projects | default([]) | map(attribute='name') | list)
-    fail_msg: >-
-      projects has an entry named "{{ monitoring_server_project }}",
-      the Compose project name of the monitoring stack this role deploys.
-      Rename that project. (Older guides suggested running Prometheus and
-      Grafana as a projects entry; the monitoring_server role
-      replaces that — remove the old entry and its containers.)
+      monitoring_alert_bridge_port must be a TCP port from 1024 to 65535 other
+      than 3000, 9090 and 9093 (Grafana, Prometheus and Alertmanager on
+      127.0.0.1) and the exporter's {{ monitoring_exporter_port }}
+      (got {{ monitoring_alert_bridge_port | to_json }}).
     quiet: true

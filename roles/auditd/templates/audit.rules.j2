@@ -451,8 +451,7 @@
 ## (which rule set is rendered) is independent of whether monitoring is on.
 {# §doc auditd.rules-docker — The root Docker daemon #}
 {% macro root_docker_rules() -%}
-## --- Root Docker daemon (docker_rootful: container_platform docker_root, the
-##     monitoring server's stack) ---------------------------------------------
+## --- Root Docker daemon (container_platform docker_root) ----------------------
 ##
 ## Docker's threat model is layered. On this host we monitor:
 ##   1. The Docker socket (/var/run/docker.sock) — anyone with access to this
@@ -592,10 +591,6 @@
 -w /usr/bin/rootlesskit        -p wa -k projects-helpers
 -a always,exit -F path=/usr/bin/docker -F perm=x -F auid>=1000 -F auid!=unset -k projects-admin
 {%   endif %}
-{%   if docker_rootful | default(false) | bool %}
-
-{{ root_docker_rules() }}
-{%-  endif %}
 {% else %}
 {{ root_docker_rules() }}
 {% endif %}

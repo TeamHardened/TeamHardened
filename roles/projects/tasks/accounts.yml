@@ -16,7 +16,7 @@
       {%- for p in projects_running -%}
         {%- set _ = out.append({'name': p.account, 'project': p.name, 'kind': 'project',
                                 'host_loopback': p.host_loopback, 'egress_dns': p.egress_dns,
-                                'links': p.connects_to | length > 0}) -%}
+                                'links': (p.connects_to + p.host_services) | length > 0}) -%}
         {%- if p.build_account -%}
           {%- set _ = out.append({'name': p.build_account, 'project': p.name, 'kind': 'build'}) -%}
         {%- endif -%}
@@ -330,7 +330,8 @@
 # network), when the account's first container starts: a project whose
 # links change restarts (services.yml), which stops all of them first.
 # Accounts without links get no mapping and so no way to the host's
-# loopback.
+# loopback. A host service an internal project reaches (host_services: the
+# monitoring server's alert bridge) counts as a link.
 - name: Create each linked project account's Podman settings directory (Podman engine)
   ansible.builtin.file:
     path: "{{ projects_accounts_home }}/{{ item.0.name }}/{{ item.1 }}"

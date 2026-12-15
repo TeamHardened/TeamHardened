@@ -4,67 +4,53 @@
 # Role: monitoring_server — Prometheus, Alertmanager and Grafana on the host(s)
 # in the [monitoring_server] inventory group, plus the alert bridge
 #
-# What this role does, in order:
+# The three services run as projects (samples/monitoring/), each in its own
+# account on the host's rootless engine; the projects role runs them, right
+# after this role, from the entries the common role derives
+# (monitoring_server_projects). This role adds what only it knows:
+#
 #   The role ALWAYS runs (playbook.yml has no `when:` for it) and branches
 #   internally, like monitoring_exporter:
 #   - this host is NOT an active monitoring server (monitoring_enabled is
-#     false, or the host is not in [monitoring_server]): stop and remove the
-#     stack if it was ever deployed (tasks/remove.yml); data volumes are kept
-#     unless monitoring_server_data_purge_enabled is true. A no-op elsewhere.
+#     false, or the host is not in [monitoring_server]): remove the alert
+#     bridge (tasks/remove.yml). The projects role removes the three
+#     projects, their data kept unless monitoring_server_data_purge_enabled.
 #   - this host IS an active monitoring server:
-#     1. Checks prerequisites: a Compose host, Docker present,
-#        passwords, network settings (tasks/validate.yml)
+#     1. Checks prerequisites: a rootless Compose host, the passwords
+#        (tasks/validate.yml)
 #     2. Builds the scrape target list from the records the
 #        monitoring_exporter role left on the controller (tasks/targets.yml)
-#     3. Creates the containers' host accounts, data volumes and secrets,
-#        pulls the digest-pinned images, renders every configuration file and
-#        VALIDATES each one with promtool/amtool from the pinned image before
-#        it replaces the live file (tasks/config.yml)
+#     3. Generates the password the three share, and renders Prometheus',
+#        Alertmanager's and Grafana's configuration for the projects role,
+#        which checks each file with promtool or amtool in the service's
+#        own image before it goes live (tasks/render.yml)
 #     4. Installs the alert bridge: a socket-activated, sandboxed host
-#        service that turns Alertmanager notifications into an email and
-#        syslog lines for the webhook pipeline (tasks/bridge.yml)
-#     5. Opens the bridge port to the Alertmanager container only (UFW,
-#        tasks/firewall.yml)
-#     6. Starts or updates the Compose stack under a systemd unit and waits
-#        until all three containers report healthy (tasks/stack.yml)
+#        service on 127.0.0.1 that turns Alertmanager notifications into an
+#        email and syslog lines for the webhook pipeline (tasks/bridge.yml)
+#   After the projects role has started the projects, it checks Grafana's
+#   admin password against the vault (tasks/grafana_admin.yml).
 #
 # Why this role exists:
 #   node_exporter (monitoring_exporter role) only PUBLISHES metrics. Something
 #   has to collect them, keep a history, decide when a value means trouble
 #   and tell a human. Prometheus collects and evaluates alert rules,
 #   Alertmanager groups and routes alerts, Grafana draws the history.
-#   See docs/design/monitoring-plan.md .
+#   See docs/design/monitoring-plan.md and
+#   docs/design/monitoring-podman-plan.md .
 #
 # Threat model in one paragraph:
 #   The monitoring host holds the scrape password for every host and a map
 #   of the whole fleet, and its web interfaces could silence alerts. So:
-#   every container runs as its own unprivileged host account with a
-#   read-only root file system, no Linux capabilities, no-new-privileges,
-#   resource limits and NO Docker socket; web interfaces listen on
-#   127.0.0.1 only and require a password; Prometheus, Alertmanager and
-#   Grafana talk over an internal network with no route out; only
-#   Prometheus has a way out, and the host firewall lets it reach exporter
-#   ports only (when egress filtering is on). Images are pinned by digest.
-#   Alerts leave through the existing mail relay and webhook pipeline — no
-#   new outbound mail path and no SMTP listener.
+#   each service runs in its own unprivileged account with its own
+#   subordinate IDs, no root daemon anywhere; its container has a read-only
+#   root file system, no Linux capabilities, no-new-privileges and resource
+#   limits; web interfaces listen on 127.0.0.1 only, require a password,
+#   and the firewall admits only the projects linked to them, the admins
+#   and root. Only Prometheus may send anything out, and only to the
+#   exporters' port on each host; none may use DNS. Images are pinned by
+#   digest. Alerts leave through the existing mail relay and webhook
+#   pipeline — no new outbound mail path and no SMTP listener.
 # =============================================================================
-
-# Start with no recorded firewall rules. tasks/firewall.yml fills this in on
-# an active monitoring server; anywhere else it stays empty, so the prune
-# step (playbook.yml post_tasks) deletes the bridge rule of a host that
-# stopped being a monitoring server.
-- name: Reset the record of monitoring server firewall rules
-  ansible.builtin.set_fact:
-    monitoring_server_ufw_managed_rules: []
-
-# Active = monitoring is on AND this host is in the [monitoring_server]
-# inventory group (design decision M3: any host may be the monitoring server,
-# including one that also runs projects).
-- name: Decide whether this host runs the monitoring stack
-  ansible.builtin.set_fact:
-    monitoring_server_active: >-
-      {{ (monitoring_enabled | bool)
-         and inventory_hostname in (groups['monitoring_server'] | default([])) }}
 
 # -----------------------------------------------------------------------------
 # Removal path. Do NOT replace these branches with a `meta: end_host`
@@ -72,11 +58,11 @@
 # every later role and post_tasks. CI rejects it (ci/check-no-end-host.sh).
 # -----------------------------------------------------------------------------
 # §doc mon.disable — Removal, data kept
-- name: Remove the monitoring stack (not an active monitoring server)
+- name: Remove the alert bridge (not an active monitoring server)
   ansible.builtin.include_tasks: remove.yml
   when: not (monitoring_server_active | bool)
 
-- name: Deploy the monitoring stack (active monitoring server)
+- name: Prepare the monitoring server (active monitoring server)
   when: monitoring_server_active | bool
   block:
     - name: Check the monitoring server prerequisites
@@ -85,14 +71,8 @@
     - name: Build the scrape targets from the exporter records
       ansible.builtin.include_tasks: targets.yml
 
-    - name: Prepare accounts, volumes, secrets, images and configuration
-      ansible.builtin.include_tasks: config.yml
+    - name: Render the configuration of the three projects
+      ansible.builtin.include_tasks: render.yml
 
     - name: Install the alert bridge
       ansible.builtin.include_tasks: bridge.yml
-
-    - name: Allow the Alertmanager container to reach the alert bridge
-      ansible.builtin.include_tasks: firewall.yml
-
-    - name: Run the Compose stack
-      ansible.builtin.include_tasks: stack.yml

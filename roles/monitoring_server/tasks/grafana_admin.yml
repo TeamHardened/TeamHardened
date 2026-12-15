@@ -1,0 +1,50 @@
+---
+# =============================================================================
+# tasks/grafana_admin.yml — Grafana's admin password follows the vault
+#
+# Included at the end of the projects role (roles/projects/tasks/main.yml),
+# once the monitoring-grafana project runs.
+#
+# Grafana reads its admin password from the admin_password secret only when
+# it creates its database, at the first start. Changing
+# vault_monitoring_grafana_admin_password later rewrites the secret but
+# leaves the old password in the database, so the vault and the login would
+# disagree without anyone noticing. This checks the vault's password against
+# Grafana's API on every run and, where Grafana refuses it, sets it with
+# `grafana cli admin reset-admin-password` inside the running container.
+# =============================================================================
+
+# §doc mon.grafana-admin — The admin password follows the vault
+# 127.0.0.1:3000 is Grafana's admin port: the firewall admits the admins
+# and root, and this runs as root. Grafana may still be starting (a first
+# start migrates its database), so wait for an answer, either one.
+- name: Check Grafana's admin password against the vault
+  ansible.builtin.uri:
+    url: http://127.0.0.1:3000/api/user
+    user: "{{ monitoring_server_grafana_admin_user }}"
+    password: "{{ vault_monitoring_grafana_admin_password }}"
+    force_basic_auth: true
+    status_code: [200, 401]
+  register: _monitoring_server_grafana_login
+  until: _monitoring_server_grafana_login.status in [200, 401]
+  retries: 30
+  delay: 5
+  no_log: true
+  when: not ansible_check_mode
+
+# The password goes from the project's own secret file to the CLI on stdin,
+# never on a command line where `ps` would show it.
+- name: Set Grafana's admin password from the vault
+  ansible.builtin.command:
+    argv:
+      - "{{ monitoring_server_projectctl }}"
+      - exec
+      - monitoring-grafana
+      - grafana
+      - sh
+      - -c
+      - grafana cli --homepath /usr/share/grafana admin reset-admin-password --password-from-stdin < /run/secrets/admin_password
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    - _monitoring_server_grafana_login.status == 401
