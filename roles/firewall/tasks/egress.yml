@@ -16,6 +16,7 @@
 #   syslog_remote     — syslog_remote_host is non-empty
 #   wazuh_agent       — wazuh_agent_enabled: true (tcp/1514+1515 to the manager)
 #   webhook         — webhook_enabled: true
+#   monitoring_heartbeat — monitoring_heartbeat_enabled, on the alert bridge's host
 #   clamav_updates  — clamav_enabled + security_scanning_enabled: true
 #   rkhunter_updates — rkhunter_enabled + security_scanning_enabled: true
 #   suricata_rules  — ids_enabled + suricata_enabled: true
@@ -470,6 +471,32 @@
       loop_control:
         label: "{{ item.name | default(item.type | default('generic')) }}"
       no_log: true # the URL carries the webhook's secret token
+
+# §doc firewall.egress-heartbeat — Monitoring heartbeat egress from its URL
+# The alert bridge's host pings an outside check service every 5 minutes
+# while alerting works (monitoring_server role, its README's heartbeat
+# section). The rule comes from the URL exactly as a webhook target's does:
+# its port (else 443 or 80), and its host only when that is an IP address.
+- name: Collect the monitoring heartbeat egress rule (monitoring_heartbeat_enabled=true)
+  ansible.builtin.set_fact:
+    firewall_egress_candidates: >-
+      {{ firewall_egress_candidates + [{'proto': 'tcp', 'port': _port | string,
+           'dest': _host if _host_is_ip else 'any',
+           'comment': 'monitoring heartbeat → ' ~ _host ~ ':' ~ _port,
+           'tag': 'monitoring_heartbeat'}] }}
+  vars:
+    _url: "{{ vault_monitoring_heartbeat_url | default('') }}"
+    _scheme: "{{ _url | urlsplit('scheme') | lower }}"
+    _host: "{{ _url | urlsplit('hostname') }}"
+    _port: "{{ _url | urlsplit('port') or (80 if _scheme == 'http' else 443) }}"
+    _host_is_ip: "{{ _host is match('^[0-9]{1,3}([.][0-9]{1,3}){3}$') or ':' in _host }}"
+  when:
+    - monitoring_enabled | default(false) | bool
+    - monitoring_heartbeat_enabled | default(true) | bool
+    - inventory_hostname == monitoring_bridge_host
+    - vault_monitoring_heartbeat_url | default('') is match('^https?://[^/?#]+')
+    - (firewall_egress_allowlist | selectattr('process', 'equalto', 'monitoring_heartbeat') | list | length) == 0
+  no_log: true # the URL carries the check's secret
 
 # freshclam fetches ClamAV virus database updates from database.clamav.net
 # via HTTPS. Without this rule, signatures go stale and clamdscan silently

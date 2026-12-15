@@ -85,6 +85,7 @@
         echo "bridge-account: $(getent passwd monitoring-alert-bridge | wc -l)"
         echo "bridge-units: $(ls -d /etc/systemd/system/monitoring-alert-*.socket /etc/systemd/system/monitoring-alert-*.service /etc/systemd/system/monitoring-alert-*.path 2>/dev/null | wc -l)"
         echo "secrets: $(test -e /etc/monitoring-server && echo present || echo absent)"
+        echo "heartbeat: $(ls /etc/systemd/system/monitoring-heartbeat.* 2>/dev/null | wc -l) $(getent passwd monitoring-heartbeat | wc -l)"
       args:
         executable: /bin/bash
       register: removal
@@ -100,4 +101,5 @@
           - "'bridge-account: 0' in removal.stdout"
           - "'bridge-units: 0' in removal.stdout"
           - "'secrets: absent' in removal.stdout"
+          - "'heartbeat: 0 0' in removal.stdout"
         fail_msg: "{{ removal.stdout }}"

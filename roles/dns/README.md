@@ -47,7 +47,7 @@ systemd-resolved can also find names by asking the whole local network (LLMNR, a
 | A forged answer sending the server's traffic elsewhere | the provider's certificate checked against its name, `address#name` |
 | Lookups quietly going to a server nobody chose | no fallback servers, the network's own servers given no lookups (`FallbackDNS=` empty, `Domains=~.`) |
 | An attacker blocking port 853 to force plain DNS | strict mode: no lookup rather than an unencrypted one ([`dns_over_tls`](../common/defaults/main/dns.yml#L3 "§doc dns.settings")) |
-| Malware using any DNS server to reach its controller or smuggle data out | with egress filtering, [DNS only to the provider](../firewall/tasks/egress.yml#L81 "§doc firewall.dns-egress") |
+| Malware using any DNS server to reach its controller or smuggle data out | with egress filtering, [DNS only to the provider](../firewall/tasks/egress.yml#L82 "§doc firewall.dns-egress") |
 | Containers' lookups read or forged on the way (engines hand out the provider's addresses, queried in plain DNS) | [every container asks the host's resolver](#on-your-runtime); the firewall refuses any other DNS server |
 | A neighbour on the local network answering for a name (LLMNR poisoning) | [LLMNR and mDNS off](templates/resolved-local-names.conf.j2#L2 "§doc dns.local-names") |
 | A change that leaves the server without DNS | [a lookup checked after the change](tasks/main.yml#L269 "§doc dns.check"), the previous resolver put back if it fails |
@@ -152,7 +152,7 @@ The run fails with "No lookup worked", and DNS stays as it was. Ask for outgoing
 - **Settings you change:** [`dns_provider` and its accounts](../common/defaults/main/dns.yml#L3 "§doc dns.settings"); [the name looked up to check it](defaults/main.yml#L8 "§doc dns.check-setting"); [the containers' address and interfaces](../common/defaults/main/dns.yml#L58 "§doc dns.container-settings").
 - **The providers' addresses and names:** `dns_providers` in [roles/common/vars/main.yml](../common/vars/main.yml).
 - **The tasks:** [the role](tasks/main.yml#L2 "§doc dns.role") · [settings checked](tasks/main.yml#L18 "§doc dns.checks") · [the lookup check](tasks/main.yml#L269 "§doc dns.check") · [systemd-resolved's settings](templates/resolved-dns.conf.j2#L2 "§doc dns.resolved-conf") · [no names from the local network](templates/resolved-local-names.conf.j2#L2 "§doc dns.local-names") · [containers' lookups](tasks/containers.yml#L2 "§doc dns.containers")
-- **Elsewhere:** [DNS only to the provider](../firewall/tasks/egress.yml#L81 "§doc firewall.dns-egress") and [containers' DNS only to the host](../firewall/tasks/container_dns.yml#L2 "§doc firewall.container-dns") (firewall role).
+- **Elsewhere:** [DNS only to the provider](../firewall/tasks/egress.yml#L82 "§doc firewall.dns-egress") and [containers' DNS only to the host](../firewall/tasks/container_dns.yml#L2 "§doc firewall.container-dns") (firewall role).
 
 ## Trade-offs
 

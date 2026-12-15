@@ -1,0 +1,14 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
+# /etc/systemd/system/monitoring-heartbeat.timer
+# Every 5 minutes: set the outside check's period to 5 minutes and its
+# grace time to 10 (roles/monitoring_server/README.md#the-heartbeat).
+
+[Unit]
+Description=Heartbeat to the outside check service every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

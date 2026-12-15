@@ -27,9 +27,12 @@
 #   5. end to end: a failed unit on the Rocky host → alert → email (captured
 #      in the journal) + webhook posts (alert_level respected) → resolved
 #   6. the bridge's sandbox exposure score
+#   6a. the heartbeat: Watchdog recorded by the bridge (never an alert),
+#      its egress rule, one ping while fresh, none when aged or with mail
+#      deferred in Postfix's queue
 #   7. the placement checks refuse a second Alertmanager, a misspelt
-#      service, services on hosts without a shared VPN, and a site named
-#      after an inventory host
+#      service, services on hosts without a shared VPN, a site named after
+#      an inventory host, and the bridge's host without a heartbeat URL
 # =============================================================================
 
 # The Rocky host's address comes from its facts.
@@ -274,6 +277,93 @@
       ansible.builtin.assert:
         that:
           - (score.stdout_lines[0] | regex_search('([0-9.]+) [A-Z]+', '\\1') | first | float) <= 1.0
+
+    # --- 6a. The heartbeat --------------------------------------------------------------
+    # The site's Alertmanager sends this Prometheus' Watchdog to the bridge's
+    # /heartbeat over the stand-in VPN; the heartbeat pings the webhook sink.
+
+    - name: Wait for the bridge to record this Prometheus' Watchdog
+      ansible.builtin.stat:
+        path: /var/lib/monitoring-alert-bridge/watchdog/monserver-debian13
+      register: watchdog
+      until: watchdog.stat.exists
+      retries: 30
+      delay: 5
+
+    - name: Read the alert lines and the egress rules
+      ansible.builtin.shell: |
+        echo "watchdog-alerts: $(journalctl -t monitoring-alert --no-pager | grep -c Watchdog)"
+        ufw status | grep -cE 'monitoring.heartbeat' | sed 's/^/egress-rule: /'
+      register: hb_side
+      changed_when: false
+      failed_when: false
+
+    - name: Empty the heartbeat log of the sink
+      ansible.builtin.file:
+        path: "{{ sink }}/heartbeat.log"
+        state: absent
+
+    - name: Run the heartbeat while the Watchdog is fresh
+      ansible.builtin.systemd:
+        name: monitoring-heartbeat.service
+        state: started
+
+    - name: Read the pings the sink received
+      ansible.builtin.slurp:
+        src: "{{ sink }}/heartbeat.log"
+      register: hb_fresh
+      failed_when: false
+
+    # As if Alertmanager had been silent for 20 minutes. It may record a
+    # new Watchdog meanwhile, so the heartbeat runs right after.
+    - name: Age the Watchdog record, then run the heartbeat again
+      ansible.builtin.shell: |
+        rm -f {{ sink }}/heartbeat.log
+        since=$(date '+%Y-%m-%d %H:%M:%S')
+        touch -d '-20 minutes' /var/lib/monitoring-alert-bridge/watchdog/monserver-debian13
+        systemctl start monitoring-heartbeat.service
+        echo "pings: $(cat {{ sink }}/heartbeat.log 2>/dev/null | wc -l)"
+        journalctl -u monitoring-heartbeat --since "$since" --no-pager | grep 'No heartbeat this time' || true
+        touch /var/lib/monitoring-alert-bridge/watchdog/monserver-debian13
+      register: hb_stale
+      changed_when: true
+
+    # A message deferred for two hours, from a stand-in for postqueue -j.
+    - name: Run the check with a mail deferred for two hours
+      ansible.builtin.shell: |
+        pq=$(mktemp)
+        printf '#!/bin/sh\necho "{\\"queue_name\\": \\"deferred\\", \\"queue_id\\": \\"TESTQ\\", \\"arrival_time\\": %s}"\n' \
+          "$(( $(date +%s) - 7200 ))" > "$pq"
+        chmod 0755 "$pq"
+        python3 -I /usr/local/libexec/monitoring-heartbeat.py check \
+          --watchdog-dir /var/lib/monitoring-alert-bridge/watchdog --prometheus monserver-debian13 \
+          --max-age 600 --max-deferred 3600 --postqueue "$pq" 2>&1
+        echo "rc: $?"
+        rm -f "$pq"
+      register: hb_deferred
+      changed_when: false
+
+    - name: Measure the heartbeat sandbox
+      ansible.builtin.shell: systemd-analyze security --no-pager monitoring-heartbeat.service | tail -n 1
+      register: hb_score
+      changed_when: false
+
+    - name: Assert the heartbeat pings only while alerting works
+      ansible.builtin.assert:
+        that:
+          # Watchdog reaches the bridge, and never as an alert or an email.
+          - "'watchdog-alerts: 0' in hb_side.stdout"
+          - "'egress-rule: 1' in hb_side.stdout"
+          - (hb_fresh.content | default('') | b64decode) == 'GET\n'
+          - "'pings: 0' in hb_stale.stdout"
+          - "'last Watchdog from Prometheus monserver-debian13' in hb_stale.stdout"
+          - "'mail deferred' in hb_deferred.stdout and 'TESTQ' in hb_deferred.stdout"
+          - "'rc: 1' in hb_deferred.stdout"
+        fail_msg: "{{ hb_side.stdout }} / {{ hb_fresh.content | default('') | b64decode }} / {{ hb_stale.stdout }} / {{ hb_deferred.stdout }}"
+
+    - name: Show the heartbeat sandbox score
+      ansible.builtin.debug:
+        var: hb_score.stdout
 
     # --- 5. End to end -----------------------------------------------------------------
 
@@ -619,6 +709,7 @@
           alert_bridge_host: monserver-debian13
       container_platform: podman
       vault_monitoring_grafana_admin_password: "{{ test_grafana_password }}"
+      vault_monitoring_heartbeat_url: "http://127.0.0.1:8081/heartbeat"
   tasks:
     - name: Refuse two Alertmanagers
       block:
@@ -705,6 +796,23 @@
             # A loop's failure: each item's message is in its results.
             refused_site_name: "{{ ansible_failed_result | to_json is search('no inventory host') }}"
 
+    - name: Refuse the heartbeat without its URL
+      block:
+        - name: Validate the bridge's host without vault_monitoring_heartbeat_url
+          ansible.builtin.include_role:
+            name: monitoring_server
+            tasks_from: validate.yml
+          vars:
+            <<: *placement_base
+            vault_monitoring_heartbeat_url: ""
+        - name: Fail, the missing URL was accepted
+          ansible.builtin.set_fact:
+            refused_no_heartbeat_url: false
+      rescue:
+        - name: Note the refusal
+          ansible.builtin.set_fact:
+            refused_no_heartbeat_url: "{{ ansible_failed_result.msg is search('monitoring_heartbeat_enabled: false') }}"
+
     - name: Assert each placement was refused, with its reason
       ansible.builtin.assert:
         that:
@@ -712,3 +820,4 @@
           - refused_misspelt | bool
           - refused_no_vpn | bool
           - refused_site_name | bool
+          - refused_no_heartbeat_url | bool

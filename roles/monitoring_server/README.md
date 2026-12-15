@@ -37,6 +37,14 @@ A service can also run at an **outside site**: a machine the playbook doesn't pr
 
 The bundle runs the same samples, with the same pinned images and container hardening, and the configuration the hosts get. It can't carry what the playbook does on a host: no account per service, no firewall rules, no automatic updates or rollback. The NAS runs a root Docker daemon on firmware this project doesn't harden. Where the NAS can run a virtual machine, a provisioned VM on it is the better choice, with the whole design.
 
+### The heartbeat
+
+Alerting can't report its own failure: a dead monitoring host, a stopped Alertmanager, a NAS that's offline and a stuck mail queue all look like silence, just like a quiet night. So the deployment tells an **outside check service** every 5 minutes that alerting works, and that service, which notices silence, tells you on its own channel (its email, an app) when the messages stop.
+
+The proof is the `Watchdog` alert, which every Prometheus fires all the time. Alertmanager passes it to the alert bridge every few minutes, and the bridge notes the time. Beside the bridge, `monitoring-heartbeat.timer` pings the check service only when every Prometheus' Watchdog arrived in the last 10 minutes and the mail queue holds nothing stuck for over an hour. One ping therefore covers Prometheus, its rules, Alertmanager, the bridge, the mail queue and the VPN between them. The ping is a bare request: the service learns when your pings arrive, and nothing about your hosts.
+
+The check service must not depend on anything it watches: not on a monitored host, and its notices must not go through your mail relay. [Healthchecks.io 🡽](https://healthchecks.io/) (open source, with a free tier) is one choice, or run one yourself at another provider. Create a check with a **period of 5 minutes and a grace time of 10**, and give the playbook its ping URL: the first run asks for it, and it's kept in the vault as `vault_monitoring_heartbeat_url`, since anyone holding it could send pings that hide an outage. [`monitoring_heartbeat_enabled: false`](../common/defaults/main/monitoring.yml#L89 "§doc mon.heartbeat-setting") turns it off, and every run then warns.
+
 ### A target worth protecting
 
 This server knows the scrape password of every host and holds a map of the whole fleet, and anyone who can reach Alertmanager can **silence alerts** before doing something noisy. So each of the three runs in its own unprivileged account with no root daemon anywhere, its web interface listens on `127.0.0.1` only and asks for a password, and the firewall lets only the projects linked to it, the admins and root connect. Only Prometheus' account may send anything out, and only to the exporters' port.
@@ -55,12 +63,13 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 | A tampered image | images pinned by digest in the samples' Compose files and `ci/image-digests.lock` |
 | Web interfaces reached by another local account, or alerts silenced | `127.0.0.1` only, guarded per account by the firewall, and [a password on every request](tasks/password.yml#L15 "§doc mon.secrets") |
 | A compromised service moving sideways or exfiltrating | links to the other two only; no egress and no DNS but Prometheus' to the exporters |
-| A broken configuration silently stopping alerting | [every file checked before it is used](tasks/render.yml#L13 "§doc mon.validated"); [rules that watch the stack itself](templates/rules/stack.yml.j2#L15 "§doc mon.rules-stack") |
+| A broken configuration silently stopping alerting | [every file checked before it is used](tasks/render.yml#L13 "§doc mon.validated"); [rules that watch the stack itself](templates/rules/stack.yml.j2#L16 "§doc mon.rules-stack") |
 | A fake or flooding alert source | [the bridge listens for Alertmanager only](templates/monitoring-alert-bridge.socket.j2#L27 "§doc mon.bridge-socket"), [with a token, in a sandbox](templates/monitoring-alert-bridge@.service.j2#L18 "§doc mon.bridge-sandbox"), [and a firewall guard](../projects/tasks/firewall.yml#L67 "§doc projects.host-service-guards") |
-| Alert mail sent anywhere else | [every alert to the bridge](templates/alertmanager.yml.j2#L21 "§doc mon.routing"), which [raises it with host-alert](tasks/bridge.yml#L36 "§doc mon.bridge") |
+| Alert mail sent anywhere else | [every alert to the bridge](templates/alertmanager.yml.j2#L22 "§doc mon.routing"), which [raises it with host-alert](tasks/bridge.yml#L36 "§doc mon.bridge") |
 | A Grafana admin password that no longer matches the vault | [set back to the vault's on every run](tasks/grafana_admin.yml#L17 "§doc mon.grafana-admin") |
-| Metrics and the shared password crossing the internet between monitoring hosts | [services on different hosts linked over the VPN only](tasks/validate.yml#L50 "§doc mon.placement-check") |
-| A forgotten monitoring server | [removed](tasks/main.yml#L68 "§doc mon.disable") when the host leaves the group or a service moves away |
+| Metrics and the shared password crossing the internet between monitoring hosts | [services on different hosts linked over the VPN only](tasks/validate.yml#L71 "§doc mon.placement-check") |
+| Alerting stopping without a word (a dead host, a stuck mail queue, a site offline) | [the heartbeat](tasks/heartbeat.yml#L14 "§doc mon.heartbeat"): an outside check service misses its pings and tells you |
+| A forgotten monitoring server | [removed](tasks/main.yml#L71 "§doc mon.disable") when the host leaves the group or a service moves away |
 
 ### Security measures in detail
 
@@ -92,7 +101,7 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 >
 > A service that moves to another host starts there with no history. Its data stays, locked, on the old host until `monitoring_server_data_purge_enabled` deletes it.
 >
-> **In the code:** [the placement](../common/vars/main.yml#L43 "§doc mon.placement"), [its checks](tasks/validate.yml#L50 "§doc mon.placement-check").
+> **In the code:** [the placement](../common/vars/main.yml#L43 "§doc mon.placement"), [its checks](tasks/validate.yml#L71 "§doc mon.placement-check").
 
 </details>
 
@@ -118,7 +127,7 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 > - **Checks.** Each file with a check is checked in its service's image before it is written, on a host that runs the same service. `check.sh` checks every file again on the site, in the image the bundle runs, before `docker compose up` replaces what runs there. That is the only check for a service that runs at the site alone.
 > - **Previous bundle.** A bundle that changed replaces the old one, which is kept as `<site>.previous` for a rollback. The project is always named `monitoring`, so both directories use the same data volumes.
 >
-> **In the code:** [the sites, checked](tasks/validate.yml#L70 "§doc mon.sites-check"), [the bundle](tasks/sites.yml#L26 "§doc mon.sites"), [the bridge for a site](tasks/bridge.yml#L129 "§doc mon.bridge-site").
+> **In the code:** [the sites, checked](tasks/validate.yml#L91 "§doc mon.sites-check"), [the bundle](tasks/sites.yml#L26 "§doc mon.sites"), [the bridge for a site](tasks/bridge.yml#L130 "§doc mon.bridge-site").
 
 </details>
 
@@ -157,11 +166,11 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 > | `SmartDeviceUnhealthy`, `SmartNvmeCriticalWarning` / `SmartSectorsFailing`, `SmartDataStale` | a disk failing / wearing, or no S.M.A.R.T. data for 3 h | critical / warning |
 > | `ExporterCertificateExpiring` | an exporter certificate within 21 or 7 days of expiry | warning / critical |
 > | `Prometheus…`, `Alertmanager…` | the stack itself not working (reloads, rule evaluation, notifications) | critical |
-> | `Watchdog` | always (an outside check can listen for it) | none |
+> | `Watchdog` | always: the proof that alerting works, for [the heartbeat](#the-heartbeat) (never emailed) | none |
 >
 > A critical alert hides the warning of the same alert. If alert delivery itself is broken, the alerts about it cannot be delivered either: they remain in Grafana and Prometheus, and the bridge logs every failure.
 >
-> **Configurable:** `monitoring_alert_*`. **In the code:** [host rules](templates/rules/node.yml.j2#L20 "§doc mon.rules-node"), [stack rules](templates/rules/stack.yml.j2#L15 "§doc mon.rules-stack").
+> **Configurable:** `monitoring_alert_*`. **In the code:** [host rules](templates/rules/node.yml.j2#L20 "§doc mon.rules-node"), [stack rules](templates/rules/stack.yml.j2#L16 "§doc mon.rules-stack").
 
 </details>
 
@@ -172,7 +181,18 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 >
 > It listens on `127.0.0.1`, where the firewall lets only Alertmanager's account and root connect and systemd's IP filter drops any other address, and it asks for the password the three share as a bearer token; requests are limited in size and time. It writes one `monitoring-alert` syslog line per alert, at the alert's severity, for the webhook role, and queues one mail job that a second service raises with `host-alert` (sender and recipients come from `host-alert`, never from the request). The request handler runs with no network of its own and no capabilities (`systemd-analyze` 0.2, "SAFE"); mail is a separate service because Postfix's `postdrop` needs what that sandbox forbids.
 >
-> **In the code:** [the bridge](tasks/bridge.yml#L36 "§doc mon.bridge"), [the socket](templates/monitoring-alert-bridge.socket.j2#L27 "§doc mon.bridge-socket"), [the sandbox](templates/monitoring-alert-bridge@.service.j2#L18 "§doc mon.bridge-sandbox"), [Alertmanager's routing](templates/alertmanager.yml.j2#L21 "§doc mon.routing").
+> **In the code:** [the bridge](tasks/bridge.yml#L36 "§doc mon.bridge"), [the socket](templates/monitoring-alert-bridge.socket.j2#L27 "§doc mon.bridge-socket"), [the sandbox](templates/monitoring-alert-bridge@.service.j2#L18 "§doc mon.bridge-sandbox"), [Alertmanager's routing](templates/alertmanager.yml.j2#L22 "§doc mon.routing").
+
+</details>
+
+<details id="heartbeat">
+<summary><strong>The heartbeat</strong></summary>
+
+> **The ping leaves only when the whole alert path works, and carries nothing but itself.**
+>
+> Alertmanager sends `Watchdog` to the bridge's `/heartbeat` (with the same token as every alert), one group per Prometheus, every 4 to 5 minutes. The bridge records the time per Prometheus, only for the Prometheus servers the deployment has, and only while its own mail path works: no job it couldn't raise, none waiting over 10 minutes. Every 5 minutes `monitoring-heartbeat.service` checks those records and Postfix's queue as root, in a sandbox, and skips the ping if anything is late, saying why in its journal. The ping runs as its own account without privileges, reads the URL from a credential systemd hands it (never a command line), follows no redirect and sends a bare `GET`. The firewall's [egress rule for it](../firewall/tasks/egress.yml#L475 "§doc firewall.egress-heartbeat") comes from the URL, as a webhook's does.
+>
+> **In the code:** [the heartbeat](tasks/heartbeat.yml#L14 "§doc mon.heartbeat"), [its two steps](templates/monitoring-heartbeat.service.j2#L16 "§doc mon.heartbeat-unit"), [Watchdog's route](templates/alertmanager.yml.j2#L34 "§doc mon.routing-watchdog").
 
 </details>
 
@@ -194,7 +214,7 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 >
 > Metrics history, Grafana's database and Alertmanager's silences survive, so re-enabling continues where it left off. `monitoring_server_data_purge_enabled: true` deletes them too, irreversibly.
 >
-> **In the code:** [the removal](tasks/main.yml#L68 "§doc mon.disable").
+> **In the code:** [the removal](tasks/main.yml#L71 "§doc mon.disable").
 
 </details>
 
@@ -241,12 +261,21 @@ On the monitoring server (where the services are spread out, on the host that ru
    sudo journalctl -t monitoring-alert --since today --no-pager
    ```
 
+5. **The heartbeat** (beside the alert bridge):
+
+   ```bash
+   systemctl list-timers monitoring-heartbeat.timer
+   sudo journalctl -u monitoring-heartbeat --since -1h --no-pager
+   ```
+
+   A run every 5 minutes, and no "No heartbeat this time" line. The check service's page shows the pings arriving.
+
 ## Running it
 
 ### Enabling
 
 1. Put the host in `[monitoring_server]`, give it `container_platform: podman` (the default) or `docker`, and set [`monitoring_enabled: true`](../common/defaults/main/monitoring.yml#L6 "§doc mon.enable-setting"). To spread the services over several hosts, put each in the group with its `monitoring_services` in its `host_vars`, and give them a VPN.
-2. Add `vault_monitoring_grafana_admin_password` (16+ characters) to `secrets.yml`, and without a VPN the exporter's scrape password.
+2. Add `vault_monitoring_grafana_admin_password` (16+ characters) to `secrets.yml`, and without a VPN the exporter's scrape password. Create the [heartbeat](#the-heartbeat)'s check and have its ping URL ready: the first run asks for it; on a deployment that already has a vault, add it as `vault_monitoring_heartbeat_url`.
 3. Run the full playbook against all hosts, so every exporter has recorded its target. `--tags monitoring_server` and `--tags projects` each run both roles.
 
 ### Accessing Grafana and Prometheus
@@ -271,14 +300,14 @@ The images are pinned in the [samples](../../samples/monitoring/README.md)' Comp
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off](../common/defaults/main/monitoring.yml#L6 "§doc mon.enable-setting"); [which host runs which service](../common/defaults/main/monitoring.yml#L54 "§doc mon.services-setting"); [outside sites](../common/defaults/main/monitoring.yml#L66 "§doc mon.sites-setting"); [retention, timing and alert thresholds](defaults/main.yml#L10 "§doc mon.settings") and [the exporter's](../monitoring_exporter/defaults/main.yml#L10 "§doc mexp.settings"); `vault_monitoring_grafana_admin_password` (`secrets.yml`).
-- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc mon.overview") · [where it runs](../common/vars/main.yml#L36 "§doc mon.active") · [which host runs which service](../common/vars/main.yml#L43 "§doc mon.placement") · [the three projects](../common/vars/main.yml#L120 "§doc mon.projects") · [prerequisites](tasks/validate.yml#L9 "§doc mon.validate") · [the placement checked](tasks/validate.yml#L50 "§doc mon.placement-check") · [targets](tasks/targets.yml#L35 "§doc mon.targets") · [the shared password](tasks/password.yml#L15 "§doc mon.secrets") · [checked configuration](tasks/render.yml#L13 "§doc mon.validated") · [the bridge](tasks/bridge.yml#L36 "§doc mon.bridge") · [Grafana's admin password](tasks/grafana_admin.yml#L17 "§doc mon.grafana-admin") · [removal](tasks/main.yml#L68 "§doc mon.disable")
-- **Templates:** [Alertmanager's routing](templates/alertmanager.yml.j2#L21 "§doc mon.routing") · [host rules](templates/rules/node.yml.j2#L20 "§doc mon.rules-node") · [stack rules](templates/rules/stack.yml.j2#L15 "§doc mon.rules-stack") · [the bridge socket](templates/monitoring-alert-bridge.socket.j2#L27 "§doc mon.bridge-socket") · [its sandbox](templates/monitoring-alert-bridge@.service.j2#L18 "§doc mon.bridge-sandbox")
+- **Settings you change:** [on or off](../common/defaults/main/monitoring.yml#L6 "§doc mon.enable-setting"); [which host runs which service](../common/defaults/main/monitoring.yml#L54 "§doc mon.services-setting"); [outside sites](../common/defaults/main/monitoring.yml#L66 "§doc mon.sites-setting"); [the heartbeat](../common/defaults/main/monitoring.yml#L89 "§doc mon.heartbeat-setting"); [retention, timing and alert thresholds](defaults/main.yml#L10 "§doc mon.settings") and [the exporter's](../monitoring_exporter/defaults/main.yml#L10 "§doc mexp.settings"); `vault_monitoring_grafana_admin_password` and `vault_monitoring_heartbeat_url` (`secrets.yml`).
+- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc mon.overview") · [where it runs](../common/vars/main.yml#L36 "§doc mon.active") · [which host runs which service](../common/vars/main.yml#L43 "§doc mon.placement") · [the three projects](../common/vars/main.yml#L120 "§doc mon.projects") · [prerequisites](tasks/validate.yml#L9 "§doc mon.validate") · [the placement checked](tasks/validate.yml#L71 "§doc mon.placement-check") · [targets](tasks/targets.yml#L35 "§doc mon.targets") · [the shared password](tasks/password.yml#L15 "§doc mon.secrets") · [checked configuration](tasks/render.yml#L13 "§doc mon.validated") · [the bridge](tasks/bridge.yml#L36 "§doc mon.bridge") · [the heartbeat](tasks/heartbeat.yml#L14 "§doc mon.heartbeat") · [Grafana's admin password](tasks/grafana_admin.yml#L17 "§doc mon.grafana-admin") · [removal](tasks/main.yml#L71 "§doc mon.disable")
+- **Templates:** [Alertmanager's routing](templates/alertmanager.yml.j2#L22 "§doc mon.routing") · [host rules](templates/rules/node.yml.j2#L20 "§doc mon.rules-node") · [stack rules](templates/rules/stack.yml.j2#L16 "§doc mon.rules-stack") · [the bridge socket](templates/monitoring-alert-bridge.socket.j2#L27 "§doc mon.bridge-socket") · [its sandbox](templates/monitoring-alert-bridge@.service.j2#L18 "§doc mon.bridge-sandbox") · [Watchdog's route](templates/alertmanager.yml.j2#L34 "§doc mon.routing-watchdog") · [the heartbeat's two steps](templates/monitoring-heartbeat.service.j2#L16 "§doc mon.heartbeat-unit")
 - **Tests:** the [monitoring_server scenario](../../molecule/README.md#moleculemonitoring_server--prometheus-alertmanager-grafana-and-the-alert-bridge) runs Prometheus and Alertmanager on one Debian host and Grafana on another, on Podman (egress filtering on), linked over a stand-in VPN, and a Rocky host in TLS mode. It checks the hardened containers, that each host runs only its own services, scraping, who reaches each port, Grafana's password following the vault, the alert path to email and chat, the refused placements, and removal. A real VPN tunnel and a real mail relay are not covered.
 
 ## Trade-offs
 
-- **Alert delivery cannot report its own failure**; the `Watchdog` alert is there for an outside check, which this role does not set up.
+- **The heartbeat depends on an outside service**: whatever it watches can't watch it. That service learns when your pings arrive (and from which address), and nothing more; while it is down itself, nothing warns you.
 - **This server is the most valuable target in the fleet**: it can reach every exporter and holds their password.
 - **Local storage only**: losing the host loses the history (the alerting still works on a new one after a full run).
 - **An outside site is only as safe as its machine**: the playbook can't harden it, and its bundle holds the shared password, and Grafana's if Grafana runs there. Its services answer anyone on the VPN who has that password: unlike a host, a site has no firewall rule naming the one host that may connect.

@@ -40,7 +40,8 @@ monitoring_server_projectctl: /usr/local/sbin/projectctl
 monitoring_server_bridge_user: monitoring-alert-bridge
 monitoring_server_bridge_script: /usr/local/libexec/monitoring-alert-bridge.py
 monitoring_server_mail_script: /usr/local/libexec/monitoring-alert-mail.py
-# StateDirectory= of both bridge units: outbox/ (mail jobs), tmp/, failed/.
+# StateDirectory= of both bridge units: outbox/ (mail jobs), tmp/, failed/,
+# and watchdog/ (when each Prometheus' Watchdog last arrived).
 monitoring_server_bridge_state_dir: /var/lib/monitoring-alert-bridge
 # syslog program name of the bridge's log lines — the webhook role's
 # syslog-ng drop-in routes it (f_webhook_monitoring). Keep both in step.
@@ -52,3 +53,15 @@ monitoring_server_bridge_max_body: 262144
 # At most this many alerts of one notification get their own syslog line
 # (and so their own webhook post); the rest are summed up in one line.
 monitoring_server_bridge_max_log_lines: 10
+
+# --- Heartbeat -------------------------------------------------------------------
+
+monitoring_server_heartbeat_user: monitoring-heartbeat
+monitoring_server_heartbeat_script: /usr/local/libexec/monitoring-heartbeat.py
+# Alertmanager repeats the Watchdog every 4 to 5 minutes (alertmanager.yml.j2):
+# two missed in a row stop the ping.
+monitoring_server_heartbeat_max_age: 600
+# Mail deferred this long in Postfix's queue (seconds) means the relay
+# refuses it or cannot be reached; Postfix keeps retrying, but nobody gets
+# the alerts meanwhile.
+monitoring_server_heartbeat_max_deferred: 3600

@@ -1551,12 +1551,13 @@
 
         # §doc playbook.vault-create — Create the vault
         # No secrets.yml yet: ask for the one secret every host needs,
-        # the SMTP login its alerts are sent with, and a new vault password,
-        # then write the file already encrypted (Ansible's vault filter, on
+        # the SMTP login its alerts are sent with, with monitoring on the
+        # heartbeat's ping URL, and a new vault password, then write the file
+        # already encrypted (Ansible's vault filter, on
         # this control node: the secrets never touch the disk in the clear).
         # Every later run needs --ask-vault-pass; other secrets are added with
         # ansible-vault edit (every secret: vault/secrets.yml.example).
-        - name: Prompt for the SMTP login and a vault password
+        - name: Prompt for the SMTP login, a vault password and the heartbeat URL
           ansible.builtin.pause:
             prompt: |2
 
@@ -1565,28 +1566,43 @@
               {{ item.ask }}
             echo: "{{ item.echo }}"
           register: _vault_inputs
-          loop:
-            - text: >-
-                This deployment has no secrets file yet. The playbook will create it,
-                encrypted, with the login your alert emails are sent with
-                ({{ mail_relay_provider }}). {{ _hint_proton if mail_relay_provider == 'protonmail' else _hint_app }}
-              ask: "SMTP login [{{ alert_email_from }}]"
-              echo: true
-            - text: The SMTP password (not shown as you type).
-              ask: SMTP password
-              echo: false
-            - text: >-
-                A new vault password, which encrypts the secrets file: at least
-                12 characters. Keep it in a password manager; every later run
-                asks for it (--ask-vault-pass).
-              ask: Vault password
-              echo: false
-            - text: The vault password again.
-              ask: Vault password (again)
-              echo: false
+          loop: "{{ _vault_prompts + (_heartbeat_prompt if _heartbeat_wanted | bool else []) }}"
           loop_control:
             label: "{{ item.ask }}"
           vars:
+            _vault_prompts:
+              - text: >-
+                  This deployment has no secrets file yet. The playbook will create it,
+                  encrypted, with the login your alert emails are sent with
+                  ({{ mail_relay_provider }}). {{ _hint_proton if mail_relay_provider == 'protonmail' else _hint_app }}
+                ask: "SMTP login [{{ alert_email_from }}]"
+                echo: true
+              - text: The SMTP password (not shown as you type).
+                ask: SMTP password
+                echo: false
+              - text: >-
+                  A new vault password, which encrypts the secrets file: at least
+                  12 characters. Keep it in a password manager; every later run
+                  asks for it (--ask-vault-pass).
+                ask: Vault password
+                echo: false
+              - text: The vault password again.
+                ask: Vault password (again)
+                echo: false
+            # With monitoring on, the heartbeat's URL (the monitoring_server
+            # README's heartbeat section): last, so the answers above keep
+            # their places.
+            _heartbeat_wanted: "{{ monitoring_enabled | bool and monitoring_heartbeat_enabled | bool }}"
+            _heartbeat_prompt:
+              - text: >-
+                  Monitoring is on, and it pings an outside check service every 5
+                  minutes while alerting works, so that the service tells you when
+                  it stops. Create a check there first (Healthchecks.io, for
+                  example) with a period of 5 minutes and a grace time of 10. To
+                  go without, stop here (Ctrl-C, then A) and set
+                  monitoring_heartbeat_enabled: false in settings.yml.
+                ask: The check's ping URL (https://…)
+                echo: true
             _hint_proton: "Proton Mail: your Proton address, then the password Proton Mail Bridge generated."
             _hint_app: >-
               Gmail, Outlook and Fastmail need an app password, not your account
@@ -1598,7 +1614,7 @@
           ansible.builtin.set_fact:
             _vault_secrets: >-
               {%- set a = _vault_inputs.results | map(attribute='user_input') | list -%}
-              {{ [a[0] | trim | default(alert_email_from, true), a[1], a[2], a[3]] }}
+              {{ [a[0] | trim | default(alert_email_from, true), a[1], a[2], a[3], (a[4] | default('')) | trim] }}
           no_log: true
           when: not _vault_file.stat.exists
 
@@ -1608,10 +1624,12 @@
               - _vault_secrets[1] | length > 0
               - _vault_secrets[2] | length >= 12
               - _vault_secrets[2] == _vault_secrets[3]
+              - (_vault_inputs.results | length < 5) or (_vault_secrets[4] is match('^https?://[^/?#]+'))
             fail_msg: >-
               The SMTP password is empty, or the vault password is shorter than
-              12 characters, or the two vault passwords differ. Nothing was
-              written: run the playbook again.
+              12 characters, or the two vault passwords differ, or the heartbeat
+              URL is not a web address (https://…). Nothing was written: run
+              the playbook again.
             quiet: true
           no_log: true
           when: not _vault_file.stat.exists
@@ -1634,6 +1652,9 @@
               # Every secret the playbook can use: vault/secrets.yml.example .
               {{ _vault_names[0] }}: {{ _vault_secrets[0] | to_json }}
               {{ _vault_names[1] }}: {{ _vault_secrets[1] | to_json }}
+              {% if _vault_secrets[4] | length > 0 %}
+              vault_monitoring_heartbeat_url: {{ _vault_secrets[4] | to_json }}
+              {% endif %}
           delegate_to: localhost
           run_once: true
           become: false
@@ -1648,6 +1669,7 @@
             vault_mail_relay_smtp_password: "{{ _vault_secrets[1] if mail_relay_provider != 'protonmail' else omit }}"
             vault_protonmail_email: "{{ _vault_secrets[0] if mail_relay_provider == 'protonmail' else omit }}"
             vault_protonmail_bridge_password: "{{ _vault_secrets[1] if mail_relay_provider == 'protonmail' else omit }}"
+            vault_monitoring_heartbeat_url: "{{ _vault_secrets[4] if _vault_secrets[4] | length > 0 else omit }}"
           no_log: true
           when: not _vault_file.stat.exists
 

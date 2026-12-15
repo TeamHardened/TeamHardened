@@ -41,7 +41,7 @@ Every packet arriving on `tailscale0` has been decrypted with the key of a membe
 | A host left reachable after Tailscale is turned off | [logged out, its key deleted](tasks/remove.yml#L46 "§doc tailscale.logout") when [turned off](tasks/main.yml#L53 "§doc tailscale.disable") |
 | Configuration that says one thing while the host does another | [settings kept in step](tasks/configure.yml#L102 "§doc tailscale.converge") on every run |
 | A login path that skips key and TOTP | [Tailscale SSH](#tailscale-ssh) off by default, and a [warning on every run](tasks/main.yml#L164 "§doc tailscale.ssh-warning") while on |
-| Direct paths blocked by egress filtering | [the egress rules Tailscale needs](../firewall/tasks/egress.yml#L530 "§doc firewall.egress-tailscale") |
+| Direct paths blocked by egress filtering | [the egress rules Tailscale needs](../firewall/tasks/egress.yml#L557 "§doc firewall.egress-tailscale") |
 | A tampered Tailscale package | [the signing key checked](tasks/install.yml#L101 "§doc tailscale.key") against [a pinned fingerprint](vars/Debian.yml#L30 "§doc tailscale.fingerprint") |
 
 ### Security measures in detail
@@ -64,7 +64,7 @@ Every packet arriving on `tailscale0` has been decrypted with the key of a membe
 >
 > Inbound on `tailscale0` is traffic from tailnet members; outbound is what this host sends them (with egress filtering, it would otherwise be stopped before it is encrypted). UDP 41641 lets peers build a direct path instead of relaying; WireGuard ignores packets without a valid key. With egress filtering, the firewall role also opens what Tailscale needs outbound: UDP from port 41641 to any address (peers behind NAT answer on other ports), STUN on UDP 3478, TCP 443 for the coordination server and the relays, and the login server's port when it is another one.
 >
-> **In the code:** [the rules](tasks/main.yml#L83 "§doc tailscale.firewall"), [the egress rules](../firewall/tasks/egress.yml#L530 "§doc firewall.egress-tailscale").
+> **In the code:** [the rules](tasks/main.yml#L83 "§doc tailscale.firewall"), [the egress rules](../firewall/tasks/egress.yml#L557 "§doc firewall.egress-tailscale").
 
 </details>
 
@@ -200,7 +200,7 @@ Tailscale's packages come from its own repository, kept current by the base role
 
 - **Settings you change:** [on or off, tags, login server](../common/defaults/main/access.yml#L7 "§doc tailscale.enable-setting"); [exit node, routes, DNS, Tailscale SSH](defaults/main.yml#L13 "§doc tailscale.settings"); `vault_tailscale_authkey` (`secrets.yml`).
 - **The role:** [what it sets up](tasks/main.yml#L2 "§doc tailscale.overview") · [the key check](tasks/install.yml#L101 "§doc tailscale.key") · [the pin](vars/Debian.yml#L30 "§doc tailscale.fingerprint") · [enrollment](tasks/configure.yml#L73 "§doc tailscale.enroll") · [settings kept in step](tasks/configure.yml#L102 "§doc tailscale.converge") · [the firewall rules](tasks/main.yml#L83 "§doc tailscale.firewall") · [the Tailscale SSH warning](tasks/main.yml#L164 "§doc tailscale.ssh-warning") · [turning it off](tasks/main.yml#L53 "§doc tailscale.disable") · [the logout](tasks/remove.yml#L46 "§doc tailscale.logout")
-- **Firewall:** [the egress rules](../firewall/tasks/egress.yml#L530 "§doc firewall.egress-tailscale")
+- **Firewall:** [the egress rules](../firewall/tasks/egress.yml#L557 "§doc firewall.egress-tailscale")
 - **Tests:** [tests/kernel/tailscale-dns.yml](../../tests/kernel/README.md#tailscale-beside-a-dns-provider) enrolls real VMs with Headscale and checks where names go with a DNS provider; the [tailscale scenario](../../molecule/README.md#moleculetailscale--a-headscale-tailnet-firewall--tailscale-roles) enrolls two nodes with a Headscale server through egress filtering and checks direct paths, DNS, tunnel-only reachability and removal.
 
 ## Trade-offs

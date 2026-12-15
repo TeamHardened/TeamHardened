@@ -5,12 +5,13 @@
 # looks like "all quiet". (TargetDown in node.yml also covers the
 # prometheus and alertmanager jobs.)
 #
-# Limitation: if Alertmanager cannot deliver ANYTHING, these alerts cannot
-# be delivered either — they still show in Grafana (Alerting) and in
-# Prometheus' Alerts page, and the alert bridge's own failures are logged
-# (journalctl -u 'monitoring-alert-*'). An external "dead man's switch"
-# (a service that alerts when it stops hearing from you) is out of scope;
-# see the role README.
+# If Alertmanager cannot deliver ANYTHING, these alerts cannot be delivered
+# either: they still show in Grafana (Alerting) and in Prometheus' Alerts
+# page, and the alert bridge's own failures are logged
+# (journalctl -u 'monitoring-alert-*'). The heartbeat covers that case: the
+# Watchdog rule's alert stops reaching the bridge, the pings to the outside
+# check service stop, and that service tells you (role README, "The
+# heartbeat").
 
 {# §doc mon.rules-stack — Alert rules for the stack itself #}
 groups:

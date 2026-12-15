@@ -92,6 +92,8 @@
       monitoring_pki_dir: "{{ test_pki_dir }}"
       vault_monitoring_scrape_password: "{{ test_scrape_password }}"
       vault_monitoring_grafana_admin_password: "{{ test_grafana_password }}"
+      # The outside check service: the webhook sink on the bridge's host.
+      vault_monitoring_heartbeat_url: "http://127.0.0.1:8081/heartbeat"
       monitoring_prometheus_scrape_interval: "10s"
       monitoring_alertmanager_group_wait: "5s"
       monitoring_alertmanager_group_interval: "10s"

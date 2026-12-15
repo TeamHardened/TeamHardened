@@ -12,6 +12,11 @@
 #      according to their alert_level;
 #   2. drops ONE mail job (subject + body as JSON) into the outbox, which
 #      monitoring-alert-mail.service raises with host-alert (base role).
+# Alertmanager sends the always-firing Watchdog alert to POST /heartbeat
+# instead: no syslog line, no mail. The bridge records the time it last
+# heard from each Prometheus (<state>/watchdog/<name>), and only while its
+# own mail path works (no failed job, no job waiting over 10 minutes), for
+# monitoring-heartbeat.service, which pings the outside check service.
 #
 # WHY TWO STEPS FOR MAIL: this process faces the network, so it runs in a
 # strict sandbox — and that sandbox implies NoNewPrivileges, which stops
@@ -24,7 +29,10 @@
 # Input handling (everything from the network is untrusted):
 #   - request line and headers capped at 16 KiB, body at --max-body bytes,
 #     Content-Length required; whole request must arrive within 10 s
-#   - only POST /alert, only with the bearer token (constant-time compare)
+#   - only POST /alert or /heartbeat, only with the bearer token
+#     (constant-time compare)
+#   - a Watchdog record is kept only for the Prometheus names given with
+#     --prometheus, so the request cannot choose a file name
 #   - JSON must have the Alertmanager webhook shape; every string is
 #     stripped of control characters and truncated before it is logged
 #   - external programs (logger) get their arguments as a list — never
@@ -48,6 +56,7 @@ READ_TIMEOUT_SECONDS = 10
 MAX_ALERTS = 500            # far above Alertmanager's max_alerts (50)
 MAX_FIELD = 1000            # characters kept per label/annotation value
 MAX_OUTBOX_FILES = 1000     # stop queuing mail when delivery is broken
+MAX_OUTBOX_AGE = 600        # seconds a mail job may wait before the mail path counts as stuck
 LOGGER = '/usr/bin/logger'
 
 # Alert "severity" label → syslog severity (compared against each webhook
@@ -116,7 +125,7 @@ def read_request(rfile, max_body):
         headers[name.strip().lower()] = value.strip()
     if method != 'POST':
         raise Reject(405, 'Method Not Allowed', 'method %s' % clean(method, 20))
-    if path != '/alert':
+    if path not in ('/alert', '/heartbeat'):
         raise Reject(404, 'Not Found', 'path %s' % clean(path, 100))
     if 'transfer-encoding' in headers:
         raise Reject(411, 'Length Required', 'chunked bodies are not accepted')
@@ -126,7 +135,7 @@ def read_request(rfile, max_body):
         raise Reject(411, 'Length Required', 'no valid Content-Length') from None
     if length < 0 or length > max_body:
         raise Reject(413, 'Payload Too Large', 'body of %d bytes' % length)
-    return headers, length
+    return path, headers, length
 
 
 def check_token(headers):
@@ -224,13 +233,53 @@ def queue_mail(state_dir, job):
     os.rename(tmp, os.path.join(outbox, name))
 
 
+def mail_path_problem(state_dir):
+    """Why the bridge's mail path is stuck, or '' while it works."""
+    if os.listdir(os.path.join(state_dir, 'failed')):
+        return 'jobs in %s/failed could not be raised' % state_dir
+    now = time.time()
+    outbox = os.path.join(state_dir, 'outbox')
+    for name in os.listdir(outbox):
+        try:
+            if now - os.stat(os.path.join(outbox, name)).st_mtime > MAX_OUTBOX_AGE:
+                return 'a mail job has waited in %s over %d s' % (outbox, MAX_OUTBOX_AGE)
+        except FileNotFoundError:
+            pass  # raised and removed meanwhile
+    return ''
+
+
+def record_watchdog(state_dir, alerts, known):
+    """Note the time of each known Prometheus' firing Watchdog."""
+    problem = mail_path_problem(state_dir)
+    if problem:
+        # The heartbeat stops, so the outside check reports it; the journal
+        # says why.
+        print('Watchdog not recorded: %s' % problem, file=sys.stderr)
+        return 0
+    done = 0
+    for a in alerts:
+        name = a['labels'].get('monitoring_server', '')
+        if a['status'] != 'firing' or a['name'] != 'Watchdog' or name not in known:
+            continue
+        path = os.path.join(state_dir, 'watchdog', name)
+        with open(path, 'a', encoding='ascii'):
+            pass
+        os.utime(path)
+        done += 1
+    return done
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--max-body', type=int, required=True)
     ap.add_argument('--max-log-lines', type=int, required=True)
     ap.add_argument('--tag', required=True)
     ap.add_argument('--state-dir', required=True)
+    ap.add_argument('--prometheus', action='append', default=[],
+                    help='a Prometheus whose Watchdog is recorded (its monitoring_server label)')
     args = ap.parse_args()
+    # Names that are file names in watchdog/ and nothing else.
+    known = {n for n in args.prometheus if n and '/' not in n and not n.startswith('.')}
 
     sock = socket.socket(fileno=sys.stdin.fileno())
     sock.settimeout(READ_TIMEOUT_SECONDS)
@@ -244,12 +293,17 @@ def main():
         pass
 
     try:
-        headers, length = read_request(rfile, args.max_body)
+        path, headers, length = read_request(rfile, args.max_body)
         check_token(headers)
         raw = rfile.read(length)
         if len(raw) != length:
             raise Reject(400, 'Bad Request', 'body shorter than Content-Length')
         alerts, truncated = parse_payload(raw)
+
+        if path == '/heartbeat':
+            done = record_watchdog(args.state_dir, alerts, known)
+            respond(wfile, 200, 'OK', 'recorded %d Watchdog(s)' % done)
+            return 0
 
         # Syslog: one line per alert, at the alert's own severity (a
         # resolved alert keeps it, so a target that got the alert also gets

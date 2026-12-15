@@ -5,7 +5,8 @@
 # Stands in for Slack/Discord/a generic receiver: every POST is answered with
 # 200 and its body is appended as one line to /var/lib/webhook-sink/<path>.log
 # (POST /all → all.log), so verify.yml can check exactly what each webhook
-# target received. Listens on 127.0.0.1 only.
+# target received. A GET (a heartbeat ping) appends the line "GET".
+# Listens on 127.0.0.1 only.
 #
 # Test-only. Never run this anywhere but a throwaway container.
 # =============================================================================
@@ -22,6 +23,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         name = self.path.strip("/").replace("/", "_") or "root"
         with open(os.path.join(OUT_DIR, name + ".log"), "a", encoding="utf-8") as out:
             out.write(body + "\n")
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def do_GET(self):
+        name = self.path.strip("/").replace("/", "_") or "root"
+        with open(os.path.join(OUT_DIR, name + ".log"), "a", encoding="utf-8") as out:
+            out.write("GET\n")
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"ok")

@@ -22,7 +22,9 @@ ExecStart=/usr/bin/python3 -I {{ monitoring_server_bridge_script }} \
   --max-body {{ monitoring_server_bridge_max_body }} \
   --max-log-lines {{ monitoring_server_bridge_max_log_lines }} \
   --tag {{ monitoring_server_bridge_tag }} \
-  --state-dir {{ monitoring_server_bridge_state_dir }}
+  --state-dir {{ monitoring_server_bridge_state_dir }}{% for p in monitoring_placement.prometheus %} \
+  --prometheus {{ p }}{% endfor %}
+
 StandardInput=socket
 StandardOutput=socket
 # Refusals and errors go to the journal (never to the alert channel).

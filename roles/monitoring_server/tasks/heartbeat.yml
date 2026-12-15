@@ -1,0 +1,100 @@
+---
+# =============================================================================
+# tasks/heartbeat.yml — the heartbeat to an outside check service
+#
+# Runs on the alert bridge's host. Alertmanager sends each Prometheus'
+# always-firing Watchdog alert to the bridge's /heartbeat, which records
+# its time while the bridge's own mail path works. Every 5 minutes
+# monitoring-heartbeat.timer checks those records and Postfix's queue, and
+# pings the outside service only when all is well, so one ping covers
+# Prometheus, its rules, Alertmanager, the bridge, the mail queue and the
+# VPN between them. The outside service tells you when the pings stop.
+# =============================================================================
+
+# §doc mon.heartbeat — The heartbeat
+# (The URL itself is checked with the prerequisites, tasks/validate.yml.)
+# Over http:// the URL, the check's secret, crosses the network in the
+# clear: whoever reads it can send pings that hide an outage.
+- name: Warn that the heartbeat URL is not https
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: vault_monitoring_heartbeat_url starts with http://, so the
+      check's secret crosses the network in the clear, and anyone who reads
+      it can send pings that hide an outage. Use the service's https:// URL.
+  when:
+    - monitoring_heartbeat_enabled | bool
+    - vault_monitoring_heartbeat_url | default('') is match('^http://')
+
+- name: Warn that the heartbeat is off
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: monitoring_heartbeat_enabled is false. Nothing outside this
+      deployment checks that alerting works: a dead monitoring host, a
+      stopped Alertmanager or a stuck mail queue goes unnoticed. See
+      roles/monitoring_server/README.md#the-heartbeat .
+  when: not (monitoring_heartbeat_enabled | bool)
+
+- name: Create the heartbeat group
+  ansible.builtin.group:
+    name: "{{ monitoring_server_heartbeat_user }}"
+    system: true
+    state: present
+  when: monitoring_heartbeat_enabled | bool
+
+- name: Create the heartbeat account
+  ansible.builtin.user:
+    name: "{{ monitoring_server_heartbeat_user }}"
+    group: "{{ monitoring_server_heartbeat_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
+    password: "!"
+    comment: "monitoring_server role — heartbeat to the outside check service"
+    state: present
+  when: monitoring_heartbeat_enabled | bool
+
+- name: Install the heartbeat script
+  ansible.builtin.copy:
+    src: monitoring-heartbeat.py
+    dest: "{{ monitoring_server_heartbeat_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: monitoring_heartbeat_enabled | bool
+
+# Root-only on disk; the service hands the ping a private in-memory copy
+# (LoadCredential=).
+- name: Give the heartbeat its URL
+  ansible.builtin.copy:
+    content: "{{ vault_monitoring_heartbeat_url }}\n"
+    dest: "{{ monitoring_server_secrets_dir }}/heartbeat_url"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: monitoring_heartbeat_enabled | bool
+
+- name: Install the heartbeat systemd units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - monitoring-heartbeat.service
+    - monitoring-heartbeat.timer
+  when: monitoring_heartbeat_enabled | bool
+
+- name: Enable and start the heartbeat timer
+  ansible.builtin.systemd:
+    name: monitoring-heartbeat.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: monitoring_heartbeat_enabled | bool
+
+- name: Remove the heartbeat (monitoring_heartbeat_enabled is false)
+  ansible.builtin.include_tasks: heartbeat_remove.yml
+  when: not (monitoring_heartbeat_enabled | bool)

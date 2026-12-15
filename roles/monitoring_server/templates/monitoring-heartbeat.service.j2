@@ -1,0 +1,81 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
+# /etc/systemd/system/monitoring-heartbeat.service
+#
+# Pings the outside check service (vault_monitoring_heartbeat_url) when
+# alerting works end to end; started every 5 minutes by
+# monitoring-heartbeat.timer. See the script's header for the two steps.
+# A skipped ping is not a failure here: the outside service notices the
+# silence and tells you on its own channel. Why it skipped:
+#   journalctl -u monitoring-heartbeat
+
+[Unit]
+Description=Heartbeat to the outside check service (alerting works)
+After=network-online.target postfix.service
+Wants=network-online.target
+
+{# §doc mon.heartbeat-unit — The heartbeat's two steps #}
+[Service]
+Type=oneshot
+# "!": the check runs as root (Postfix's queue is root's to read), with
+# the sandbox below; it reads files and runs postqueue, nothing more.
+# Exit 1 skips the ping without failing the unit.
+ExecCondition=!/usr/bin/python3 -I {{ monitoring_server_heartbeat_script }} check \
+  --watchdog-dir {{ monitoring_server_bridge_state_dir }}/watchdog \
+  --max-age {{ monitoring_server_heartbeat_max_age }} \
+  --max-deferred {{ monitoring_server_heartbeat_max_deferred }}{% for p in monitoring_placement.prometheus %} \
+  --prometheus {{ p }}{% endfor %}
+
+# The ping: an account of its own, no privileges, the URL as a credential
+# (a private in-memory copy of a root-only file, never on a command line).
+ExecStart=/usr/bin/python3 -I {{ monitoring_server_heartbeat_script }} ping
+User={{ monitoring_server_heartbeat_user }}
+Group={{ monitoring_server_heartbeat_user }}
+LoadCredential=heartbeat_url:{{ monitoring_server_secrets_dir }}/heartbeat_url
+SyslogIdentifier=monitoring-heartbeat
+TimeoutStartSec=2min
+
+# --- Privileges -----------------------------------------------------------------
+# Only the check gets these, as root: it reads the bridge's records and
+# Postfix's public socket directory, which belong to other accounts. The
+# ping's account starts with none.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+AmbientCapabilities=
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+
+# --- File system ----------------------------------------------------------------
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+UMask=0077
+
+# --- Kernel ---------------------------------------------------------------------
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+
+# --- Network --------------------------------------------------------------------
+# The ping needs the network (and the resolver); the host's egress rule
+# (firewall role) admits the URL's port, and its address when the URL
+# names one. AF_NETLINK: postqueue lists the host's addresses
+# (getifaddrs) before it reads the queue, and stops without it.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+# --- System calls ---------------------------------------------------------------
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+MemoryMax=128M
+TasksMax=8

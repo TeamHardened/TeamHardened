@@ -34,6 +34,27 @@
       vault/secrets.yml.example . Generate one with: openssl rand -base64 32
     quiet: true
 
+# The heartbeat (tasks/heartbeat.yml) runs beside the alert bridge; without
+# its URL the run stops here, before anything changes.
+- name: Require the heartbeat URL
+  ansible.builtin.assert:
+    that:
+      - vault_monitoring_heartbeat_url | default('') is match('^https?://[^/?#]+')
+      - "'REPLACE' not in vault_monitoring_heartbeat_url | default('')"
+    fail_msg: >-
+      The monitoring heartbeat needs vault_monitoring_heartbeat_url in
+      secrets.yml: the ping URL of a check at an outside service, such as
+      Healthchecks.io (create a check with a period of 5 minutes and a grace
+      time of 10, then copy its ping URL; vault/secrets.yml.example).
+      Add it with: ansible-vault edit {{ inventory_dir }}/group_vars/all/secrets.yml .
+      Or turn the heartbeat off with monitoring_heartbeat_enabled: false in
+      settings.yml; then nothing notices when alerting stops.
+    quiet: true
+  # The message names the variable, never its value (the check's secret).
+  when:
+    - monitoring_heartbeat_enabled | bool
+    - inventory_hostname == monitoring_bridge_host
+
 - name: Validate the alert bridge port
   ansible.builtin.assert:
     that:

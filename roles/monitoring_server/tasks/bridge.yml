@@ -79,6 +79,7 @@
     - "{{ monitoring_server_bridge_state_dir }}/outbox"
     - "{{ monitoring_server_bridge_state_dir }}/tmp"
     - "{{ monitoring_server_bridge_state_dir }}/failed"
+    - "{{ monitoring_server_bridge_state_dir }}/watchdog"
 
 - name: Install the alert bridge and mail scripts
   ansible.builtin.copy:

@@ -39,10 +39,13 @@
 #                  failed unit on the Rocky host raises an alert that
 #                  arrives as an email and as webhook posts (alert_level
 #                  respected), and its resolution too; sandbox score; the
-#                  placement checks refuse a second Alertmanager, a
-#                  misspelt service and hosts that share no VPN
+#                  heartbeat pings the sink only while Watchdog is fresh
+#                  and no mail is stuck; the placement checks refuse a
+#                  second Alertmanager, a misspelt service, hosts that
+#                  share no VPN and a missing heartbeat URL
 #   side_effect  — monitoring_enabled: false on both monitoring hosts:
-#                  projects, bridge, its account and the password gone,
+#                  projects, bridge, heartbeat, their accounts and the
+#                  password gone,
 #                  the projects' data kept on the host that ran each
 #
 # privileged: true + a private cgroup namespace let systemd run as PID 1

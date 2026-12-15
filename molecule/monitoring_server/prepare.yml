@@ -96,6 +96,23 @@
         enabled: true
       when: "'outside_sites' in group_names"
 
+    # The heartbeat reads Postfix's queue (postqueue -j) as a real host's
+    # mail_relay role leaves it: Postfix installed and running, here with
+    # local delivery only, since nothing in the test sends mail.
+    - name: Install Postfix, delivering locally only (monitoring server)
+      ansible.builtin.shell: |
+        echo "postfix postfix/main_mailer_type select Local only" | debconf-set-selections
+        echo "postfix postfix/mailname string $(hostname)" | debconf-set-selections
+        DEBIAN_FRONTEND=noninteractive apt-get install -y postfix
+      changed_when: true
+      when: "'monitoring_server' in group_names"
+
+    - name: Start Postfix (monitoring server)
+      ansible.builtin.systemd:
+        name: postfix
+        state: started
+      when: "'monitoring_server' in group_names"
+
     # Test-only: run a command as an account the way projectctl does.
     - name: Install the molecule-as test helper (monitoring server)
       ansible.builtin.copy:

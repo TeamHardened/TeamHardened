@@ -1,0 +1,40 @@
+---
+# =============================================================================
+# tasks/heartbeat_remove.yml — take the heartbeat off a host
+#
+# When the heartbeat is turned off, or the host no longer runs the alert
+# bridge (tasks/remove.yml). On a host that never ran it every task is a
+# no-op. The outside check then misses its pings and reports it: pause or
+# delete the check there.
+# =============================================================================
+
+- name: Stop and disable the heartbeat timer
+  ansible.builtin.systemd:
+    name: monitoring-heartbeat.timer
+    state: stopped
+    enabled: false
+  register: _monitoring_server_hb_stop
+  failed_when:
+    - _monitoring_server_hb_stop.failed | default(false)
+    - "'Could not find the requested service' not in (_monitoring_server_hb_stop.msg | default(''))"
+
+- name: Remove the heartbeat's units, script and URL
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/monitoring-heartbeat.timer
+    - /etc/systemd/system/monitoring-heartbeat.service
+    - "{{ monitoring_server_heartbeat_script }}"
+    - "{{ monitoring_server_secrets_dir }}/heartbeat_url"
+  notify: Reload systemd after monitoring server removal
+
+- name: Remove the heartbeat account
+  ansible.builtin.user:
+    name: "{{ monitoring_server_heartbeat_user }}"
+    state: absent
+
+- name: Remove the heartbeat group
+  ansible.builtin.group:
+    name: "{{ monitoring_server_heartbeat_user }}"
+    state: absent

@@ -17,9 +17,12 @@
 # Grafana's database and Alertmanager's silences, are KEPT
 # (keep_data_on_removal) unless monitoring_server_data_purge_enabled is true.
 #
-# Removed here: the alert bridge (units, scripts, outbox, account) and its
-# copy of the password the services share.
+# Removed here: the alert bridge (units, scripts, outbox, account), its
+# copy of the password the services share, and the heartbeat.
 # =============================================================================
+
+- name: Remove the heartbeat
+  ansible.builtin.include_tasks: heartbeat_remove.yml
 
 - name: Stop and disable the alert bridge
   ansible.builtin.systemd:
