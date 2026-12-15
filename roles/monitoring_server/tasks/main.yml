@@ -10,23 +10,27 @@
 # (monitoring_server_projects). This role adds what only it knows:
 #
 #   The role ALWAYS runs (playbook.yml has no `when:` for it) and branches
-#   internally, like monitoring_exporter:
+#   internally, like monitoring_exporter. Each host of [monitoring_server]
+#   runs the services in its monitoring_services (all three by default):
 #   - this host is NOT an active monitoring server (monitoring_enabled is
-#     false, or the host is not in [monitoring_server]): remove the alert
-#     bridge (tasks/remove.yml). The projects role removes the three
-#     projects, their data kept unless monitoring_server_data_purge_enabled.
+#     false, or the host is not in [monitoring_server]), or runs no
+#     Alertmanager: remove the alert bridge (tasks/remove.yml). The
+#     projects role removes the projects this host no longer runs, their
+#     data kept unless monitoring_server_data_purge_enabled.
 #   - this host IS an active monitoring server:
-#     1. Checks prerequisites: a rootless Compose host, the passwords
-#        (tasks/validate.yml)
-#     2. Builds the scrape target list from the records the
+#     1. Checks prerequisites: a rootless Compose host, the passwords, the
+#        placement of the services across hosts (tasks/validate.yml)
+#     2. Reads the password the services share, created once on the
+#        controller (tasks/password.yml)
+#     3. Prometheus: builds the scrape target list from the records the
 #        monitoring_exporter role left on the controller (tasks/targets.yml)
-#     3. Generates the password the three share, and renders Prometheus',
-#        Alertmanager's and Grafana's configuration for the projects role,
-#        which checks each file with promtool or amtool in the service's
-#        own image before it goes live (tasks/render.yml)
-#     4. Installs the alert bridge: a socket-activated, sandboxed host
-#        service on 127.0.0.1 that turns Alertmanager notifications into an
-#        email and syslog lines for the webhook pipeline (tasks/bridge.yml)
+#     4. Renders the configuration of the services this host runs for the
+#        projects role, which checks each file with promtool or amtool in
+#        the service's own image before it goes live (tasks/render.yml)
+#     5. Alertmanager: installs the alert bridge beside it, a
+#        socket-activated, sandboxed host service on 127.0.0.1 that turns
+#        Alertmanager notifications into an email and syslog lines for the
+#        webhook pipeline (tasks/bridge.yml)
 #   After the projects role has started the projects, it checks Grafana's
 #   admin password against the vault (tasks/grafana_admin.yml).
 #
@@ -58,21 +62,26 @@
 # every later role and post_tasks. CI rejects it (ci/check-no-end-host.sh).
 # -----------------------------------------------------------------------------
 # §doc mon.disable — Removal, data kept
-- name: Remove the alert bridge (not an active monitoring server)
+- name: Remove the alert bridge (no Alertmanager on this host)
   ansible.builtin.include_tasks: remove.yml
-  when: not (monitoring_server_active | bool)
+  when: not ((monitoring_server_active | bool) and 'alertmanager' in monitoring_services)
 
-- name: Prepare the monitoring server (active monitoring server)
+- name: Prepare this host's monitoring services (active monitoring server)
   when: monitoring_server_active | bool
   block:
     - name: Check the monitoring server prerequisites
       ansible.builtin.include_tasks: validate.yml
 
-    - name: Build the scrape targets from the exporter records
-      ansible.builtin.include_tasks: targets.yml
+    - name: Read the password the monitoring services share
+      ansible.builtin.include_tasks: password.yml
 
-    - name: Render the configuration of the three projects
+    - name: Build the scrape targets from the exporter records (Prometheus)
+      ansible.builtin.include_tasks: targets.yml
+      when: "'prometheus' in monitoring_services"
+
+    - name: Render the configuration of this host's monitoring projects
       ansible.builtin.include_tasks: render.yml
 
-    - name: Install the alert bridge
+    - name: Install the alert bridge (Alertmanager)
       ansible.builtin.include_tasks: bridge.yml
+      when: "'alertmanager' in monitoring_services"

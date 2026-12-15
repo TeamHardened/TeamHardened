@@ -80,6 +80,27 @@
     - "{{ monitoring_server_bridge_script }}"
     - "{{ monitoring_server_mail_script }}"
 
+# The bridge checks Alertmanager's token against the password the
+# monitoring services share (tasks/password.yml): a root-only copy here,
+# which each bridge process receives as a credential when it starts, so a
+# changed password applies to the next request.
+- name: Create the alert bridge's secrets directory
+  ansible.builtin.file:
+    path: "{{ monitoring_server_secrets_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Give the alert bridge the password the monitoring services share
+  ansible.builtin.copy:
+    content: "{{ monitoring_server_web_password }}\n"
+    dest: "{{ monitoring_server_secrets_dir }}/web_password"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
 - name: Install the alert bridge systemd units
   ansible.builtin.template:
     src: "{{ item }}.j2"

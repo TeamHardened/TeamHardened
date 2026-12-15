@@ -51,15 +51,28 @@ monitoring_excluded_services:
   - "session-*.scope" # PAM login sessions — created and destroyed per login
   - "user@*.service" # Per-user systemd manager — starts/stops per session
 
+# §doc mon.services-setting — Which services a monitoring host runs
+# Which of the three services this [monitoring_server] host runs (set it in
+# its host_vars). Across the deployment: Prometheus at least once (two make
+# a redundant pair, both scraping every host), Alertmanager exactly once
+# (two would send every alert twice), Grafana at most once. Services on one
+# host link on its loopback; on different hosts over the VPN (WireGuard or
+# Tailscale on both), and the host linked to must run Podman. The alert
+# bridge runs beside Alertmanager. Moving a service: change this and run;
+# the old host keeps its data (locked), the new one starts empty.
+# Learn: roles/monitoring_server/README.md#placement
+monitoring_services: [prometheus, alertmanager, grafana]
+
 # TCP port of the alert bridge on the monitoring server: a host service that
 # turns Alertmanager's notifications into email and syslog lines. It listens
 # on 127.0.0.1 only, and the firewall admits Alertmanager's account alone
 # (the projects role reads it for that guard).
 monitoring_alert_bridge_port: 9095
 
-# Removal (monitoring_enabled: false, or the host left [monitoring_server]):
-# the three projects and the alert bridge go, but their accounts' homes,
-# with the metrics history, Grafana's database and Alertmanager's silences,
-# are KEPT (locked), so re-enabling picks up where it left off. true also
-# deletes them, irreversibly (the projects role's projects_purge_kept_data).
+# Removal (monitoring_enabled: false, the host left [monitoring_server], or
+# a service left its monitoring_services): its projects and the alert
+# bridge go, but their accounts' homes, with the metrics history, Grafana's
+# database and Alertmanager's silences, are KEPT (locked), so re-enabling
+# picks up where it left off. true also deletes them, irreversibly (the
+# projects role's projects_purge_kept_data).
 monitoring_server_data_purge_enabled: false

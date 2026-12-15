@@ -350,14 +350,18 @@
 # own network namespace, where the host's VPN address does not exist, and
 # its port forwarder passes outside traffic to the namespace's address,
 # not to a publication on loopback, so it has no way to publish on the VPN
-# address alone. A Docker project may link to a Podman one.
+# address alone. A Docker project may link to a Podman one. The monitoring
+# server's projects are in no host's projects list: the other host runs one
+# when monitoring_placement places that service there.
 - name: Validate each project's links to projects on other hosts
   ansible.builtin.assert:
     that:
       - item.1.host != inventory_hostname
       - hostvars[item.1.host].container_platform | default('podman') == 'podman'
-      - item.1.project in (hostvars[item.1.host].projects | default([]) | selectattr('repo', 'defined')
-                            | map(attribute='name') | list)
+      - >-
+        item.1.project in (hostvars[item.1.host].projects | default([]) | selectattr('repo', 'defined')
+                           | map(attribute='name') | list)
+        or item.1.host in (monitoring_placement[item.1.project | regex_replace('^monitoring-', '')] | default([]))
       - inventory_hostname in projects_link_vpn
       - item.1.host in projects_link_vpn
       - projects_link_vpn[item.1.host].mode == projects_link_vpn[inventory_hostname].mode

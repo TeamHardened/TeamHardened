@@ -40,15 +40,70 @@ monitoring_server_active: >-
   {{ (monitoring_enabled | default(false) | bool)
      and inventory_hostname in (groups['monitoring_server'] | default([])) }}
 
+# §doc mon.placement — Which host runs which service
+# The three services, by the [monitoring_server] hosts that run each
+# (derived; do not set it): each host's monitoring_services, read from the
+# inventory (host_vars or group_vars; a host without it runs all three).
+# The same on every host, so each knows where the others' services are.
+monitoring_services_all: [prometheus, alertmanager, grafana]
+monitoring_placement: >-
+  {%- set out = {'prometheus': [], 'alertmanager': [], 'grafana': []} -%}
+  {%- if monitoring_enabled | default(false) | bool -%}
+    {%- for h in groups['monitoring_server'] | default([]) -%}
+      {%- for svc in hostvars[h].monitoring_services | default(monitoring_services_all) if svc in out -%}
+        {%- set _ = out[svc].append(h) -%}
+      {%- endfor -%}
+    {%- endfor -%}
+  {%- endif -%}
+  {{ out }}
+
+# The links between the services, deployment-wide (derived; do not set it):
+# [{host, consumer, to_host, project, port}]. Each Prometheus sends to the
+# one Alertmanager; Grafana reads the Prometheus on its own host, or else
+# the first one, and the Alertmanager. A link whose two ends share a host
+# stays on its loopback; any other crosses the VPN (projects_remote_consumers
+# reads these for the host linked to).
+monitoring_links: >-
+  {%- set pl = monitoring_placement -%}
+  {%- set out = [] -%}
+  {%- set am = pl.alertmanager | first | default('') -%}
+  {%- for h in pl.prometheus if am -%}
+    {%- set _ = out.append({'host': h, 'consumer': 'monitoring-prometheus',
+                            'to_host': am, 'project': 'monitoring-alertmanager', 'port': 9093}) -%}
+  {%- endfor -%}
+  {%- for h in pl.grafana -%}
+    {%- set prom = h if h in pl.prometheus else (pl.prometheus | first | default('')) -%}
+    {%- if prom -%}
+      {%- set _ = out.append({'host': h, 'consumer': 'monitoring-grafana',
+                              'to_host': prom, 'project': 'monitoring-prometheus', 'port': 9090}) -%}
+    {%- endif -%}
+    {%- if am -%}
+      {%- set _ = out.append({'host': h, 'consumer': 'monitoring-grafana',
+                              'to_host': am, 'project': 'monitoring-alertmanager', 'port': 9093}) -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {{ out }}
+
+# This host's links, by the project that makes them (derived): connects_to
+# entries, with host: where the other end runs elsewhere.
+monitoring_server_connects_to: >-
+  {%- set out = {} -%}
+  {%- for lk in monitoring_links if lk.host == inventory_hostname -%}
+    {%- set _ = out.setdefault(lk.consumer, []).append(
+          {'project': lk.project, 'port': lk.port}
+          | combine({'host': lk.to_host} if lk.to_host != inventory_hostname else {})) -%}
+  {%- endfor -%}
+  {{ out }}
+
 # §doc mon.projects — The monitoring server's three projects
 # Prometheus, Alertmanager and Grafana, each a project of its own from its
-# sample (samples/monitoring/), on an active monitoring server with a
-# rootless engine (derived; do not set it). Each role sees the three (the
+# sample (samples/monitoring/), those in this host's monitoring_services, on
+# an active monitoring server with a rootless engine (derived; do not set it). Each role sees the three (the
 # backup role backs up their volumes); what the monitoring_server role works
 # out on each run (the files from the host, Prometheus' targets) it puts in
 # monitoring_server_render, which this reads, before the projects role runs.
 #   - Grafana links to Prometheus and Alertmanager, Prometheus to
-#     Alertmanager, on loopback (connects_to); Alertmanager reaches the alert
+#     Alertmanager (connects_to, from monitoring_links); Alertmanager reaches the alert
 #     bridge and Prometheus this host's node_exporter, host services on
 #     loopback that admit those accounts alone (host_services).
 #   - Prometheus may send only to each other host's exporter port; the other
@@ -60,6 +115,8 @@ monitoring_server_active: >-
 #     deletes it.
 monitoring_server_projects: >-
   {{ monitoring_server_project_entries
+     | selectattr('name', 'in', monitoring_services | map('regex_replace', '^', 'monitoring-') | list)
+     | list
      if (monitoring_server_active | bool) and container_platform in ['podman', 'docker']
      else [] }}
 
@@ -79,8 +136,7 @@ monitoring_server_project_entries:
         mount: /etc/prometheus
         files: "{{ (monitoring_server_render | default({})).prometheus_files | default({}) }}"
         on_change: reload
-    connects_to:
-      - {project: monitoring-alertmanager, port: 9093}
+    connects_to: "{{ monitoring_server_connects_to['monitoring-prometheus'] | default([]) }}"
     host_services: "{{ (monitoring_server_render | default({})).prometheus_host_services | default([]) }}"
     admin_ports: [9090]
     egress_ports: "{{ (monitoring_server_render | default({})).prometheus_egress | default([]) }}"
@@ -110,9 +166,7 @@ monitoring_server_project_entries:
         mount: /etc/grafana/provisioning
         files: "{{ (monitoring_server_render | default({})).grafana_files | default({}) }}"
         on_change: restart
-    connects_to:
-      - {project: monitoring-prometheus, port: 9090}
-      - {project: monitoring-alertmanager, port: 9093}
+    connects_to: "{{ monitoring_server_connects_to['monitoring-grafana'] | default([]) }}"
     admin_ports: [3000]
     egress_ports: []
     egress_dns: false
@@ -148,8 +202,10 @@ projects_link_vpn: >-
 # it): [{project, port, host, consumer, address}], one per link whose
 # consumer host and this one share a VPN mode, address being the consumer
 # host's VPN address. A link to a project the consumer's own host also runs
-# stays on that host (loopback first). Empty on a Docker host, whose
-# projects cannot be linked from another (projects.remote-links-check).
+# stays on that host (loopback first). The monitoring server's links come
+# from monitoring_links, since its projects are in no host's projects list.
+# Empty on a Docker host, whose projects cannot be linked from another
+# (projects.remote-links-check).
 projects_remote_consumers: >-
   {%- set out = [] -%}
   {%- set mine = host_projects | map(attribute='name') | list -%}
@@ -167,6 +223,11 @@ projects_remote_consumers: >-
           {%- set _ = out.append({'project': lk.project, 'port': lk.port | int, 'host': h,
                                   'consumer': p.name, 'address': them.address}) -%}
         {%- endfor -%}
+      {%- endfor -%}
+      {%- for lk in monitoring_links
+            if lk.host == h and lk.to_host == inventory_hostname and lk.project in mine -%}
+        {%- set _ = out.append({'project': lk.project, 'port': lk.port | int, 'host': h,
+                                'consumer': lk.consumer, 'address': them.address}) -%}
       {%- endfor -%}
     {%- endif -%}
   {%- endfor -%}

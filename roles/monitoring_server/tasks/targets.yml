@@ -27,12 +27,6 @@
 # certificate is verified for the recorded address (tls_config.server_name).
 # =============================================================================
 
-- name: Resolve the controller-side monitoring PKI directory
-  ansible.builtin.set_fact:
-    monitoring_server_pki_dir: >-
-      {{ monitoring_pki_dir if monitoring_pki_dir is abs
-         else (playbook_dir ~ '/' ~ monitoring_pki_dir) }}
-
 # The fileglob and file lookups read the CONTROLLER's files.
 # §doc mon.targets — The scrape targets, from the exporters' records
 - name: Read the scrape-target records on the controller

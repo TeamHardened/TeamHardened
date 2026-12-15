@@ -59,11 +59,13 @@
     _projects_kept_purged: "{{ _kept | select('in', _purge) | list }}"
   vars:
     # The monitoring server's projects (monitoring_server role) are purged
-    # by its own setting, once the host no longer runs them.
+    # by its own setting, once the host no longer runs them (monitoring off,
+    # the host out of [monitoring_server], or the service moved to another
+    # host); one it still runs is not in _kept.
     _purge: >-
       {{ projects_purge_kept_data
          + (['monitoring-prometheus', 'monitoring-alertmanager', 'monitoring-grafana']
-            if (monitoring_server_data_purge_enabled | bool) and not (monitoring_server_active | bool) else []) }}
+            if monitoring_server_data_purge_enabled | bool else []) }}
     _kept: >-
       {{ _projects_kept_files.files | map(attribute='path') | map('basename')
          | map('regex_replace', '\.json$', '')

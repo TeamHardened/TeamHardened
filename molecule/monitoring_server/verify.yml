@@ -1,23 +1,30 @@
 ---
 # =============================================================================
-# molecule/monitoring_server/verify.yml — the three projects are hardened,
-# scrape both hosts, and alert end to end
+# molecule/monitoring_server/verify.yml — the monitoring projects are
+# hardened, run where they are placed, scrape every host, and alert end to end
 #
 # Assertions (see molecule/README.md for why each matters):
-#   1. projects: the three run; each container healthy, its process not
-#      root on the host, read-only root, no capabilities, no-new-privileges,
-#      seccomp, the image the projects role checked and handed over
-#   2. Prometheus: both hosts UP (self over host-loopback, the Rocky host
-#      over TLS + basic auth); its API refuses requests without the
-#      password; only Prometheus' account reaches the Rocky exporter
-#   3. Grafana: API only with the vault password, set back when Grafana's
-#      own differs; data sources healthy; dashboard provisioned
+#   1. projects: each monitoring host runs the projects of its
+#      monitoring_services and no other; each container healthy, its
+#      process not root on the host, read-only root, no capabilities,
+#      no-new-privileges, seccomp, the image the projects role checked and
+#      handed over; the alert bridge only beside Alertmanager; the shared
+#      password the one generated on the controller
+#   2. Prometheus: every host UP (self over host-loopback, the Grafana host
+#      over the stand-in VPN, the Rocky host over TLS + basic auth); its API refuses requests without the password;
+#      only Prometheus' account reaches the exporters
+#   3. Grafana, on the other host: API only with the vault password, set
+#      back when Grafana's own differs; both data sources reach their
+#      services across the hosts; dashboard provisioned
 #   4. reachability: the bridge answers Alertmanager (401 without the
-#      token) and root, never Grafana or another account; nothing is
-#      reachable from the other host
+#      token) and root, never another account; on the Grafana host only
+#      Grafana's account reaches the linked ports; nothing is reachable
+#      from the monitored host
 #   5. end to end: a failed unit on the Rocky host → alert → email (captured
 #      in the journal) + webhook posts (alert_level respected) → resolved
 #   6. the bridge's sandbox exposure score
+#   7. the placement checks refuse a second Alertmanager, a misspelt
+#      service, and services on hosts without a shared VPN
 # =============================================================================
 
 # The Rocky host's address comes from its facts.
@@ -26,18 +33,14 @@
   gather_facts: true
   tasks: []
 
-- name: Verify — monitoring server
+- name: Verify — each monitoring host runs its own services
   hosts: monitoring_server
   become: true
-  gather_facts: true
+  gather_facts: false
   vars:
-    sink: /var/lib/webhook-sink
-    services: [prometheus, alertmanager, grafana]
-    grafana: http://127.0.0.1:3000
-    prometheus: http://127.0.0.1:9090
-    grafana_password: "{{ test_grafana_password }}"
-    rocky_ip: "{{ hostvars['monhost-rockylinux10'].ansible_facts.default_ipv4.address }}"
-    rules_dir: /var/lib/project-accounts/ct-monitoring-prometheus/project-configs/prometheus/rules
+    services: "{{ monitoring_services }}"
+    others: "{{ ['prometheus', 'alertmanager', 'grafana'] | reject('in', monitoring_services) | list }}"
+    web_password: "{{ lookup('ansible.builtin.file', test_pki_dir ~ '/web_password') }}"
   tasks:
     # --- 1. Projects ------------------------------------------------------------
 
@@ -48,10 +51,49 @@
       changed_when: false
       failed_when: false
 
-    - name: Assert the three projects run
+    - name: Assert this host's projects run
       ansible.builtin.assert:
-        that: units.stdout_lines == ['active', 'active', 'active']
-        fail_msg: "{{ units.stdout_lines }}"
+        that: units.stdout_lines == services | map('regex_replace', '^.*$', 'active') | list
+        fail_msg: "{{ services }}: {{ units.stdout_lines }}"
+
+    # The bridge serves Alertmanager, so it runs on its host alone; the
+    # other host has no copy of the password either.
+    - name: List the projects placed elsewhere and the alert bridge
+      ansible.builtin.shell: |
+        for s in {{ others | join(' ') }}; do
+          echo "$s: unit $(ls /etc/systemd/system/project-monitoring-$s.service 2>/dev/null | wc -l), account $(getent passwd ct-monitoring-$s | wc -l)"
+        done
+        echo "bridge: $(systemctl is-active monitoring-alert-bridge.socket)"
+        echo "secrets: $(test -e /etc/monitoring-server/web_password && echo present || echo absent)"
+      args:
+        executable: /bin/bash
+      register: placed
+      changed_when: false
+
+    - name: Assert no project placed elsewhere runs here, and the bridge only beside Alertmanager
+      ansible.builtin.assert:
+        that:
+          - placed.stdout is not search('unit [1-9]')
+          - placed.stdout is not search('account [1-9]')
+          - "('bridge: active' in placed.stdout) == ('alertmanager' in services)"
+          - "('secrets: present' in placed.stdout) == ('alertmanager' in services)"
+        fail_msg: "{{ placed.stdout }}"
+
+    - name: Read the bridge's copy of the shared password
+      ansible.builtin.slurp:
+        src: /etc/monitoring-server/web_password
+      register: bridge_password
+      no_log: true
+      when: "'alertmanager' in services"
+
+    - name: Assert the bridge's copy is the password generated on the controller
+      ansible.builtin.assert:
+        that:
+          - web_password is match('^[0-9a-f]{64}$')
+          - (bridge_password.content | b64decode | trim) == web_password
+        quiet: true
+      no_log: true
+      when: "'alertmanager' in services"
 
     # Seen from the host: the kernel's view of each container's main
     # process, not only what the engine says it configured.
@@ -95,13 +137,19 @@
       loop_control:
         label: "{{ item.item }}"
 
+- name: Verify — Prometheus, Alertmanager and the alert bridge
+  hosts: monserver-debian13
+  become: true
+  gather_facts: false
+  vars:
+    sink: /var/lib/webhook-sink
+    prometheus: http://127.0.0.1:9090
+    web_password: "{{ lookup('ansible.builtin.file', test_pki_dir ~ '/web_password') }}"
+    rocky_ip: "{{ hostvars['monhost-rockylinux10'].ansible_facts.default_ipv4.address }}"
+    grafana_ip: "{{ hostvars['mongrafana-debian13'].ansible_facts.default_ipv4.address }}"
+    rules_dir: /var/lib/project-accounts/ct-monitoring-prometheus/project-configs/prometheus/rules
+  tasks:
     # --- 2. Prometheus ----------------------------------------------------------
-
-    - name: Read the password the three share
-      ansible.builtin.slurp:
-        src: /etc/monitoring-server/web_password
-      register: web_password_b64
-      no_log: true
 
     - name: Refuse the Prometheus API without the password
       ansible.builtin.uri:
@@ -112,37 +160,45 @@
       ansible.builtin.uri:
         url: "{{ prometheus }}/api/v1/targets?state=active"
         user: monitoring
-        password: "{{ web_password_b64.content | b64decode | trim }}"
+        password: "{{ web_password }}"
         force_basic_auth: true
         return_content: true
       register: targets
       until: >-
         targets.json is defined
-        and targets.json.data.activeTargets | length == 4
+        and targets.json.data.activeTargets | length == 5
         and targets.json.data.activeTargets | map(attribute='health') | unique == ['up']
       retries: 36
       delay: 5
 
-    - name: Assert self-scrape over host-loopback and remote TLS scrape
+    # The two monitoring hosts' exporters are in WireGuard mode (the
+    # stand-in VPN, converge.yml): plain HTTP to the VPN address, and this
+    # host's own on loopback; the Rocky host's in TLS mode.
+    - name: Assert self-scrape over host-loopback, the VPN scrape and the TLS scrape
       ansible.builtin.assert:
         that:
           - _self | length == 1
-          - _self[0].scrapeUrl == 'https://host-loopback:9100/metrics'
+          - _self[0].scrapeUrl == 'http://host-loopback:9100/metrics'
           - _remote | length == 1
           - _remote[0].scrapeUrl == 'https://' ~ rocky_ip ~ ':9100/metrics'
           - _remote[0].labels.job == 'node'
+          - _grafana_host | length == 1
+          - _grafana_host[0].scrapeUrl == 'http://' ~ grafana_ip ~ ':9100/metrics'
+          - _am | length == 1
         fail_msg: "{{ targets.json.data.activeTargets | map(attribute='scrapeUrl') | list }}"
       vars:
         _self: "{{ targets.json.data.activeTargets | selectattr('labels.instance', 'equalto', 'monserver-debian13') | list }}"
         _remote: "{{ targets.json.data.activeTargets | selectattr('labels.instance', 'equalto', 'monhost-rockylinux10') | list }}"
+        _grafana_host: "{{ targets.json.data.activeTargets | selectattr('labels.instance', 'equalto', 'mongrafana-debian13') | list }}"
+        _am: "{{ targets.json.data.activeTargets | selectattr('labels.instance', 'equalto', 'monserver-debian13:alertmanager') | list }}"
 
     # Egress filtering is on: Prometheus' account may reach the exporter
-    # port on the Rocky host, Grafana's may not (000: no answer).
-    - name: Reach the Rocky exporter as Prometheus' and Grafana's accounts
+    # port on the Rocky host, Alertmanager's may not (000: no answer).
+    - name: Reach the Rocky exporter as Prometheus' and Alertmanager's accounts
       ansible.builtin.shell: |
         c() { runuser -u "$1" -- curl -sk -o /dev/null -m 5 -w '%{http_code}' "https://{{ rocky_ip }}:9100/metrics"; }
         echo "prometheus: $(c ct-monitoring-prometheus)"
-        echo "grafana: $(c ct-monitoring-grafana)"
+        echo "alertmanager: $(c ct-monitoring-alertmanager)"
       args:
         chdir: /
       register: egress
@@ -152,109 +208,12 @@
       ansible.builtin.assert:
         that:
           - "'prometheus: 401' in egress.stdout"
-          - "'grafana: 000' in egress.stdout"
+          - "'alertmanager: 000' in egress.stdout"
         fail_msg: "{{ egress.stdout }}"
-
-    # --- 3. Grafana ------------------------------------------------------------------
-
-    - name: Refuse anonymous Grafana API access
-      ansible.builtin.uri:
-        url: "{{ grafana }}/api/search"
-        status_code: 401
-
-    - name: Refuse a wrong Grafana password
-      ansible.builtin.uri:
-        url: "{{ grafana }}/api/user"
-        user: admin
-        password: not-the-password
-        force_basic_auth: true
-        status_code: 401
-
-    - name: Accept the vault Grafana password
-      ansible.builtin.uri:
-        url: "{{ grafana }}/api/user"
-        user: admin
-        password: "{{ grafana_password }}"
-        force_basic_auth: true
-
-    # As when the vault's password changes after Grafana's first start: the
-    # two differ, and the next run sets Grafana's back to the vault's.
-    # Grafana locks an account for 5 minutes after 5 failed logins: this
-    # play makes 3, so a second verify within 5 minutes can fail here.
-    - name: Give Grafana's admin another password
-      ansible.builtin.command:
-        argv:
-          - /usr/local/sbin/projectctl
-          - exec
-          - monitoring-grafana
-          - grafana
-          - grafana
-          - cli
-          - --homepath
-          - /usr/share/grafana
-          - admin
-          - reset-admin-password
-          - molecule-drifted-password
-      changed_when: true
-
-    - name: Match Grafana's admin password to the vault, as the projects role does
-      ansible.builtin.include_role:
-        name: monitoring_server
-        tasks_from: grafana_admin.yml
-      vars:
-        vault_monitoring_grafana_admin_password: "{{ grafana_password }}"
-
-    - name: Assert the vault password works again and the other does not
-      ansible.builtin.shell: |
-        c() { curl -s -o /dev/null -m 5 -w '%{http_code}' -u "admin:$1" {{ grafana }}/api/user; }
-        echo "vault: $(c '{{ grafana_password }}')"
-        echo "drifted: $(c molecule-drifted-password)"
-      register: gf_reset
-      changed_when: false
-      failed_when: "gf_reset.stdout_lines != ['vault: 200', 'drifted: 401']"
-
-    # (allowOrgCreate is always true for the server admin; the setting
-    # governs ordinary users, so it is not checked here.)
-    - name: Check that sign-up, anonymous access and plugin installs are disabled
-      ansible.builtin.uri:
-        url: "{{ grafana }}/api/frontend/settings"
-        user: admin
-        password: "{{ grafana_password }}"
-        force_basic_auth: true
-        return_content: true
-      register: gf_settings
-      failed_when: >-
-        not (gf_settings.json.disableUserSignUp | default(false))
-        or gf_settings.json.anonymousEnabled | default(true)
-        or gf_settings.json.pluginAdminEnabled | default(true)
-
-    - name: Check the Prometheus data source is healthy
-      ansible.builtin.uri:
-        url: "{{ grafana }}/api/datasources/uid/monitoring-prometheus/health"
-        user: admin
-        password: "{{ grafana_password }}"
-        force_basic_auth: true
-        return_content: true
-      register: ds_health
-      failed_when: ds_health.json.status | default('') != 'OK'
-
-    - name: Check the Alertmanager data source reaches Alertmanager (with auth)
-      ansible.builtin.uri:
-        url: "{{ grafana }}/api/alertmanager/monitoring-alertmanager/api/v2/status"
-        user: admin
-        password: "{{ grafana_password }}"
-        force_basic_auth: true
-
-    - name: Check the starter dashboard is provisioned
-      ansible.builtin.uri:
-        url: "{{ grafana }}/api/dashboards/uid/monitoring-node-overview"
-        user: admin
-        password: "{{ grafana_password }}"
-        force_basic_auth: true
 
     # --- 4. Reachability -----------------------------------------------------------
 
-    # Alertmanager reaches the bridge (401: no token sent); Grafana's
+    # Alertmanager reaches the bridge (401: no token sent); Prometheus'
     # container has host-loopback too, but the firewall refuses its account;
     # on the host only root gets through (the control), never another account.
     - name: Try the alert bridge from the containers and the host
@@ -263,7 +222,7 @@
                 wget -q -O- -T 5 --post-data '{}' http://host-loopback:9095/alert 2>&1 | tail -n 1; }
         c() { runuser -u "$1" -- curl -s -o /dev/null -m 5 -w '%{http_code}' -d '{}' http://127.0.0.1:9095/alert; }
         echo "alertmanager: $(w alertmanager)"
-        echo "grafana: $(w grafana)"
+        echo "prometheus: $(w prometheus)"
         echo "root: $(curl -s -o /dev/null -m 5 -w '%{http_code}' -d '{}' http://127.0.0.1:9095/alert)"
         echo "nobody: $(c nobody)"
         echo "prometheus-account: $(c ct-monitoring-prometheus)"
@@ -277,7 +236,7 @@
       ansible.builtin.assert:
         that:
           - "bridge.stdout is search('alertmanager: .*401')"
-          - "bridge.stdout is not search('grafana: .*401')"
+          - "bridge.stdout is not search('prometheus: .*401')"
           - "'root: 401' in bridge.stdout"
           - "'nobody: 000' in bridge.stdout"
           - "'prometheus-account: 000' in bridge.stdout"
@@ -412,15 +371,224 @@
       ansible.builtin.command: /usr/local/sbin/projectctl signal monitoring-prometheus prometheus HUP
       changed_when: true
 
-- name: Verify — the monitoring server is not reachable from another host
+- name: Verify — Grafana, on its own host
+  hosts: mongrafana-debian13
+  become: true
+  gather_facts: false
+  vars:
+    grafana: http://127.0.0.1:3000
+    grafana_password: "{{ test_grafana_password }}"
+    monserver_ip: "{{ hostvars['monserver-debian13'].ansible_facts.default_ipv4.address }}"
+  tasks:
+    # --- 3. Grafana ------------------------------------------------------------------
+
+    - name: Refuse anonymous Grafana API access
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/search"
+        status_code: 401
+
+    - name: Refuse a wrong Grafana password
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/user"
+        user: admin
+        password: not-the-password
+        force_basic_auth: true
+        status_code: 401
+
+    - name: Accept the vault Grafana password
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/user"
+        user: admin
+        password: "{{ grafana_password }}"
+        force_basic_auth: true
+
+    # As when the vault's password changes after Grafana's first start: the
+    # two differ, and the next run sets Grafana's back to the vault's.
+    # Grafana locks an account for 5 minutes after 5 failed logins: this
+    # play makes 3, so a second verify within 5 minutes can fail here.
+    - name: Give Grafana's admin another password
+      ansible.builtin.command:
+        argv:
+          - /usr/local/sbin/projectctl
+          - exec
+          - monitoring-grafana
+          - grafana
+          - grafana
+          - cli
+          - --homepath
+          - /usr/share/grafana
+          - admin
+          - reset-admin-password
+          - molecule-drifted-password
+      changed_when: true
+
+    - name: Match Grafana's admin password to the vault, as the projects role does
+      ansible.builtin.include_role:
+        name: monitoring_server
+        tasks_from: grafana_admin.yml
+      vars:
+        vault_monitoring_grafana_admin_password: "{{ grafana_password }}"
+
+    - name: Assert the vault password works again and the other does not
+      ansible.builtin.shell: |
+        c() { curl -s -o /dev/null -m 5 -w '%{http_code}' -u "admin:$1" {{ grafana }}/api/user; }
+        echo "vault: $(c '{{ grafana_password }}')"
+        echo "drifted: $(c molecule-drifted-password)"
+      register: gf_reset
+      changed_when: false
+      failed_when: "gf_reset.stdout_lines != ['vault: 200', 'drifted: 401']"
+
+    # (allowOrgCreate is always true for the server admin; the setting
+    # governs ordinary users, so it is not checked here.)
+    - name: Check that sign-up, anonymous access and plugin installs are disabled
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/frontend/settings"
+        user: admin
+        password: "{{ grafana_password }}"
+        force_basic_auth: true
+        return_content: true
+      register: gf_settings
+      failed_when: >-
+        not (gf_settings.json.disableUserSignUp | default(false))
+        or gf_settings.json.anonymousEnabled | default(true)
+        or gf_settings.json.pluginAdminEnabled | default(true)
+
+    # Both data sources reach the other host: the links cross "the VPN"
+    # (links to another host, roles/projects/README.md).
+    - name: Check the Prometheus data source is healthy
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/datasources/uid/monitoring-prometheus/health"
+        user: admin
+        password: "{{ grafana_password }}"
+        force_basic_auth: true
+        return_content: true
+      register: ds_health
+      failed_when: ds_health.json.status | default('') != 'OK'
+
+    - name: Check the Alertmanager data source reaches Alertmanager (with auth)
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/alertmanager/monitoring-alertmanager/api/v2/status"
+        user: admin
+        password: "{{ grafana_password }}"
+        force_basic_auth: true
+
+    - name: Check the starter dashboard is provisioned
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/dashboards/uid/monitoring-node-overview"
+        user: admin
+        password: "{{ grafana_password }}"
+        force_basic_auth: true
+
+    # Only Grafana's account may reach the ports it links to on the other
+    # host: egress filtering lets that account alone send there.
+    - name: Try the linked ports on the other host as Grafana's account and another
+      ansible.builtin.shell: |
+        c() { runuser -u "$1" -- curl -s -o /dev/null -m 5 -w '%{http_code}' "http://{{ monserver_ip }}:$2/"; }
+        echo "grafana-9090: $(c ct-monitoring-grafana 9090)"
+        echo "grafana-9093: $(c ct-monitoring-grafana 9093)"
+        echo "nobody-9090: $(c nobody 9090)"
+      args:
+        chdir: /
+      register: linked
+      changed_when: false
+
+    - name: Assert only Grafana's account reaches them (401 without the shared password)
+      ansible.builtin.assert:
+        that:
+          - "'grafana-9090: 401' in linked.stdout"
+          - "'grafana-9093: 401' in linked.stdout"
+          - "'nobody-9090: 000' in linked.stdout"
+        fail_msg: "{{ linked.stdout }}"
+
+- name: Verify — the monitoring services are not reachable from another host
   hosts: monhost-rockylinux10
   become: true
   gather_facts: false
   tasks:
+    # Prometheus and Alertmanager listen on the VPN address too, for
+    # Grafana, but the firewall admits only the Grafana host there.
     - name: Try Grafana, Prometheus, Alertmanager and the alert bridge from the Rocky host
       ansible.builtin.command:
-        argv: [curl, -s, -o, /dev/null, --max-time, "5", "http://{{ hostvars['monserver-debian13'].ansible_facts.default_ipv4.address }}:{{ item }}/"]
-      loop: [3000, 9090, 9093, 9095]
+        argv: [curl, -s, -o, /dev/null, --max-time, "5", "http://{{ hostvars[item.0].ansible_facts.default_ipv4.address }}:{{ item.1 }}/"]
+      loop: "{{ ['monserver-debian13', 'mongrafana-debian13'] | product([3000, 9090, 9093, 9095]) | list }}"
       register: remote
       changed_when: false
       failed_when: remote.rc == 0
+
+# --- 7. Placement checks ----------------------------------------------------------
+# The role's checks with a placement given as parameters (they outrank the
+# derived one), each of which must refuse.
+- name: Verify — the placement checks refuse what cannot work
+  hosts: monserver-debian13
+  become: true
+  gather_facts: false
+  vars:
+    _base: &placement_base
+      # The verify plays do not set it: without it the derived placement
+      # is empty, and the count check would refuse every case first.
+      monitoring_enabled: true
+      container_platform: podman
+      vault_monitoring_grafana_admin_password: "{{ test_grafana_password }}"
+  tasks:
+    - name: Refuse two Alertmanagers
+      block:
+        - name: Validate a placement with an Alertmanager on both hosts
+          ansible.builtin.include_role:
+            name: monitoring_server
+            tasks_from: validate.yml
+          vars:
+            <<: *placement_base
+            monitoring_placement:
+              prometheus: [monserver-debian13]
+              alertmanager: [monserver-debian13, mongrafana-debian13]
+              grafana: [mongrafana-debian13]
+            monitoring_links: []
+        - name: Fail, the second Alertmanager was accepted
+          ansible.builtin.set_fact:
+            refused_two_alertmanagers: false
+      rescue:
+        - name: Note the refusal
+          ansible.builtin.set_fact:
+            refused_two_alertmanagers: "{{ ansible_failed_result.msg is search('exactly one Alertmanager') }}"
+
+    - name: Refuse a misspelt service
+      block:
+        - name: Validate a host's monitoring_services with a misspelt name
+          ansible.builtin.include_role:
+            name: monitoring_server
+            tasks_from: validate.yml
+          vars:
+            <<: *placement_base
+            monitoring_services: [prometheus, alertmanagr]
+        - name: Fail, the misspelt service was accepted
+          ansible.builtin.set_fact:
+            refused_misspelt: false
+      rescue:
+        - name: Note the refusal
+          ansible.builtin.set_fact:
+            refused_misspelt: "{{ ansible_failed_result.msg is search('alertmanagr') }}"
+
+    - name: Refuse services on two hosts without a shared VPN
+      block:
+        - name: Validate the placement as if the hosts had no VPN
+          ansible.builtin.include_role:
+            name: monitoring_server
+            tasks_from: validate.yml
+          vars:
+            <<: *placement_base
+            projects_link_vpn: {}
+        - name: Fail, the link without a VPN was accepted
+          ansible.builtin.set_fact:
+            refused_no_vpn: false
+      rescue:
+        - name: Note the refusal
+          ansible.builtin.set_fact:
+            # A loop's failure: each item's message is in its results.
+            refused_no_vpn: "{{ ansible_failed_result | to_json is search('works over a VPN only') }}"
+
+    - name: Assert each placement was refused, with its reason
+      ansible.builtin.assert:
+        that:
+          - refused_two_alertmanagers | bool
+          - refused_misspelt | bool
+          - refused_no_vpn | bool

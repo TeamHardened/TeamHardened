@@ -98,13 +98,21 @@ resource_estimates:
     enabled: "{{ gui_enabled | bool }}"
     memory_mb: 300
     disk_mb: 1000
-  - name: the monitoring server (Prometheus, Alertmanager, Grafana)
+  # The monitoring server's services, on the hosts that run each
+  # (monitoring_services).
+  - name: Prometheus (monitoring_services)
     # Plus 2-3 GB of metrics per 10 hosts kept 30 days.
-    enabled: >-
-      {{ (monitoring_enabled | bool)
-         and inventory_hostname in (groups['monitoring_server'] | default([])) }}
-    memory_mb: 1500
-    disk_mb: 5000
+    enabled: "{{ (monitoring_server_active | bool) and 'prometheus' in monitoring_services }}"
+    memory_mb: 1000
+    disk_mb: 4000
+  - name: Alertmanager (monitoring_services)
+    enabled: "{{ (monitoring_server_active | bool) and 'alertmanager' in monitoring_services }}"
+    memory_mb: 100
+    disk_mb: 200
+  - name: Grafana (monitoring_services)
+    enabled: "{{ (monitoring_server_active | bool) and 'grafana' in monitoring_services }}"
+    memory_mb: 400
+    disk_mb: 800
 
 # What a project needs when its projects entry gives no memory_mb or
 # disk_mb: the playbook's own samples by their repo, anything else by

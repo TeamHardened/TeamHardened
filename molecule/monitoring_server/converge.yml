@@ -1,7 +1,7 @@
 ---
 # =============================================================================
-# molecule/monitoring_server/converge.yml — a monitoring server and a
-# monitored host, in playbook order
+# molecule/monitoring_server/converge.yml — the monitoring services on two
+# hosts and a monitored host, in playbook order
 #
 # The real defaults (roles/common and each role's own) are loaded; only what the test needs is
 # overridden (as role parameters, which take precedence over the defaults):
@@ -13,6 +13,14 @@
 #   firewall_egress_enabled — ON for the monitoring server: Prometheus can
 #       reach the Rocky exporter only through its account's egress rule
 #   admin_users — one superuser, for the admin ports' guard
+#   wireguard_enabled, wireguard_ip — on the two monitoring hosts, as facts
+#       (each container's own address), so their links cross "the VPN"
+#       (projects_link_vpn reads them through hostvars, as in
+#       molecule/projects_podman). The facts outrank the play's
+#       wireguard_enabled: false, so their exporters run in WireGuard mode
+#       (plain HTTP on that address, and on 127.0.0.1 for the local
+#       Prometheus); no wireguard role runs, so there is no tunnel. The
+#       Rocky host's exporter stays in TLS mode.
 #   short Prometheus/Alertmanager intervals, so verify.yml does not wait
 #       minutes for an alert
 # Roles that only the monitoring server needs carry a `when:`; the
@@ -79,6 +87,12 @@
     - name: Use each container's own IP as its scrape address
       ansible.builtin.set_fact:
         monitoring_scrape_address: "{{ ansible_facts.default_ipv4.address }}"
+
+    - name: Give the monitoring hosts a stand-in VPN address
+      ansible.builtin.set_fact:
+        wireguard_enabled: true
+        wireguard_ip: "{{ ansible_facts.default_ipv4.address }}"
+      when: "'monitoring_server' in group_names"
 
     # The base role's alert helper, as in the playbook (the rest of the base
     # role would change the kernel shared with the test machine): the alert

@@ -34,8 +34,9 @@ alerting:
   alertmanagers:
     - static_configs:
         - targets: ["monitoring-alertmanager:9093"]
-      # Alertmanager's API requires the password the three share, and the
-      # project's name leads to its port on this host's loopback (a link).
+      # Alertmanager's API requires the password the services share, and
+      # the project's name leads to its port (a link): on this host's
+      # loopback, or over the VPN when another host runs Alertmanager.
       basic_auth:
         username: {{ monitoring_server_web_user }}
         password_file: /run/secrets/web_password
@@ -57,7 +58,7 @@ scrape_configs:
     static_configs:
       - targets: ["monitoring-alertmanager:9093"]
         labels:
-          instance: {{ (inventory_hostname ~ ':alertmanager') | to_json }}
+          instance: {{ ((monitoring_placement.alertmanager | first) ~ ':alertmanager') | to_json }}
     basic_auth:
       username: {{ monitoring_server_web_user }}
       password_file: /run/secrets/web_password

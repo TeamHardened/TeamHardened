@@ -467,7 +467,7 @@ To take a project off for a while and keep its data, set `keep_data_on_removal: 
 projects_purge_kept_data: [chat]
 ```
 
-Kept data belongs to its engine: a project added back after `container_platform` changed is refused, since it would start on empty volumes ([the check](tasks/validate.yml#L402 "§doc projects.keep-data-check")).
+Kept data belongs to its engine: a project added back after `container_platform` changed is refused, since it would start on empty volumes ([the check](tasks/validate.yml#L406 "§doc projects.keep-data-check")).
 
 ### Changing a host's engine
 

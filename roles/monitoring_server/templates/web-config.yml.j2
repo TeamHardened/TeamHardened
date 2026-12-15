@@ -7,9 +7,10 @@
 # on 127.0.0.1 are open to the admins, and an admin's mistake or a stolen
 # admin session should not be enough to read every host's metrics or, on
 # Alertmanager, to SILENCE alerts before doing something noisy. The password
-# is generated on this host ({{ monitoring_server_secrets_dir }}/web_password, root only);
-# each project gets its own copy as the web_password secret. Only its bcrypt
-# hash is here, salted from the host name so the file is the same each run.
+# is generated once on the controller, for every host of the deployment that
+# runs a monitoring service; each project gets its own copy as the
+# web_password secret. Only its bcrypt hash is here, salted from the host
+# name so the file is the same each run.
 basic_auth_users:
   {{ monitoring_server_web_user }}: "{{ monitoring_server_web_password
       | password_hash('bcrypt', salt=((inventory_hostname ~ ':monitoring-web') | hash('sha256'))[:21] ~ 'e', rounds=10) }}"

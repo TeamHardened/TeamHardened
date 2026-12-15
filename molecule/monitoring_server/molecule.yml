@@ -3,14 +3,19 @@
 # molecule/monitoring_server/molecule.yml — Prometheus, Alertmanager, Grafana
 # and the alert bridge (monitoring_server role)
 #
-# Two hosts:
-#   monserver-debian13    [monitoring_server], container_platform podman:
-#                         users, firewall (egress filtering ON, so
-#                         Prometheus reaches the Rocky exporter only
-#                         through its account's egress rule), logging,
+# Three hosts, the monitoring services spread over two of them
+# (monitoring_services), linked over a stand-in VPN (converge.yml):
+#   monserver-debian13    [monitoring_server], Prometheus and Alertmanager,
+#                         container_platform podman: users, firewall (egress
+#                         filtering ON, so Prometheus reaches the exporters
+#                         only through its account's egress rule), logging,
 #                         webhook (two targets on a local sink),
-#                         monitoring_exporter (TLS), monitoring_server and
-#                         projects, which runs its three projects
+#                         monitoring_exporter (TLS), monitoring_server with
+#                         the alert bridge, and projects, which runs the two;
+#                         its exporter in WireGuard mode on the stand-in VPN
+#   mongrafana-debian13   [monitoring_server], Grafana alone, which reads
+#                         the other two across the hosts: the same roles,
+#                         no alert bridge
 #   monhost-rockylinux10  a monitored host: users, firewall + monitoring_exporter
 #                         (TLS + basic auth); monitoring_server runs its
 #                         no-op removal path here
@@ -18,18 +23,21 @@
 # Sequence:
 #   converge     — the roles above in playbook order, then the prune step
 #   idempotence  — a second converge must report no changes
-#   verify       — the three projects run, each container non-root,
-#                  read-only, without capabilities; both hosts UP in
-#                  Prometheus (self over host-loopback, remote over TLS
-#                  with auth); Grafana only with the vault password, set
-#                  back when Grafana's differs; the loopback ports
+#   verify       — each host runs its own projects and no others, each
+#                  container non-root, read-only, without capabilities;
+#                  every host UP in Prometheus (self over host-loopback,
+#                  the others over TLS with auth); Grafana only with the
+#                  vault password, set back when Grafana's differs, and its
+#                  data sources reach the other host; the loopback ports
 #                  and the bridge admit only whom they should; a real
 #                  failed unit on the Rocky host raises an alert that
 #                  arrives as an email and as webhook posts (alert_level
-#                  respected), and its resolution too; sandbox score
-#   side_effect  — monitoring_enabled: false on the server: projects,
-#                  bridge, its account and the password gone, the
-#                  projects' data kept
+#                  respected), and its resolution too; sandbox score; the
+#                  placement checks refuse a second Alertmanager, a
+#                  misspelt service and hosts that share no VPN
+#   side_effect  — monitoring_enabled: false on both monitoring hosts:
+#                  projects, bridge, its account and the password gone,
+#                  the projects' data kept on the host that ran each
 #
 # privileged: true + a private cgroup namespace let systemd run as PID 1
 # (the recipe from molecule/ssh/molecule.yml). The accounts' image stores
@@ -72,6 +80,24 @@ platforms:
     volumes:
       - /var/lib/project-accounts
 
+  - name: mongrafana-debian13
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    keep_volumes: false
+    privileged: true
+    groups:
+      - monitoring_server
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling (see monserver-debian13).
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
+    volumes:
+      - /var/lib/project-accounts
+
   - name: monhost-rockylinux10
     image: "geerlingguy/docker-rockylinux10-ansible:latest"
     pre_build_image: true
@@ -101,9 +127,15 @@ provisioner:
         test_pki_dir: "${MOLECULE_EPHEMERAL_DIRECTORY}/monitoring-pki"
         test_scrape_password: "molecule-scrape-password-not-real"
         test_grafana_password: "molecule-grafana-password-not-real"
+    # monitoring_services in the inventory, as a deployment sets it: every
+    # host reads the others' through hostvars.
     host_vars:
       monserver-debian13:
         ansible_python_interpreter: /usr/bin/python3
+        monitoring_services: [prometheus, alertmanager]
+      mongrafana-debian13:
+        ansible_python_interpreter: /usr/bin/python3
+        monitoring_services: [grafana]
       monhost-rockylinux10:
         ansible_python_interpreter: /usr/bin/python3
   env:

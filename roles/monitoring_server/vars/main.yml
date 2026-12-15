@@ -9,10 +9,9 @@
 # ci/image-digests.lock; the projects role runs them.
 # =============================================================================
 
-# Where the password the three projects share is generated, root only. It
-# never leaves this host: the projects role writes each project's copy
-# (secrets from the deployment), and the alert bridge checks it as
-# Alertmanager's token.
+# Where the alert bridge's host keeps its copy of the password the
+# monitoring services share (generated on the controller, tasks/password.yml),
+# root only: the bridge checks it as Alertmanager's token.
 monitoring_server_secrets_dir: /etc/monitoring-server
 
 # User name for the projects' internal basic auth (Prometheus and

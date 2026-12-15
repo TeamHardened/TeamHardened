@@ -1,6 +1,6 @@
 ---
 # =============================================================================
-# tasks/render.yml — the password the three share, and their configuration
+# tasks/render.yml — the configuration of this host's monitoring projects
 #
 # Nothing here is written into the projects: this role renders the files
 # and the projects role (which runs next) writes them into each project's
@@ -10,58 +10,19 @@
 # never reaches the running Prometheus.
 # =============================================================================
 
-# §doc mon.secrets — The password the three share
-# One password, generated on this host and never in the vault: basic auth
-# for Prometheus' and Alertmanager's web interfaces and APIs (every local
-# account can connect to 127.0.0.1, where the firewall still refuses all
-# but the linked projects, the admins and root), and the token Alertmanager
-# presents to the alert bridge. The projects role gives each project its
-# own copy (secrets from the deployment, by this variable's name). Delete
-# the file and re-run to change it.
-- name: Create the monitoring server's secrets directory
-  ansible.builtin.file:
-    path: "{{ monitoring_server_secrets_dir }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0700"
-
-# 32 random bytes as hex: no characters that need quoting in a URL or YAML.
-- name: Generate the password the three projects share (once)
-  ansible.builtin.shell: |
-    set -eu
-    umask 077
-    openssl rand -hex 32 > {{ (monitoring_server_secrets_dir ~ '/web_password') | quote }}
-  args:
-    creates: "{{ monitoring_server_secrets_dir }}/web_password"
-
-- name: Read the password the three projects share
-  ansible.builtin.slurp:
-    src: "{{ monitoring_server_secrets_dir }}/web_password"
-  register: _monitoring_server_web_password
-  no_log: true
-  # Not there yet in a dry run of a first deployment.
-  failed_when: false
-
-- name: Remember the password for the projects role
-  ansible.builtin.set_fact:
-    monitoring_server_web_password: >-
-      {{ (_monitoring_server_web_password.content | default('') | b64decode | trim) or 'not-generated-in-check-mode' }}
-    # Prometheus' scrape_password secret, where no exporter is scraped over
-    # TLS: the sample's Compose file names it, so it has a file anyway.
-    monitoring_server_no_scrape_password: "none: no exporter is scraped over TLS"
-  no_log: true
-
 # §doc mon.validated — Every file checked before it is used
 # The files of each service, and the check the projects role runs on each in
 # that service's image. The web configuration holds the password's bcrypt
 # hash, with a salt from the host name so the file is the same on every run.
-- name: Render the three projects' configuration
+# Each host renders the files of the services it runs (monitoring_services):
+# Prometheus' need the scrape targets, which only a Prometheus host reads.
+- name: Render the configuration of this host's monitoring projects
   ansible.builtin.set_fact:
     monitoring_server_render:
       tls: "{{ _tls }}"
       prometheus_files: >-
-        {{ {'prometheus.yml': {'content': lookup('ansible.builtin.template', 'prometheus.yml.j2'),
+        {{ {} if 'prometheus' not in monitoring_services else
+           {'prometheus.yml': {'content': lookup('ansible.builtin.template', 'prometheus.yml.j2'),
                                'check': ['/bin/promtool', 'check', 'config', '--syntax-only', '/check/file']},
             'rules/node.yml': {'content': lookup('ansible.builtin.template', 'rules/node.yml.j2'),
                                'check': ['/bin/promtool', 'check', 'rules', '/check/file']},
@@ -76,7 +37,7 @@
                      if _tls else {}) }}
       prometheus_host_services: >-
         {%- set out = [] -%}
-        {%- for t in monitoring_server_targets if t.self -%}
+        {%- for t in _targets if t.self -%}
           {%- set _ = out.append({'port': t.port | int, 'name': 'node_exporter'}) -%}
         {%- endfor -%}
         {{ out }}
@@ -85,7 +46,7 @@
       # gets the port at any address: the firewall takes addresses only.
       prometheus_egress: >-
         {%- set out = [] -%}
-        {%- for t in monitoring_server_targets if not t.self -%}
+        {%- for t in _targets if not t.self -%}
           {%- set ip = t.address is match('^[0-9]{1,3}([.][0-9]{1,3}){3}$') or t.address is match('^[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*$') -%}
           {%- set _ = out.append({'port': t.port | int, 'proto': 'tcp', 'dest': t.address if ip else 'any',
                                   'comment': 'node_exporter on ' ~ t.host}) -%}
@@ -106,5 +67,6 @@
           content: "{{ lookup('ansible.builtin.file', _sample ~ '/grafana/config/dashboards/node-overview.json') }}"
   vars:
     _sample: "{{ role_path }}/../../samples/monitoring"
-    _tls: "{{ monitoring_server_targets | selectattr('tls') | list | length > 0 }}"
+    _targets: "{{ monitoring_server_targets | default([]) }}"
+    _tls: "{{ _targets | selectattr('tls') | list | length > 0 }}"
     _web_config: "{{ lookup('ansible.builtin.template', 'web-config.yml.j2') }}"

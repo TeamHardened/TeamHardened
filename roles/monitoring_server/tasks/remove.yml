@@ -2,22 +2,23 @@
 # =============================================================================
 # tasks/remove.yml — take the monitoring server off a host
 #
-# Runs when monitoring_enabled is false or the host is not (any more) in the
-# [monitoring_server] inventory group. On a host that never ran it every
-# task is a no-op.
+# Runs when monitoring_enabled is false, the host is not (any more) in the
+# [monitoring_server] inventory group, or its monitoring_services no longer
+# include Alertmanager, which the bridge serves. On a host that never ran it
+# every task is a no-op.
 #
 # WHY: a monitoring server nobody maintains keeps the scrape password, a
 # map of the fleet and an outdated Grafana on the host. Switching it off
 # must stop and remove it for real.
 #
-# The three projects are no longer in host_projects, so the projects role
-# removes them on the same run (their services, checkouts and firewall
-# rules). Their accounts' homes, with the metrics history, Grafana's
-# database and Alertmanager's silences, are KEPT (keep_data_on_removal)
-# unless monitoring_server_data_purge_enabled is true.
+# The projects this host no longer runs are not in host_projects, so the
+# projects role removes them on the same run (their services, checkouts and
+# firewall rules). Their accounts' homes, with the metrics history,
+# Grafana's database and Alertmanager's silences, are KEPT
+# (keep_data_on_removal) unless monitoring_server_data_purge_enabled is true.
 #
-# Removed here: the alert bridge (units, scripts, outbox, account) and the
-# password the three shared.
+# Removed here: the alert bridge (units, scripts, outbox, account) and its
+# copy of the password the services share.
 # =============================================================================
 
 - name: Stop and disable the alert bridge

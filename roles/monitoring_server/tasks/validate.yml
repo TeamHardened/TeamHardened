@@ -13,8 +13,9 @@
       - container_platform in ['podman', 'docker']
     fail_msg: >-
       {{ inventory_hostname }} is in the [monitoring_server] inventory group
-      and monitoring_enabled is true, so it runs Prometheus, Alertmanager
-      and Grafana as rootless projects — but container_platform is
+      and monitoring_enabled is true, so it runs its monitoring services
+      ({{ monitoring_services | join(', ') }}) as rootless projects — but
+      container_platform is
       "{{ container_platform }}". Set container_platform: podman (or docker) for this host
       (e.g. in host_vars/{{ inventory_hostname }}.yml or
       group_vars/monitoring_server/), or move the monitoring server role to
@@ -45,3 +46,79 @@
       127.0.0.1) and the exporter's {{ monitoring_exporter_port }}
       (got {{ monitoring_alert_bridge_port | to_json }}).
     quiet: true
+
+# §doc mon.placement-check — Where the services run, checked
+# Every host of [monitoring_server] checks the whole placement, so a
+# mistake fails on whichever monitoring host the run reaches first. This
+# host's own list first: a misspelt service would otherwise run nowhere
+# without a word.
+- name: Validate this host's monitoring_services
+  ansible.builtin.assert:
+    that:
+      - monitoring_services is sequence and monitoring_services is not string and monitoring_services is not mapping
+      - monitoring_services | length > 0
+      - monitoring_services | reject('in', monitoring_services_all) | list | length == 0
+      - monitoring_services | unique | length == monitoring_services | length
+    fail_msg: >-
+      monitoring_services of {{ inventory_hostname }} is a list of the
+      monitoring services this host runs, each once, from
+      {{ monitoring_services_all | join(', ') }} (got
+      {{ monitoring_services | to_json }}). A host that should run none of
+      them leaves the [monitoring_server] group.
+    quiet: true
+
+# One Alertmanager: two that do not form a cluster (which needs a gossip
+# port between them, not set up here) would each send every alert, so
+# every email would come twice, and a silence set on one would not hold on
+# the other. One Grafana: each keeps its own database (users, dashboards,
+# preferences), so two would drift apart. Prometheus may run on several
+# hosts (a redundant pair scraping the same exporters); each sends its
+# alerts to the one Alertmanager, which merges the duplicates.
+- name: Require one Alertmanager, at most one Grafana and at least one Prometheus
+  ansible.builtin.assert:
+    that:
+      - monitoring_placement.prometheus | length >= 1
+      - monitoring_placement.alertmanager | length == 1
+      - monitoring_placement.grafana | length <= 1
+    fail_msg: >-
+      The hosts of [monitoring_server] must run, between them, at least one
+      Prometheus, exactly one Alertmanager and at most one Grafana (each
+      host's monitoring_services; a host without it runs all three). Now:
+      Prometheus on {{ monitoring_placement.prometheus | join(', ') or 'no host' }};
+      Alertmanager on {{ monitoring_placement.alertmanager | join(', ') or 'no host' }};
+      Grafana on {{ monitoring_placement.grafana | join(', ') or 'no host' }}.
+      See roles/monitoring_server/README.md .
+    quiet: true
+
+# Services on different hosts reach each other over the VPN (links to
+# another host, roles/projects/README.md), never across the internet: the
+# shared password and every metric would travel in plain text. Checked for
+# the links this host takes part in, at either end; the projects role checks
+# the same again for each project.
+- name: Require a shared VPN between monitoring hosts that link to each other
+  ansible.builtin.assert:
+    that:
+      - item.host in projects_link_vpn
+      - item.to_host in projects_link_vpn
+      - projects_link_vpn[item.host].mode | default('') == projects_link_vpn[item.to_host].mode | default('')
+      - hostvars[item.to_host].container_platform | default('podman') == 'podman'
+    fail_msg: >-
+      {{ item.consumer }} on {{ item.host }} reaches {{ item.project }} on
+      {{ item.to_host }}, another host, which works over a VPN only: both
+      need wireguard_enabled with a wireguard_ip, or both tailscale_enabled
+      (enrolled, and in this run), and {{ item.to_host }} must run Podman
+      (container_platform: podman), whose projects can publish a port on the
+      VPN address. Found: {{ projects_link_vpn[item.host].mode | default('no VPN') }}
+      on {{ item.host }}, {{ projects_link_vpn[item.to_host].mode | default('no VPN') }}
+      on {{ item.to_host }}, {{ hostvars[item.to_host].container_platform | default('podman') }}
+      on {{ item.to_host }}. Or run these services on one host
+      (monitoring_services).
+    quiet: true
+  loop: >-
+    {%- set out = [] -%}
+    {%- for lk in monitoring_links if lk.host != lk.to_host and inventory_hostname in [lk.host, lk.to_host] -%}
+      {%- set _ = out.append(lk) -%}
+    {%- endfor -%}
+    {{ out }}
+  loop_control:
+    label: "{{ item.consumer }} on {{ item.host }} → {{ item.project }} on {{ item.to_host }}"

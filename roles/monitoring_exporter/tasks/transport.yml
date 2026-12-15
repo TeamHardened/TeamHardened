@@ -13,10 +13,13 @@
 # wins when both VPNs are on — the same order as the _vpn_ip pre_task in
 # playbook.yml .
 #
-# Allowed sources: the monitoring server's address as THIS host sees it —
-# its VPN address in a VPN mode, otherwise its inventory address. Derived
-# from the inventory group `monitoring_server`; monitoring_allowed_sources
-# (defaults/main.yml) overrides the derivation for NAT setups.
+# Allowed sources: the address of each host that runs Prometheus, as THIS
+# host sees it — its VPN address in a VPN mode, otherwise its inventory
+# address. Derived from monitoring_placement (the [monitoring_server] hosts
+# whose monitoring_services include prometheus); Alertmanager and Grafana
+# never scrape, so a host that runs only those is not admitted.
+# monitoring_allowed_sources (defaults/main.yml) overrides the derivation
+# for NAT setups.
 # =============================================================================
 
 # §doc mexp.transport — VPN or TLS, and who may scrape
@@ -25,7 +28,7 @@
     monitoring_exporter_mode: >-
       {{ 'wireguard' if (wireguard_enabled | bool)
          else ('tailscale' if (tailscale_enabled | bool) else 'tls') }}
-    monitoring_exporter_servers: "{{ groups['monitoring_server'] | default([]) }}"
+    monitoring_exporter_servers: "{{ monitoring_placement.prometheus }}"
 
 # Without a monitoring server nobody may scrape the exporter, and an exporter
 # nobody scrapes is attack surface with no benefit. Fail with instructions
@@ -35,21 +38,24 @@
     that:
       - monitoring_exporter_servers | length > 0 or monitoring_allowed_sources | length > 0
     fail_msg: >-
-      monitoring_enabled is true, but the inventory has no host in the
-      [monitoring_server] group, so there is nobody the exporter may answer.
-      Add the host that runs Prometheus to [monitoring_server] in
-      the inventory's hosts.yml (it can be any host, including this one), or set
+      monitoring_enabled is true, but no host in the inventory's
+      [monitoring_server] group runs Prometheus, so there is nobody the
+      exporter may answer. Add the host that should run it to
+      [monitoring_server] in the inventory's hosts.yml (it can be any host,
+      including this one; see monitoring_services for which services each
+      runs), or set
       monitoring_enabled: false. A monitoring server outside the inventory
       can be listed in monitoring_allowed_sources (defaults/main.yml) instead.
     quiet: true
 
-- name: Note that several monitoring servers will be allowed to scrape
+- name: Note that several Prometheus hosts will be allowed to scrape
   ansible.builtin.debug:
     msg: >-
-      The [monitoring_server] group has {{ monitoring_exporter_servers | length }}
-      hosts ({{ monitoring_exporter_servers | join(', ') }}). Each of them
+      {{ monitoring_exporter_servers | length }} hosts run Prometheus
+      ({{ monitoring_exporter_servers | join(', ') }}). Each of them
       will be allowed to scrape this exporter (e.g. a redundant Prometheus
-      pair). Remove hosts from the group if that is not intended.
+      pair). Remove prometheus from a host's monitoring_services if that is
+      not intended.
   when: monitoring_exporter_servers | length > 1
 
 # --- WireGuard ---------------------------------------------------------------
@@ -163,7 +169,7 @@
       tailnet address is read from the monitoring server's facts, so include
       it in the run (no --limit that excludes it) at least once; it is then
       remembered under {{ monitoring_exporter_pki_dir }}/targets/ .
-      {% else %}Set ansible_host of the [monitoring_server] host to its IP
+      {% else %}Set ansible_host of each host that runs Prometheus to its IP
       address in the inventory's hosts.yml (or monitoring_scrape_address in its
       host_vars). {% endif %}If the monitoring server reaches this host from a
       different address (NAT), list that address in monitoring_allowed_sources
@@ -180,7 +186,7 @@
 # every address, 127.0.0.1 included; in the VPN modes it listens on the VPN
 # address, so a monitoring server's exporter listens on 127.0.0.1 as well.
 # localhost is already allowed by the unit's IP filter.
-- name: Listen on 127.0.0.1 too for the local Prometheus (monitoring server)
+- name: Listen on 127.0.0.1 too for the local Prometheus (a Prometheus host)
   ansible.builtin.set_fact:
     monitoring_exporter_loopback_listen: >-
       {{ inventory_hostname in monitoring_exporter_servers

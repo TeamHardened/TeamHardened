@@ -2,14 +2,16 @@
 # =============================================================================
 # molecule/monitoring_server/side_effect.yml — the removal path
 #
-# Converges the monitoring server again with monitoring_enabled: false (the
-# same roles as converge.yml, then the prune step), and checks that the
-# three projects stop and their services go, the alert bridge, its account
+# Converges both monitoring hosts again with monitoring_enabled: false (the
+# same roles as converge.yml, then the prune step), and checks that each
+# host's projects stop and their services go, the alert bridge, its account
 # and the shared password are gone, and the projects' accounts are kept
-# with their data (monitoring_server_data_purge_enabled is false).
+# with their data, on the host that ran each
+# (monitoring_server_data_purge_enabled is false). A service moved to
+# another host (monitoring_services) leaves the old one the same way.
 # =============================================================================
 
-- name: Side effect — switch monitoring off on the monitoring server
+- name: Side effect — switch monitoring off on the monitoring hosts
   hosts: monitoring_server
   become: true
   vars:
@@ -71,13 +73,14 @@
   tasks:
     # bridge-units counts unit files only: monitoring-alert-mail.service.d
     # is the test's own drop-in (prepare.yml).
-    - name: List what is left of the monitoring server
+    - name: List what is left of the monitoring services
       ansible.builtin.shell: |
         a=/var/lib/project-accounts
         echo "services: $(ls /etc/systemd/system/project-monitoring-* 2>/dev/null | wc -l)"
         echo "listening: $(ss -Htln '( sport = :3000 or sport = :9090 or sport = :9093 or sport = :9095 )' | wc -l)"
         echo "accounts: $(getent passwd ct-monitoring-prometheus ct-monitoring-alertmanager ct-monitoring-grafana | wc -l)"
         echo "data: $(ls -d $a/ct-monitoring-prometheus/.local/share/containers/storage/volumes/*prometheus-data* \
+                         $a/ct-monitoring-alertmanager/.local/share/containers/storage/volumes/*alertmanager-data* \
                          $a/ct-monitoring-grafana/.local/share/containers/storage/volumes/*grafana-data* 2>/dev/null | wc -l)"
         echo "bridge-account: $(getent passwd monitoring-alert-bridge | wc -l)"
         echo "bridge-units: $(ls -d /etc/systemd/system/monitoring-alert-*.socket /etc/systemd/system/monitoring-alert-*.service /etc/systemd/system/monitoring-alert-*.path 2>/dev/null | wc -l)"
@@ -92,8 +95,8 @@
         that:
           - "'services: 0' in removal.stdout"
           - "'listening: 0' in removal.stdout"
-          - "'accounts: 3' in removal.stdout"
-          - "'data: 2' in removal.stdout"
+          - "('accounts: ' ~ (monitoring_services | length)) in removal.stdout"
+          - "('data: ' ~ (monitoring_services | length)) in removal.stdout"
           - "'bridge-account: 0' in removal.stdout"
           - "'bridge-units: 0' in removal.stdout"
           - "'secrets: absent' in removal.stdout"
