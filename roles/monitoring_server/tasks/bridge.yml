@@ -22,6 +22,17 @@
 #   monitoring-alert-mail.path/.service sends the queued mail jobs
 # =============================================================================
 
+# Where the bridge listens, and whom it admits: 127.0.0.1 beside a
+# provisioned Alertmanager; this host's VPN address, for the outside site
+# whose Alertmanager sends here (monitoring_bridge_host).
+- name: Decide where the alert bridge listens
+  ansible.builtin.set_fact:
+    monitoring_server_bridge_listen: "{{ projects_link_vpn[inventory_hostname].address if _site else '127.0.0.1' }}"
+    monitoring_server_bridge_sources: "{{ [monitoring_sites_by_name[_am].vpn_address | string] if _site else ['127.0.0.1'] }}"
+  vars:
+    _am: "{{ monitoring_placement.alertmanager | first }}"
+    _site: "{{ _am in monitoring_sites_by_name }}"
+
 # §doc mon.bridge — The alert bridge
 - name: Create the alert bridge group
   ansible.builtin.group:
@@ -114,6 +125,32 @@
     - monitoring-alert-mail.service
     - monitoring-alert-mail.path
   notify: Restart the alert bridge socket
+
+# §doc mon.bridge-site — The bridge for an Alertmanager at an outside site
+# The site's Alertmanager reaches the bridge on this host's VPN address: a
+# rule for the site's address, to that port and address alone (a VPN role
+# may trust its whole interface, which the socket's IP filter still
+# narrows to the site). Recorded for the prune step, which deletes it once
+# the site's Alertmanager goes.
+- name: Allow the outside site's Alertmanager to the alert bridge
+  community.general.ufw:
+    rule: allow
+    from_ip: "{{ item }}"
+    to_ip: "{{ monitoring_server_bridge_listen }}"
+    to_port: "{{ monitoring_alert_bridge_port | string }}"
+    proto: tcp
+    comment: Alert bridge from an outside site Alertmanager [managed]
+  loop: "{{ monitoring_server_bridge_sources if monitoring_server_bridge_listen != '127.0.0.1' else [] }}"
+
+- name: Record the alert bridge's UFW rule as managed by the playbook
+  ansible.builtin.set_fact:
+    monitoring_server_ufw_managed_rules: >-
+      {{ (monitoring_server_bridge_sources if monitoring_server_bridge_listen != '127.0.0.1' else [])
+         | map('community.general.dict_kv', 'from')
+         | map('combine', {'port': monitoring_alert_bridge_port | string, 'proto': 'tcp',
+                           'to': monitoring_server_bridge_listen,
+                           'comment': 'Alert bridge from an outside site Alertmanager [managed]'})
+         | list }}
 
 - name: Enable and start the alert bridge socket and mail outbox watcher
   ansible.builtin.systemd:

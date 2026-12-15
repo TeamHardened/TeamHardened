@@ -3,19 +3,25 @@
 # molecule/monitoring_server/molecule.yml — Prometheus, Alertmanager, Grafana
 # and the alert bridge (monitoring_server role)
 #
-# Three hosts, the monitoring services spread over two of them
-# (monitoring_services), linked over a stand-in VPN (converge.yml):
-#   monserver-debian13    [monitoring_server], Prometheus and Alertmanager,
-#                         container_platform podman: users, firewall (egress
-#                         filtering ON, so Prometheus reaches the exporters
-#                         only through its account's egress rule), logging,
-#                         webhook (two targets on a local sink),
-#                         monitoring_exporter (TLS), monitoring_server with
-#                         the alert bridge, and projects, which runs the two;
-#                         its exporter in WireGuard mode on the stand-in VPN
+# Four machines, the monitoring services spread over two hosts
+# (monitoring_services) and an outside site (monitoring_outside_sites),
+# linked over a stand-in VPN (converge.yml):
+#   monserver-debian13    [monitoring_server], Prometheus, container_platform
+#                         podman: users, firewall (egress filtering ON, so
+#                         Prometheus reaches the exporters and the site's
+#                         Alertmanager only through its account's egress
+#                         rules), logging, webhook (two targets on a local
+#                         sink), monitoring_exporter, monitoring_server with
+#                         the alert bridge (the site's alert_bridge_host, on
+#                         its VPN address), and projects, which runs
+#                         Prometheus; its exporter in WireGuard mode on the
+#                         stand-in VPN. It writes the site's bundle.
 #   mongrafana-debian13   [monitoring_server], Grafana alone, which reads
-#                         the other two across the hosts: the same roles,
-#                         no alert bridge
+#                         Prometheus and the site's Alertmanager across the
+#                         VPN: the same roles, no alert bridge
+#   monsite-debian13      [outside_sites], the outside site "home-nas": no
+#                         role runs here; Docker (as on a NAS) runs the
+#                         bundle, Alertmanager
 #   monhost-rockylinux10  a monitored host: users, firewall + monitoring_exporter
 #                         (TLS + basic auth); monitoring_server runs its
 #                         no-op removal path here
@@ -98,6 +104,26 @@ platforms:
     volumes:
       - /var/lib/project-accounts
 
+  # The outside site: Docker with its root daemon, as a NAS runs it. Its
+  # image store on a disk-backed volume, like the accounts' above.
+  - name: monsite-debian13
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    keep_volumes: false
+    privileged: true
+    groups:
+      - outside_sites
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling (see monserver-debian13).
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
+    volumes:
+      - /var/lib/docker
+
   - name: monhost-rockylinux10
     image: "geerlingguy/docker-rockylinux10-ansible:latest"
     pre_build_image: true
@@ -132,10 +158,12 @@ provisioner:
     host_vars:
       monserver-debian13:
         ansible_python_interpreter: /usr/bin/python3
-        monitoring_services: [prometheus, alertmanager]
+        monitoring_services: [prometheus]
       mongrafana-debian13:
         ansible_python_interpreter: /usr/bin/python3
         monitoring_services: [grafana]
+      monsite-debian13:
+        ansible_python_interpreter: /usr/bin/python3
       monhost-rockylinux10:
         ansible_python_interpreter: /usr/bin/python3
   env:

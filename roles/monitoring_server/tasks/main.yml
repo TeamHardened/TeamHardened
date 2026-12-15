@@ -13,8 +13,9 @@
 #   internally, like monitoring_exporter. Each host of [monitoring_server]
 #   runs the services in its monitoring_services (all three by default):
 #   - this host is NOT an active monitoring server (monitoring_enabled is
-#     false, or the host is not in [monitoring_server]), or runs no
-#     Alertmanager: remove the alert bridge (tasks/remove.yml). The
+#     false, or the host is not in [monitoring_server]), or is not the
+#     bridge's host (beside Alertmanager, or an outside site's
+#     alert_bridge_host): remove the alert bridge (tasks/remove.yml). The
 #     projects role removes the projects this host no longer runs, their
 #     data kept unless monitoring_server_data_purge_enabled.
 #   - this host IS an active monitoring server:
@@ -27,10 +28,13 @@
 #     4. Renders the configuration of the services this host runs for the
 #        projects role, which checks each file with promtool or amtool in
 #        the service's own image before it goes live (tasks/render.yml)
-#     5. Alertmanager: installs the alert bridge beside it, a
-#        socket-activated, sandboxed host service on 127.0.0.1 that turns
-#        Alertmanager notifications into an email and syslog lines for the
-#        webhook pipeline (tasks/bridge.yml)
+#     5. The bridge's host: installs the alert bridge, a socket-activated,
+#        sandboxed host service on 127.0.0.1 (or, for an outside site's
+#        Alertmanager, on the VPN address) that turns Alertmanager
+#        notifications into an email and syslog lines for the webhook
+#        pipeline (tasks/bridge.yml)
+#     6. The first host of the group, with outside sites: writes each
+#        site's bundle on the controller (tasks/sites.yml)
 #   After the projects role has started the projects, it checks Grafana's
 #   admin password against the vault (tasks/grafana_admin.yml).
 #
@@ -62,9 +66,16 @@
 # every later role and post_tasks. CI rejects it (ci/check-no-end-host.sh).
 # -----------------------------------------------------------------------------
 # §doc mon.disable — Removal, data kept
-- name: Remove the alert bridge (no Alertmanager on this host)
+# The bridge's firewall rule for an outside site, recorded for the prune
+# step (playbook.yml post_tasks); empty unless tasks/bridge.yml sets it, so
+# the rule goes when the site's Alertmanager does.
+- name: Reset the record of the alert bridge's firewall rules
+  ansible.builtin.set_fact:
+    monitoring_server_ufw_managed_rules: []
+
+- name: Remove the alert bridge (not the bridge's host)
   ansible.builtin.include_tasks: remove.yml
-  when: not ((monitoring_server_active | bool) and 'alertmanager' in monitoring_services)
+  when: not ((monitoring_server_active | bool) and inventory_hostname == monitoring_bridge_host)
 
 - name: Prepare this host's monitoring services (active monitoring server)
   when: monitoring_server_active | bool
@@ -75,13 +86,17 @@
     - name: Read the password the monitoring services share
       ansible.builtin.include_tasks: password.yml
 
-    - name: Build the scrape targets from the exporter records (Prometheus)
+    - name: Build the scrape targets from the exporter records (Prometheus, outside sites)
       ansible.builtin.include_tasks: targets.yml
-      when: "'prometheus' in monitoring_services"
+      when: "'prometheus' in monitoring_services or inventory_hostname == monitoring_sites_host"
 
     - name: Render the configuration of this host's monitoring projects
       ansible.builtin.include_tasks: render.yml
 
-    - name: Install the alert bridge (Alertmanager)
+    - name: Install the alert bridge (beside Alertmanager, or for an outside site's)
       ansible.builtin.include_tasks: bridge.yml
-      when: "'alertmanager' in monitoring_services"
+      when: inventory_hostname == monitoring_bridge_host
+
+    - name: Write the outside sites' bundles on the controller
+      ansible.builtin.include_tasks: sites.yml
+      when: inventory_hostname == monitoring_sites_host

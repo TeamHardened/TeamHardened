@@ -14,6 +14,16 @@
 # root only: the bridge checks it as Alertmanager's token.
 monitoring_server_secrets_dir: /etc/monitoring-server
 
+# Where the outside sites' bundles are written on the controller
+# (tasks/sites.yml): in the deployment directory, beside hosts.yml.
+monitoring_server_sites_dir: "{{ inventory_dir }}/.monitoring-sites"
+
+# The port each service listens on in its container, as in the samples.
+monitoring_server_service_ports:
+  prometheus: 9090
+  alertmanager: 9093
+  grafana: 3000
+
 # User name for the projects' internal basic auth (Prometheus and
 # Alertmanager web interfaces and APIs), as in the samples.
 monitoring_server_web_user: monitoring

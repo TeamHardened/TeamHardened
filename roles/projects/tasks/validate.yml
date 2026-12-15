@@ -311,7 +311,9 @@
 # §doc projects.links-check — Links between projects, checked
 # connects_to: the projects on this host whose loopback ports this project
 # reaches (F2 of docs/design/monitoring-podman-plan.md). The rest is checked
-# against the Compose files (inspect.yml).
+# against the Compose files (inspect.yml). host: may also name a monitoring
+# server's outside site, which only its own projects can reach
+# (projects.remote-links-check).
 - name: Validate each project's links to other projects
   ansible.builtin.assert:
     that:
@@ -321,7 +323,7 @@
       - _links | rejectattr('host', 'defined') | map(attribute='project', default='') | map('string')
         | reject('in', _names) | list | length == 0
       - _links | map(attribute='host', default='') | map('string') | reject('equalto', '')
-        | reject('in', groups['all']) | list | length == 0
+        | reject('in', groups['all']) | reject('in', monitoring_sites_by_name) | list | length == 0
       - _links | map(attribute='project', default='') | select('equalto', item.name) | list | length == 0
       - _links | map(attribute='port', default='') | map('string') | reject('match', '^[0-9]{1,5}$') | list | length == 0
       - _links | map(attribute='port', default=0) | map('int') | select('lt', 1024) | list | length == 0
@@ -357,14 +359,14 @@
   ansible.builtin.assert:
     that:
       - item.1.host != inventory_hostname
-      - hostvars[item.1.host].container_platform | default('podman') == 'podman'
+      - _site or hostvars[item.1.host].container_platform | default('podman') == 'podman'
       - >-
-        item.1.project in (hostvars[item.1.host].projects | default([]) | selectattr('repo', 'defined')
-                           | map(attribute='name') | list)
-        or item.1.host in (monitoring_placement[item.1.project | regex_replace('^monitoring-', '')] | default([]))
+        item.1.host in (monitoring_placement[item.1.project | regex_replace('^monitoring-', '')] | default([]))
+        or (not _site and item.1.project in (hostvars[item.1.host].projects | default([]) | selectattr('repo', 'defined')
+                                             | map(attribute='name') | list))
       - inventory_hostname in projects_link_vpn
       - item.1.host in projects_link_vpn
-      - projects_link_vpn[item.1.host].mode == projects_link_vpn[inventory_hostname].mode
+      - _site or projects_link_vpn[item.1.host].mode == projects_link_vpn[inventory_hostname].mode
     fail_msg: >-
       Project '{{ item.0.name }}' links to project '{{ item.1.project }}' on
       host '{{ item.1.host }}'. That host must be another one in the
@@ -375,6 +377,10 @@
       address is read from the host). Found here: {{ projects_link_vpn[inventory_hostname].mode
       | default('no VPN') }}; there: {{ projects_link_vpn[item.1.host].mode | default('no VPN') }}.
     quiet: true
+  vars:
+    # A monitoring service at an outside site (monitoring_outside_sites): no
+    # inventory host, on whichever VPN this host uses.
+    _site: "{{ (projects_link_vpn[item.1.host] | default({})).mode | default('') == 'site' }}"
   loop: "{{ host_projects | subelements('connects_to', skip_missing=true)
             | selectattr('1.host', 'defined')
             | rejectattr('1.project', 'in', host_projects | map(attribute='name') | list) | list }}"

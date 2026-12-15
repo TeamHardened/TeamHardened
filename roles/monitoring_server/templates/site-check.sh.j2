@@ -1,0 +1,35 @@
+#!/bin/sh
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
+# Checks each configuration file of this bundle in its service's own image
+# (the one the bundle runs, pinned by digest), with no network, a read-only
+# root and no capabilities, before `docker compose up` starts it. A file
+# that fails would stop the service, or worse, leave it running with a rule
+# that never fires: start the bundle only when every check passes.
+#
+#   sh check.sh && docker compose up -d --wait
+set -eu
+cd "$(dirname "$0")"
+failed=0
+
+check() {
+  image=$1; file=$2; entry=$3; shift 3
+  echo "== $file"
+  if ! docker run --rm --pull missing --network none --read-only --cap-drop ALL \
+         --security-opt no-new-privileges --entrypoint "$entry" \
+         -v "$PWD/$file:/check/file:ro" "$image" "$@"; then
+    echo "FAILED: $file"
+    failed=1
+  fi
+}
+
+{% for svc in monitoring_server_site.services %}
+{% for path, f in monitoring_server_site_files[svc].items() if f.check is defined %}
+check {{ monitoring_server_site_wiring[svc].image | quote }} {{ (svc ~ '/config/' ~ path) | quote }} {{ f.check | map('quote') | join(' ') }}
+{% endfor %}
+{% endfor %}
+
+if [ "$failed" -ne 0 ]; then
+  echo "Some files failed their check: keep the running bundle, and fix the deployment's settings."
+  exit 1
+fi
+echo "All files passed their checks."

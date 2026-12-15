@@ -1,0 +1,205 @@
+---
+# =============================================================================
+# tasks/sites.yml — the bundle of each outside site (monitoring_outside_sites)
+#
+# Runs on the first [monitoring_server] host. An outside site is a machine
+# the playbook does not provision (a home NAS with its own container app),
+# so the run cannot change it: it writes, on the controller, what the site
+# needs to run its services, and the site's owner copies it there
+# (README.txt in the bundle has the steps). Per site, in
+# <deployment>/.monitoring-sites/<site>/:
+#   compose.yml       one Compose project ("monitoring") that includes the
+#                     samples of the site's services, each with site.yml
+#                     beside it: its network, its port on the site's VPN
+#                     address where another place links to it, the
+#                     addresses of the services it links to elsewhere
+#   <service>/        the sample's Compose file, unchanged (its image pinned
+#                     by digest), and config/, this deployment's
+#                     configuration, rendered as for a host
+#   *password.txt     the passwords, in plain text
+#   check.sh          checks each configuration file in its service's own
+#                     image with no network, on the site, before it starts
+#   README.txt        the steps
+# The bundle a change replaces is kept as <site>.previous, for a rollback.
+# =============================================================================
+
+# §doc mon.sites — An outside site's bundle
+# The site's Prometheus scrapes over the VPN only: a TLS-mode exporter
+# admits addresses it knows, and a home address changes.
+- name: Refuse a Prometheus at an outside site while some exporter is in TLS mode
+  ansible.builtin.assert:
+    that:
+      - _tls_hosts | length == 0
+    fail_msg: >-
+      The outside sites {{ _sites | join(', ') }} run Prometheus, which
+      scrapes over the VPN only, but these hosts' exporters are in TLS mode
+      (no VPN): {{ _tls_hosts | join(', ') }}. Give them the VPN
+      (wireguard_enabled or tailscale_enabled), or run Prometheus on a
+      [monitoring_server] host (monitoring_services).
+    quiet: true
+  vars:
+    _sites: "{{ monitoring_outside_sites | selectattr('services', 'contains', 'prometheus') | map(attribute='name') | list }}"
+    _tls_hosts: >-
+      {{ (_monitoring_server_records | selectattr('host', 'in', groups['all'])
+          | selectattr('mode', 'equalto', 'tls') | map(attribute='host') | list)
+         if _sites | length > 0 else [] }}
+
+- name: Start the list of the bundles' files and of their checks
+  ansible.builtin.set_fact:
+    _monitoring_server_site_bundles: {}
+    _monitoring_server_site_checks: []
+
+- name: Render each outside site's bundle
+  ansible.builtin.include_tasks: site_files.yml
+  loop: "{{ monitoring_outside_sites }}"
+  loop_control:
+    loop_var: _site
+    label: "{{ _site.name }}"
+
+# Where a provisioned host runs the same service, each file is checked there
+# before it is written, in that project's verified image (projectctl check,
+# as for the host's own files). A service that runs at the site alone,
+# such as its Alertmanager, is checked by the bundle's check.sh on the site,
+# in the same image, before it starts.
+- name: Check the sites' files on a host that runs the same service
+  ansible.builtin.shell: |
+    set -eu
+    f=$(mktemp)
+    trap 'rm -f "$f"' EXIT
+    cat > "$f"
+    {{ monitoring_server_projectctl }} check {{ ('monitoring-' ~ item.service) | quote }} \
+      {{ item.service | quote }} "$f" {{ item.check | map('quote') | join(' ') }}
+  args:
+    stdin: "{{ item.content }}"
+  delegate_to: "{{ item.check_host }}"
+  loop: "{{ _monitoring_server_site_checks }}"
+  loop_control:
+    label: "{{ item.site }}: {{ item.service }}/config/{{ item.path }} on {{ item.check_host }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+# Private to the user running Ansible, like the monitoring CA beside it: the
+# bundles hold the shared password, Grafana's admin password and the map of
+# the fleet. The .gitignore keeps them out of the deployment's repository.
+- name: Create the outside sites' directory on the controller
+  ansible.builtin.file:
+    path: "{{ monitoring_server_sites_dir }}"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  become: false
+
+- name: Keep the outside sites' bundles out of the deployment's repository
+  ansible.builtin.copy:
+    content: "# The outside sites' monitoring bundles hold passwords: never commit them.\n*\n"
+    dest: "{{ monitoring_server_sites_dir }}/.gitignore"
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+
+# Each bundle is written beside the current one first, and replaces it only
+# when something in it differs, so an unchanged run changes nothing.
+- name: Clear the staging directories of the bundles
+  ansible.builtin.file:
+    path: "{{ monitoring_server_sites_dir }}/.{{ item.name }}.new"
+    state: absent
+  loop: "{{ monitoring_outside_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+
+- name: Create the directories of the bundles
+  ansible.builtin.file:
+    path: "{{ monitoring_server_sites_dir }}/.{{ item.0 }}.new/{{ item.1 }}"
+    state: directory
+    # The bundle itself private; its folders open, as each service's
+    # configuration folder is mounted into a container whose user is not
+    # the folder's owner.
+    mode: "{{ '0700' if item.1 == '.' else '0755' }}"
+  loop: >-
+    {%- set out = [] -%}
+    {%- for name, files in _monitoring_server_site_bundles.items() -%}
+      {%- for d in [''] + (files | map(attribute='path') | map('dirname') | unique | list) if d -%}
+        {%- set _ = out.append([name, d]) -%}
+      {%- endfor -%}
+      {%- set _ = out.append([name, '.']) -%}
+    {%- endfor -%}
+    {{ out | unique }}
+  loop_control:
+    label: "{{ item.0 }}/{{ item.1 }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+
+# The password files are 0644 inside the 0700 bundle: Compose hands each to
+# its container as a bind mount, where the service's own user must read it.
+- name: Write the bundles' files
+  ansible.builtin.copy:
+    content: "{{ item.1.content }}"
+    dest: "{{ monitoring_server_sites_dir }}/.{{ item.0 }}.new/{{ item.1.path }}"
+    mode: "{{ item.1.mode | default('0644') }}"
+  loop: >-
+    {%- set out = [] -%}
+    {%- for name, files in _monitoring_server_site_bundles.items() -%}
+      {%- for f in files -%}
+        {%- set _ = out.append([name, f]) -%}
+      {%- endfor -%}
+    {%- endfor -%}
+    {{ out }}
+  loop_control:
+    label: "{{ item.0 }}/{{ item.1.path }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  no_log: true
+
+- name: Replace each bundle that changed, keeping the one before as <site>.previous
+  ansible.builtin.shell: |
+    set -eu
+    cd {{ monitoring_server_sites_dir | quote }}
+    s={{ item.name | quote }}
+    if [ -d "$s" ] && diff -r -q "$s" ".$s.new" > /dev/null 2>&1; then
+      rm -rf ".$s.new"
+      echo unchanged
+      exit 0
+    fi
+    if [ -d "$s" ]; then
+      rm -rf "$s.previous"
+      mv "$s" "$s.previous"
+    fi
+    mv ".$s.new" "$s"
+    echo changed
+  loop: "{{ monitoring_outside_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _monitoring_server_bundles
+  changed_when: _monitoring_server_bundles.stdout == 'changed'
+  delegate_to: localhost
+  become: false
+
+- name: Say which bundles changed, and that they hold passwords
+  ansible.builtin.debug:
+    msg: >-
+      The outside site bundle {{ item.item.name }} changed:
+      {{ monitoring_server_sites_dir }}/{{ item.item.name }}/ (the one before
+      is {{ item.item.name }}.previous). It holds passwords in plain text:
+      copy it to that site only, and follow its README.txt there.
+  loop: "{{ _monitoring_server_bundles.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: item.changed
+
+- name: Note the bundles of sites no longer listed
+  ansible.builtin.debug:
+    msg: >-
+      {{ monitoring_server_sites_dir }} holds bundles of sites that are no
+      longer in monitoring_outside_sites: {{ _stale | join(', ') }}. They
+      hold passwords: delete them once those sites are shut down.
+  vars:
+    _stale: >-
+      {{ query('ansible.builtin.fileglob', monitoring_server_sites_dir ~ '/*/README.txt')
+         | map('dirname') | map('basename') | reject('match', '^.*[.]previous$')
+         | reject('in', monitoring_sites_by_name) | list }}
+  when: _stale | length > 0

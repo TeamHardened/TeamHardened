@@ -1,0 +1,52 @@
+---
+# =============================================================================
+# tasks/render_files.yml — the configuration files of the services one place
+# runs: this host (tasks/render.yml) or an outside site (tasks/sites.yml)
+#
+# In (include parameters):
+#   _render_services  the services the place runs
+#   _render_vars      what differs by place, handed to the templates:
+#                     monitoring_server_place (its name), monitoring_server_targets,
+#                     and for a site's Alertmanager monitoring_server_bridge_url
+#   _render_tls       whether an exporter is scraped over TLS (the CA then
+#                     goes with Prometheus' files)
+# Out: _monitoring_server_files, {service: {path in its configuration
+# directory: {content, check}}}; check is the checker's command, with the
+# file at /check/file, run in the service's own image with no network.
+# =============================================================================
+
+# The web configuration holds the shared password's bcrypt hash, with a salt
+# from the place's name, so the file is the same on every run.
+- name: Render the configuration files of one place's monitoring services
+  ansible.builtin.set_fact:
+    _monitoring_server_files:
+      prometheus: >-
+        {{ {} if 'prometheus' not in _render_services else
+           {'prometheus.yml': {'content': lookup('ansible.builtin.template', 'prometheus.yml.j2', template_vars=_render_vars),
+                               'check': ['/bin/promtool', 'check', 'config', '--syntax-only', '/check/file']},
+            'rules/node.yml': {'content': lookup('ansible.builtin.template', 'rules/node.yml.j2', template_vars=_render_vars),
+                               'check': ['/bin/promtool', 'check', 'rules', '/check/file']},
+            'rules/stack.yml': {'content': lookup('ansible.builtin.template', 'rules/stack.yml.j2', template_vars=_render_vars),
+                                'check': ['/bin/promtool', 'check', 'rules', '/check/file']},
+            'rules/watchdog.yml': {'content': lookup('ansible.builtin.file', _sample ~ '/prometheus/config/rules/watchdog.yml'),
+                                   'check': ['/bin/promtool', 'check', 'rules', '/check/file']},
+            'web-config.yml': {'content': _web_config,
+                               'check': ['/bin/promtool', 'check', 'web-config', '/check/file']},
+            'promtool-http.yml': {'content': lookup('ansible.builtin.template', 'promtool-http.yml.j2', template_vars=_render_vars)}}
+           | combine({'ca.crt': {'content': lookup('ansible.builtin.file', monitoring_server_pki_dir ~ '/ca.crt')}}
+                     if _render_tls else {}) }}
+      alertmanager: >-
+        {{ {} if 'alertmanager' not in _render_services else
+           {'alertmanager.yml': {'content': lookup('ansible.builtin.template', 'alertmanager.yml.j2', template_vars=_render_vars),
+                                 'check': ['/bin/amtool', 'check-config', '/check/file']},
+            'web-config.yml': {'content': _web_config}} }}
+      grafana: >-
+        {{ {} if 'grafana' not in _render_services else
+           {'datasources/monitoring.yml': {'content': lookup('ansible.builtin.template', 'grafana-datasources.yml.j2',
+                                                             template_vars=_render_vars)},
+            'dashboards/monitoring.yml': {'content': lookup('ansible.builtin.file', _sample ~ '/grafana/config/dashboards/monitoring.yml')},
+            'dashboards/node-overview.json': {'content': lookup('ansible.builtin.file',
+                                                                _sample ~ '/grafana/config/dashboards/node-overview.json')}} }}
+  vars:
+    _sample: "{{ role_path }}/../../samples/monitoring"
+    _web_config: "{{ lookup('ansible.builtin.template', 'web-config.yml.j2', template_vars=_render_vars) }}"

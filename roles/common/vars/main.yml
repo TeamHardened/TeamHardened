@@ -41,10 +41,11 @@ monitoring_server_active: >-
      and inventory_hostname in (groups['monitoring_server'] | default([])) }}
 
 # §doc mon.placement — Which host runs which service
-# The three services, by the [monitoring_server] hosts that run each
-# (derived; do not set it): each host's monitoring_services, read from the
-# inventory (host_vars or group_vars; a host without it runs all three).
-# The same on every host, so each knows where the others' services are.
+# The three services, by the places that run each (derived; do not set
+# it): each [monitoring_server] host's monitoring_services, read from the
+# inventory (host_vars or group_vars; a host without it runs all three),
+# then each outside site's services, by the site's name. The same on every
+# host, so each knows where the others' services are.
 monitoring_services_all: [prometheus, alertmanager, grafana]
 monitoring_placement: >-
   {%- set out = {'prometheus': [], 'alertmanager': [], 'grafana': []} -%}
@@ -54,8 +55,29 @@ monitoring_placement: >-
         {%- set _ = out[svc].append(h) -%}
       {%- endfor -%}
     {%- endfor -%}
+    {%- for site in monitoring_outside_sites | default([]) if site is mapping -%}
+      {%- for svc in site.services | default([]) if svc in out -%}
+        {%- set _ = out[svc].append(site.name | default('')) -%}
+      {%- endfor -%}
+    {%- endfor -%}
   {%- endif -%}
   {{ out }}
+
+# The outside sites by name (derived; do not set it), and the host that
+# writes their bundles: the first [monitoring_server] host.
+monitoring_sites_by_name: >-
+  {{ dict(monitoring_outside_sites | default([]) | select('mapping')
+          | map(attribute='name', default='') | zip(monitoring_outside_sites | default([]) | select('mapping'))) }}
+monitoring_sites_host: >-
+  {{ (groups['monitoring_server'] | default([]) | first | default(''))
+     if (monitoring_enabled | default(false) | bool) and (monitoring_outside_sites | default([]) | length > 0) else '' }}
+
+# The host of the alert bridge (derived; do not set it): beside a
+# provisioned Alertmanager, or, for an Alertmanager at an outside site, the
+# site's alert_bridge_host, which then listens on its VPN address as well.
+monitoring_bridge_host: >-
+  {%- set am = monitoring_placement.alertmanager | first | default('') -%}
+  {{ (monitoring_sites_by_name[am].alert_bridge_host | default('')) if am in monitoring_sites_by_name else am }}
 
 # The links between the services, deployment-wide (derived; do not set it):
 # [{host, consumer, to_host, project, port}]. Each Prometheus sends to the
@@ -185,6 +207,9 @@ bunkerweb_active: >-
 # not set it): its wireguard_ip, or its Tailscale address once Tailscale is
 # enrolled (read from its gathered facts, so that host must be in the run).
 # A host with neither is missing here, and a link to or from it is refused.
+# The monitoring server's outside sites (monitoring_outside_sites) are here
+# too, by name, with mode 'site': a site is on whichever VPN the hosts
+# linked to it use, which the playbook cannot see.
 projects_link_vpn: >-
   {%- set out = {} -%}
   {%- for h in groups['all'] -%}
@@ -195,6 +220,10 @@ projects_link_vpn: >-
              and 'tailscale0' in (hv.ansible_facts.interfaces | default([])) -%}
       {%- set _ = out.update({h: {'mode': 'tailscale', 'address': hv.ansible_facts.tailscale0.ipv4.address}}) -%}
     {%- endif -%}
+  {%- endfor -%}
+  {%- for site in monitoring_outside_sites | default([])
+        if site is mapping and site.name | default('') not in groups['all'] and site.vpn_address | default('') -%}
+    {%- set _ = out.update({site.name: {'mode': 'site', 'address': site.vpn_address | string}}) -%}
   {%- endfor -%}
   {{ out }}
 
@@ -230,6 +259,14 @@ projects_remote_consumers: >-
                                 'consumer': lk.consumer, 'address': them.address}) -%}
       {%- endfor -%}
     {%- endif -%}
+  {%- endfor -%}
+  {#- An outside site's monitoring services linking here (on any VPN). -#}
+  {%- for lk in monitoring_links
+        if me and container_platform | default('podman') == 'podman'
+        and lk.to_host == inventory_hostname and lk.project in mine
+        and (projects_link_vpn[lk.host] | default({})).mode | default('') == 'site' -%}
+    {%- set _ = out.append({'project': lk.project, 'port': lk.port | int, 'host': lk.host,
+                            'consumer': lk.consumer, 'address': projects_link_vpn[lk.host].address}) -%}
   {%- endfor -%}
   {{ out }}
 

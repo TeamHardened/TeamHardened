@@ -2,6 +2,10 @@
 # =============================================================================
 # tasks/targets.yml — who Prometheus scrapes, and how
 #
+# Runs on each host with Prometheus, and on the host that writes the outside
+# sites' bundles (tasks/sites.yml reads the same records for a site's
+# Prometheus).
+#
 # Source: the records the monitoring_exporter role writes on the controller
 # (<monitoring_pki_dir>/targets/<host>.json) every time it runs on a host:
 #   {host, mode, scheme, address, port, ca_file, basic_auth}
@@ -96,7 +100,9 @@
       They are written by the monitoring_exporter role on every host with
       monitoring_enabled: true — run the full playbook against all hosts.
       Prometheus starts anyway and monitors itself and Alertmanager.
-  when: monitoring_server_targets | length == 0
+  when:
+    - "'prometheus' in monitoring_services"
+    - monitoring_server_targets | length == 0
 
 - name: Note that this host's own exporter has no record yet
   ansible.builtin.debug:
@@ -104,7 +110,9 @@
       No scrape-target record for {{ inventory_hostname }} itself yet: the
       monitoring_exporter role writes it when it runs on this host (it runs
       before this role in playbook.yml). Run the full playbook.
-  when: monitoring_server_targets | selectattr('self') | list | length == 0
+  when:
+    - "'prometheus' in monitoring_services"
+    - monitoring_server_targets | selectattr('self') | list | length == 0
 
 # TLS targets need the CA certificate (to verify each exporter) and the
 # scrape password (basic auth).
@@ -121,4 +129,6 @@
       (created on the controller by the monitoring_exporter role) and
       vault_monitoring_scrape_password (16+ characters) in secrets.yml .
     quiet: true
-  when: monitoring_server_targets | selectattr('tls') | list | length > 0
+  when:
+    - "'prometheus' in monitoring_services"
+    - monitoring_server_targets | selectattr('tls') | list | length > 0

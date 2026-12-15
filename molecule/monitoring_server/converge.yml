@@ -1,7 +1,7 @@
 ---
 # =============================================================================
 # molecule/monitoring_server/converge.yml — the monitoring services on two
-# hosts and a monitored host, in playbook order
+# hosts and an outside site, and a monitored host, in playbook order
 #
 # The real defaults (roles/common and each role's own) are loaded; only what the test needs is
 # overridden (as role parameters, which take precedence over the defaults):
@@ -21,6 +21,10 @@
 #       (plain HTTP on that address, and on 127.0.0.1 for the local
 #       Prometheus); no wireguard role runs, so there is no tunnel. The
 #       Rocky host's exporter stays in TLS mode.
+#   monitoring_outside_sites — the site "home-nas" (monsite-debian13, at its
+#       own address) runs Alertmanager, which sends to the alert bridge on
+#       monserver-debian13. The last play starts its bundle there with
+#       Docker, as the bundle's README.txt says.
 #   short Prometheus/Alertmanager intervals, so verify.yml does not wait
 #       minutes for an alert
 # Roles that only the monitoring server needs carry a `when:`; the
@@ -28,8 +32,14 @@
 # removal path is a no-op on the Rocky host).
 # =============================================================================
 
-- name: Converge — monitoring server and monitored host
-  hosts: all
+# The site's address comes from its facts.
+- name: Converge — the outside site's address
+  hosts: outside_sites
+  gather_facts: true
+  tasks: []
+
+- name: Converge — monitoring hosts and monitored host
+  hosts: all:!outside_sites
   become: true
   vars:
     test_vars: &test_vars
@@ -74,6 +84,11 @@
           type: slack
           alert_level: warning
       monitoring_enabled: true
+      monitoring_outside_sites:
+        - name: home-nas
+          vpn_address: "{{ hostvars['monsite-debian13'].ansible_facts.default_ipv4.address }}"
+          services: [alertmanager]
+          alert_bridge_host: monserver-debian13
       monitoring_pki_dir: "{{ test_pki_dir }}"
       vault_monitoring_scrape_password: "{{ test_scrape_password }}"
       vault_monitoring_grafana_admin_password: "{{ test_grafana_password }}"
@@ -138,3 +153,32 @@
           The prune step wanted to delete rules this converge just created:
           {{ firewall_prune_stale_rules }}. Their <role>_ufw_managed_rules
           record does not match what UFW saved (comment, port, proto, from, to).
+
+# What the site's owner does with the bundle (its README.txt): copy it to
+# the site, check it there, start it. Only when the copy changed anything,
+# as an update would be, so the second converge changes nothing.
+- name: Converge — start the outside site's bundle
+  hosts: outside_sites
+  become: true
+  gather_facts: false
+  vars:
+    bundle: "{{ inventory_dir }}/.monitoring-sites/home-nas/"
+  tasks:
+    - name: Copy the bundle to the site
+      ansible.builtin.copy:
+        src: "{{ bundle }}"
+        dest: /srv/monitoring/home-nas/
+        mode: preserve
+      register: copied
+
+    - name: Check the bundle's files and start it
+      ansible.builtin.shell: |
+        set -eu
+        cd /srv/monitoring/home-nas
+        sh check.sh
+        docker compose up -d --wait
+      args:
+        executable: /bin/bash
+      register: started
+      when: copied.changed
+      changed_when: true

@@ -67,6 +67,43 @@
       them leaves the [monitoring_server] group.
     quiet: true
 
+# §doc mon.sites-check — The outside sites, checked
+# Each site (monitoring_outside_sites) needs a name of its own (it names
+# its bundle's directory and stands for the site wherever a host name
+# would), an address on the VPN (a site is never reached over the
+# internet), the services it runs, and, with Alertmanager, a monitoring
+# host with a VPN whose alert bridge it sends to.
+- name: Validate the outside sites
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.name | default('') is string and item.name | default('') is match('^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$')
+      - item.name not in groups['all']
+      - monitoring_outside_sites | selectattr('name', 'defined') | selectattr('name', 'equalto', item.name) | list | length == 1
+      - item.vpn_address | default('') | string is match('^[0-9]{1,3}([.][0-9]{1,3}){3}$')
+      - item.services | default([]) is sequence and item.services | default([]) is not string
+      - item.services | default([]) | length > 0
+      - item.services | reject('in', monitoring_services_all) | list | length == 0
+      - item.services | unique | length == item.services | length
+      - >-
+        'alertmanager' not in item.services
+        or (item.alert_bridge_host | default('') in (groups['monitoring_server'] | default([]))
+            and item.alert_bridge_host in projects_link_vpn)
+    fail_msg: >-
+      monitoring_outside_sites entry {{ item.name | default(item) | to_json }}: it needs a
+      name (lower-case letters, digits and -, up to 32 characters, used by
+      no other site and no inventory host), vpn_address (the site's IPv4
+      address on the VPN), services (each once, from
+      {{ monitoring_services_all | join(', ') }}) and, with alertmanager,
+      alert_bridge_host: a [monitoring_server] host with a VPN
+      (wireguard_enabled with a wireguard_ip, or tailscale_enabled,
+      enrolled), whose alert bridge the site's Alertmanager sends to.
+      See roles/monitoring_server/README.md .
+    quiet: true
+  loop: "{{ monitoring_outside_sites }}"
+  loop_control:
+    label: "{{ item.name | default('?') }}"
+
 # One Alertmanager: two that do not form a cluster (which needs a gossip
 # port between them, not set up here) would each send every alert, so
 # every email would come twice, and a silence set on one would not hold on
@@ -86,7 +123,8 @@
       host's monitoring_services; a host without it runs all three). Now:
       Prometheus on {{ monitoring_placement.prometheus | join(', ') or 'no host' }};
       Alertmanager on {{ monitoring_placement.alertmanager | join(', ') or 'no host' }};
-      Grafana on {{ monitoring_placement.grafana | join(', ') or 'no host' }}.
+      Grafana on {{ monitoring_placement.grafana | join(', ') or 'no host' }}
+      (outside sites, monitoring_outside_sites, count too).
       See roles/monitoring_server/README.md .
     quiet: true
 
@@ -100,8 +138,8 @@
     that:
       - item.host in projects_link_vpn
       - item.to_host in projects_link_vpn
-      - projects_link_vpn[item.host].mode | default('') == projects_link_vpn[item.to_host].mode | default('')
-      - hostvars[item.to_host].container_platform | default('podman') == 'podman'
+      - _site or projects_link_vpn[item.host].mode | default('') == projects_link_vpn[item.to_host].mode | default('')
+      - item.to_host in monitoring_sites_by_name or hostvars[item.to_host].container_platform | default('podman') == 'podman'
     fail_msg: >-
       {{ item.consumer }} on {{ item.host }} reaches {{ item.project }} on
       {{ item.to_host }}, another host, which works over a VPN only: both
@@ -110,10 +148,13 @@
       (container_platform: podman), whose projects can publish a port on the
       VPN address. Found: {{ projects_link_vpn[item.host].mode | default('no VPN') }}
       on {{ item.host }}, {{ projects_link_vpn[item.to_host].mode | default('no VPN') }}
-      on {{ item.to_host }}, {{ hostvars[item.to_host].container_platform | default('podman') }}
-      on {{ item.to_host }}. Or run these services on one host
+      on {{ item.to_host }}{{ (', ' ~ hostvars[item.to_host].container_platform | default('podman') ~ ' on ' ~ item.to_host)
+      if item.to_host not in monitoring_sites_by_name else '' }}. Or run these services on one host
       (monitoring_services).
     quiet: true
+  vars:
+    # An outside site is on whichever VPN the host linked to it uses.
+    _site: "{{ item.host in monitoring_sites_by_name or item.to_host in monitoring_sites_by_name }}"
   loop: >-
     {%- set out = [] -%}
     {%- for lk in monitoring_links if lk.host != lk.to_host and inventory_hostname in [lk.host, lk.to_host] -%}

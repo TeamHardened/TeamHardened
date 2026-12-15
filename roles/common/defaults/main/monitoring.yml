@@ -63,6 +63,29 @@ monitoring_excluded_services:
 # Learn: roles/monitoring_server/README.md#placement
 monitoring_services: [prometheus, alertmanager, grafana]
 
+# §doc mon.sites-setting — Services at an outside site
+# Machines the playbook does not provision that run some of the services,
+# such as a home NAS with its own container app (set it in the deployment's
+# settings.yml). Each entry:
+#   name:              the site's name (lower-case letters, digits, -), not
+#                      an inventory host's
+#   vpn_address:       the site's address on the VPN the monitoring hosts
+#                      use (its tailnet address, or its WireGuard peer
+#                      address); a site needs one, it is never reached over
+#                      the internet
+#   services:          the services it runs, from prometheus, alertmanager,
+#                      grafana; they count with the hosts' (one
+#                      Alertmanager, at most one Grafana)
+#   alert_bridge_host: with alertmanager, the [monitoring_server] host whose
+#                      alert bridge it sends to, over the VPN
+# The run writes each site a bundle on the controller (a Compose project,
+# its configuration and its passwords), under .monitoring-sites/<name>/ in
+# the deployment directory, to copy to the site; its README.txt has the
+# steps. A site's Prometheus scrapes over the VPN only: hosts whose
+# exporter is in TLS mode cannot be scraped from a site.
+# Learn: roles/monitoring_server/README.md#outside-sites
+monitoring_outside_sites: []
+
 # TCP port of the alert bridge on the monitoring server: a host service that
 # turns Alertmanager's notifications into email and syslog lines. It listens
 # on 127.0.0.1 only, and the firewall admits Alertmanager's account alone

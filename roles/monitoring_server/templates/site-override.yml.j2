@@ -1,0 +1,42 @@
+{% set svc = monitoring_server_site_service %}
+{% set site = monitoring_server_site %}
+{% set w = monitoring_server_site_wiring[svc] %}
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
+# What the outside site {{ site.name }} adds to the {{ svc }} sample (docker-compose.yml
+# beside this file, unchanged). Merged by ../compose.yml .
+services:
+  {{ svc }}:
+    networks:
+      # The bundle's internal network, where this site's other services
+      # reach it as {{ w.project }}, its name on a provisioned host.
+      default:
+        aliases: [{{ w.project }}]
+{% if w.out %}
+      # A route out of the site, for what it reaches elsewhere (the
+      # exporters, the alert bridge, a linked service) or for its port on
+      # the VPN address. The site's own firewall decides where that may go;
+      # this playbook manages no firewall here.
+      out: {}
+{% endif %}
+{% if w.published | length > 0 %}
+    # On the site's VPN address too, for {{ 'the admins on the VPN, and ' if svc == 'grafana' else '' }}the
+    # monitoring hosts that link to it; it asks for a password. Only on
+    # that address: nothing listens on the site's LAN or public address.
+    ports:
+{% for p in w.published %}
+      - "{{ site.vpn_address }}:{{ p }}:{{ p }}"
+{% endfor %}
+{% endif %}
+{% if w.extra_hosts | length > 0 %}
+    # The services it links to on a monitoring host, by the names it uses
+    # for them, at that host's VPN address.
+    extra_hosts:
+{% for h in w.extra_hosts %}
+      - "{{ h }}"
+{% endfor %}
+{% endif %}
+{% if w.out %}
+
+networks:
+  out: {}
+{% endif %}

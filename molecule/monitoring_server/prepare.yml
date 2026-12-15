@@ -15,6 +15,7 @@
 #     drop-in that makes the alert mail service print each message to the
 #     journal instead of raising it (no mail relay in this scenario):
 #     HOST_ALERT_DRY_RUN=1, host-alert's test switch
+#   * outside site only: Docker and Compose, as a NAS has them
 # =============================================================================
 
 - name: Prepare — packages, modules, webhook sink, mail capture
@@ -72,6 +73,28 @@
           [[registry.mirror]]
           location = "mirror.gcr.io"
       when: "'monitoring_server' in group_names"
+
+    # The outside site: Docker and Compose from Debian, as a NAS has its
+    # vendor's, pulling Docker Hub images through the same mirror.
+    - name: Install Docker and Compose (outside site)
+      ansible.builtin.apt:
+        name: [docker.io, docker-compose]
+        state: present
+      when: "'outside_sites' in group_names"
+
+    - name: Pull Docker Hub images through mirror.gcr.io (outside site)
+      ansible.builtin.copy:
+        dest: /etc/docker/daemon.json
+        mode: "0644"
+        content: '{"registry-mirrors": ["https://mirror.gcr.io"]}'
+      when: "'outside_sites' in group_names"
+
+    - name: Start Docker (outside site)
+      ansible.builtin.systemd:
+        name: docker
+        state: restarted
+        enabled: true
+      when: "'outside_sites' in group_names"
 
     # Test-only: run a command as an account the way projectctl does.
     - name: Install the molecule-as test helper (monitoring server)

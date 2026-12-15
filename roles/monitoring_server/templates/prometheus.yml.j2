@@ -17,7 +17,7 @@ global:
   external_labels:
     # Shows which Prometheus raised an alert when several monitoring servers
     # (e.g. a redundant pair) send to the same mailbox.
-    monitoring_server: {{ inventory_hostname | to_json }}
+    monitoring_server: {{ monitoring_server_place | default(inventory_hostname) | to_json }}
 
 # Retention (design decision M5): the oldest data goes once either limit is
 # reached. Here rather than as flags, so a change needs no restart.
@@ -49,7 +49,7 @@ scrape_configs:
     static_configs:
       - targets: ["localhost:9090"]
         labels:
-          instance: {{ (inventory_hostname ~ ':prometheus') | to_json }}
+          instance: {{ ((monitoring_server_place | default(inventory_hostname)) ~ ':prometheus') | to_json }}
     basic_auth:
       username: {{ monitoring_server_web_user }}
       password_file: /run/secrets/web_password

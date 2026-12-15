@@ -1,0 +1,25 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
+# The monitoring services of the outside site {{ monitoring_server_site.name }}, as one Compose
+# project (README.txt beside this file has the steps).
+#
+# Each service is the playbook's sample, unchanged (<service>/docker-compose.yml,
+# its image pinned by digest), with site.yml beside it
+# merged in: its network, its port on this site's VPN address where another
+# place links to it, and the addresses of what it links to elsewhere.
+#
+# The project's name is fixed, so its data volumes stay the same when a new
+# bundle replaces this one, or this one is started again after a rollback.
+name: monitoring
+
+include:
+{% for svc in monitoring_server_site.services %}
+  - path: [{{ svc }}/docker-compose.yml, {{ svc }}/site.yml]
+{% endfor %}
+
+networks:
+  # The services of this site reach each other here, by the names they
+  # have on a provisioned host (monitoring-prometheus, ...). internal: no
+  # route out and nothing published from it; a service that must reach
+  # another place, or be reached, is on the "out" network too (site.yml).
+  default:
+    internal: true

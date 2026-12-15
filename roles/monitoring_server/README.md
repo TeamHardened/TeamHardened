@@ -25,11 +25,17 @@ On the monitoring server, Prometheus, Alertmanager and Grafana run as three root
 
 ### Three projects, written for you
 
-The three are the [monitoring samples](../../samples/monitoring/README.md), run as the projects `monitoring-prometheus`, `monitoring-alertmanager` and `monitoring-grafana`. You don't list them in `projects`: [the common role derives them](../common/vars/main.yml#L98 "§doc mon.projects") on the monitoring server, and the projects role runs them like any other, with the same isolation, updates, backups and checks. This role adds what only it knows: the scrape targets from the exporters' records, Prometheus' and Alertmanager's configuration, and the alert bridge. Their names, and the alert bridge's port, are [kept for it](../projects/tasks/validate.yml#L136 "§doc projects.reserved").
+The three are the [monitoring samples](../../samples/monitoring/README.md), run as the projects `monitoring-prometheus`, `monitoring-alertmanager` and `monitoring-grafana`. You don't list them in `projects`: [the common role derives them](../common/vars/main.yml#L120 "§doc mon.projects") on the monitoring server, and the projects role runs them like any other, with the same isolation, updates, backups and checks. This role adds what only it knows: the scrape targets from the exporters' records, Prometheus' and Alertmanager's configuration, and the alert bridge. Their names, and the alert bridge's port, are [kept for it](../projects/tasks/validate.yml#L136 "§doc projects.reserved").
 
 ### One host or several
 
 Each host in `[monitoring_server]` runs the services in its [`monitoring_services`](../common/defaults/main/monitoring.yml#L54 "§doc mon.services-setting") (all three when it doesn't say). Most deployments put all three on one host. Spreading them out is useful, for example, when Grafana should live on a host where admins already work, or when two Prometheus servers should watch each other's hosts. Between them, the hosts must run at least one Prometheus, exactly one Alertmanager and at most one Grafana. Services on different hosts reach each other over the VPN, which both hosts must share.
+
+### Outside sites
+
+A service can also run at an **outside site**: a machine the playbook doesn't provision, such as a home NAS with its own container app. You list it in [`monitoring_outside_sites`](../common/defaults/main/monitoring.yml#L66 "§doc mon.sites-setting") with its VPN address and its services, which count with the hosts'. The run can't change that machine, so it writes a **bundle** on the controller instead, under `.monitoring-sites/<site>/` in the deployment directory. You copy the bundle to the site and start it with Docker Compose. Its `README.txt` has the steps.
+
+The bundle runs the same samples, with the same pinned images and container hardening, and the configuration the hosts get. It can't carry what the playbook does on a host: no account per service, no firewall rules, no automatic updates or rollback. The NAS runs a root Docker daemon on firmware this project doesn't harden. Where the NAS can run a virtual machine, a provisioned VM on it is the better choice, with the whole design.
 
 ### A target worth protecting
 
@@ -45,16 +51,16 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 
 | Threat | Mitigation in the code |
 |---|---|
-| A bug in Prometheus, Alertmanager or Grafana taking the host | [each service a rootless project in its own account](../common/vars/main.yml#L98 "§doc mon.projects"), read-only and without capabilities ([the samples](../../samples/monitoring/README.md#what-is-hardened-and-why)) |
+| A bug in Prometheus, Alertmanager or Grafana taking the host | [each service a rootless project in its own account](../common/vars/main.yml#L120 "§doc mon.projects"), read-only and without capabilities ([the samples](../../samples/monitoring/README.md#what-is-hardened-and-why)) |
 | A tampered image | images pinned by digest in the samples' Compose files and `ci/image-digests.lock` |
 | Web interfaces reached by another local account, or alerts silenced | `127.0.0.1` only, guarded per account by the firewall, and [a password on every request](tasks/password.yml#L15 "§doc mon.secrets") |
 | A compromised service moving sideways or exfiltrating | links to the other two only; no egress and no DNS but Prometheus' to the exporters |
 | A broken configuration silently stopping alerting | [every file checked before it is used](tasks/render.yml#L13 "§doc mon.validated"); [rules that watch the stack itself](templates/rules/stack.yml.j2#L15 "§doc mon.rules-stack") |
-| A fake or flooding alert source | [the bridge listens for Alertmanager only](templates/monitoring-alert-bridge.socket.j2#L24 "§doc mon.bridge-socket"), [with a token, in a sandbox](templates/monitoring-alert-bridge@.service.j2#L18 "§doc mon.bridge-sandbox"), [and a firewall guard](../projects/tasks/firewall.yml#L67 "§doc projects.host-service-guards") |
-| Alert mail sent anywhere else | [every alert to the bridge](templates/alertmanager.yml.j2#L20 "§doc mon.routing"), which [raises it with host-alert](tasks/bridge.yml#L25 "§doc mon.bridge") |
+| A fake or flooding alert source | [the bridge listens for Alertmanager only](templates/monitoring-alert-bridge.socket.j2#L27 "§doc mon.bridge-socket"), [with a token, in a sandbox](templates/monitoring-alert-bridge@.service.j2#L18 "§doc mon.bridge-sandbox"), [and a firewall guard](../projects/tasks/firewall.yml#L67 "§doc projects.host-service-guards") |
+| Alert mail sent anywhere else | [every alert to the bridge](templates/alertmanager.yml.j2#L21 "§doc mon.routing"), which [raises it with host-alert](tasks/bridge.yml#L36 "§doc mon.bridge") |
 | A Grafana admin password that no longer matches the vault | [set back to the vault's on every run](tasks/grafana_admin.yml#L17 "§doc mon.grafana-admin") |
 | Metrics and the shared password crossing the internet between monitoring hosts | [services on different hosts linked over the VPN only](tasks/validate.yml#L50 "§doc mon.placement-check") |
-| A forgotten monitoring server | [removed](tasks/main.yml#L64 "§doc mon.disable") when the host leaves the group or a service moves away |
+| A forgotten monitoring server | [removed](tasks/main.yml#L68 "§doc mon.disable") when the host leaves the group or a service moves away |
 
 ### Security measures in detail
 
@@ -71,7 +77,7 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 >
 > A process that escapes its container is an account that owns nothing but its own data. Their configuration is written by root into each project's configuration directory and mounted read-only. None of them may use DNS.
 >
-> **In the code:** [the entries](../common/vars/main.yml#L98 "§doc mon.projects"), [the configuration](tasks/render.yml#L13 "§doc mon.validated").
+> **In the code:** [the entries](../common/vars/main.yml#L120 "§doc mon.projects"), [the configuration](tasks/render.yml#L13 "§doc mon.validated").
 
 </details>
 
@@ -90,6 +96,32 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 
 </details>
 
+<details id="the-bundle">
+<summary><strong>An outside site's bundle</strong></summary>
+
+> **One Compose project per site, written privately on the controller, checked before it starts, and reached over the VPN only.**
+>
+> The bundle holds:
+>
+> - `compose.yml`, which includes each service's sample unchanged.
+> - Beside each sample, a `site.yml` that adds what the site needs.
+> - The rendered configuration.
+> - The passwords, in plain text.
+> - `check.sh` and `README.txt`.
+>
+> The directory is `0700`, and a `.gitignore` keeps it out of the deployment's repository.
+>
+> - **Network.** The site's services reach each other on an internal network, with no route out. A service joins a second network only if it must reach another place, or be reached from one. Its port is published on the site's VPN address alone; Grafana's is too, for the admins on the VPN.
+> - **Links.** A service that links to a host reaches it by the same name it uses on a host, at that host's VPN address.
+> - **Alerts.** A site's Alertmanager sends to the alert bridge of its `alert_bridge_host`. For it, that bridge listens on its own VPN address, and only there. The socket's IP filter and a firewall rule admit only the site's address, and the token still applies. The site holds no mail credentials.
+> - **Who scrapes.** The exporters admit a site's Prometheus at its VPN address. A site can't scrape a TLS-mode exporter, so it may run Prometheus only when every host is on the VPN.
+> - **Checks.** Each file with a check is checked in its service's image before it is written, on a host that runs the same service. `check.sh` checks every file again on the site, in the image the bundle runs, before `docker compose up` replaces what runs there. That is the only check for a service that runs at the site alone.
+> - **Previous bundle.** A bundle that changed replaces the old one, which is kept as `<site>.previous` for a rollback. The project is always named `monitoring`, so both directories use the same data volumes.
+>
+> **In the code:** [the sites, checked](tasks/validate.yml#L70 "§doc mon.sites-check"), [the bundle](tasks/sites.yml#L26 "§doc mon.sites"), [the bridge for a site](tasks/bridge.yml#L129 "§doc mon.bridge-site").
+
+</details>
+
 <details id="scraping">
 <summary><strong>Scraping the hosts</strong></summary>
 
@@ -97,7 +129,7 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 >
 > A `--limit` run therefore keeps every host, and Tailscale addresses (known only from facts) are remembered. VPN targets are scraped over plain HTTP inside the tunnel; TLS targets with the monitoring CA (no public CA trusted) and the scrape password. Every host appears as `instance="<inventory name>"`. Egress filtering lets Prometheus' account reach each exporter's port, at its address where the record holds one.
 >
-> **In the code:** [the targets](tasks/targets.yml#L31 "§doc mon.targets").
+> **In the code:** [the targets](tasks/targets.yml#L35 "§doc mon.targets").
 
 </details>
 
@@ -108,7 +140,7 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 >
 > The exporter is a host service for one project: Prometheus asks for `host-loopback`, its engine's network helper connects to `127.0.0.1` as the project's account, and the firewall's owner guard refuses every other account but root. In the VPN modes the monitoring server's exporter also listens on `127.0.0.1` for this. In TLS mode the certificate is checked for the host's recorded address.
 >
-> **In the code:** [the exporter side](../monitoring_exporter/tasks/transport.yml#L179 "§doc mexp.loopback"), [the guard](../projects/tasks/firewall.yml#L67 "§doc projects.host-service-guards").
+> **In the code:** [the exporter side](../monitoring_exporter/tasks/transport.yml#L189 "§doc mexp.loopback"), [the guard](../projects/tasks/firewall.yml#L67 "§doc projects.host-service-guards").
 
 </details>
 
@@ -140,7 +172,7 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 >
 > It listens on `127.0.0.1`, where the firewall lets only Alertmanager's account and root connect and systemd's IP filter drops any other address, and it asks for the password the three share as a bearer token; requests are limited in size and time. It writes one `monitoring-alert` syslog line per alert, at the alert's severity, for the webhook role, and queues one mail job that a second service raises with `host-alert` (sender and recipients come from `host-alert`, never from the request). The request handler runs with no network of its own and no capabilities (`systemd-analyze` 0.2, "SAFE"); mail is a separate service because Postfix's `postdrop` needs what that sandbox forbids.
 >
-> **In the code:** [the bridge](tasks/bridge.yml#L25 "§doc mon.bridge"), [the socket](templates/monitoring-alert-bridge.socket.j2#L24 "§doc mon.bridge-socket"), [the sandbox](templates/monitoring-alert-bridge@.service.j2#L18 "§doc mon.bridge-sandbox"), [Alertmanager's routing](templates/alertmanager.yml.j2#L20 "§doc mon.routing").
+> **In the code:** [the bridge](tasks/bridge.yml#L36 "§doc mon.bridge"), [the socket](templates/monitoring-alert-bridge.socket.j2#L27 "§doc mon.bridge-socket"), [the sandbox](templates/monitoring-alert-bridge@.service.j2#L18 "§doc mon.bridge-sandbox"), [Alertmanager's routing](templates/alertmanager.yml.j2#L21 "§doc mon.routing").
 
 </details>
 
@@ -162,7 +194,7 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 >
 > Metrics history, Grafana's database and Alertmanager's silences survive, so re-enabling continues where it left off. `monitoring_server_data_purge_enabled: true` deletes them too, irreversibly.
 >
-> **In the code:** [the removal](tasks/main.yml#L64 "§doc mon.disable").
+> **In the code:** [the removal](tasks/main.yml#L68 "§doc mon.disable").
 
 </details>
 
@@ -239,9 +271,9 @@ The images are pinned in the [samples](../../samples/monitoring/README.md)' Comp
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off](../common/defaults/main/monitoring.yml#L6 "§doc mon.enable-setting"); [which host runs which service](../common/defaults/main/monitoring.yml#L54 "§doc mon.services-setting"); [retention, timing and alert thresholds](defaults/main.yml#L10 "§doc mon.settings") and [the exporter's](../monitoring_exporter/defaults/main.yml#L10 "§doc mexp.settings"); `vault_monitoring_grafana_admin_password` (`secrets.yml`).
-- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc mon.overview") · [where it runs](../common/vars/main.yml#L36 "§doc mon.active") · [which host runs which service](../common/vars/main.yml#L43 "§doc mon.placement") · [the three projects](../common/vars/main.yml#L98 "§doc mon.projects") · [prerequisites](tasks/validate.yml#L9 "§doc mon.validate") · [the placement checked](tasks/validate.yml#L50 "§doc mon.placement-check") · [targets](tasks/targets.yml#L31 "§doc mon.targets") · [the shared password](tasks/password.yml#L15 "§doc mon.secrets") · [checked configuration](tasks/render.yml#L13 "§doc mon.validated") · [the bridge](tasks/bridge.yml#L25 "§doc mon.bridge") · [Grafana's admin password](tasks/grafana_admin.yml#L17 "§doc mon.grafana-admin") · [removal](tasks/main.yml#L64 "§doc mon.disable")
-- **Templates:** [Alertmanager's routing](templates/alertmanager.yml.j2#L20 "§doc mon.routing") · [host rules](templates/rules/node.yml.j2#L20 "§doc mon.rules-node") · [stack rules](templates/rules/stack.yml.j2#L15 "§doc mon.rules-stack") · [the bridge socket](templates/monitoring-alert-bridge.socket.j2#L24 "§doc mon.bridge-socket") · [its sandbox](templates/monitoring-alert-bridge@.service.j2#L18 "§doc mon.bridge-sandbox")
+- **Settings you change:** [on or off](../common/defaults/main/monitoring.yml#L6 "§doc mon.enable-setting"); [which host runs which service](../common/defaults/main/monitoring.yml#L54 "§doc mon.services-setting"); [outside sites](../common/defaults/main/monitoring.yml#L66 "§doc mon.sites-setting"); [retention, timing and alert thresholds](defaults/main.yml#L10 "§doc mon.settings") and [the exporter's](../monitoring_exporter/defaults/main.yml#L10 "§doc mexp.settings"); `vault_monitoring_grafana_admin_password` (`secrets.yml`).
+- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc mon.overview") · [where it runs](../common/vars/main.yml#L36 "§doc mon.active") · [which host runs which service](../common/vars/main.yml#L43 "§doc mon.placement") · [the three projects](../common/vars/main.yml#L120 "§doc mon.projects") · [prerequisites](tasks/validate.yml#L9 "§doc mon.validate") · [the placement checked](tasks/validate.yml#L50 "§doc mon.placement-check") · [targets](tasks/targets.yml#L35 "§doc mon.targets") · [the shared password](tasks/password.yml#L15 "§doc mon.secrets") · [checked configuration](tasks/render.yml#L13 "§doc mon.validated") · [the bridge](tasks/bridge.yml#L36 "§doc mon.bridge") · [Grafana's admin password](tasks/grafana_admin.yml#L17 "§doc mon.grafana-admin") · [removal](tasks/main.yml#L68 "§doc mon.disable")
+- **Templates:** [Alertmanager's routing](templates/alertmanager.yml.j2#L21 "§doc mon.routing") · [host rules](templates/rules/node.yml.j2#L20 "§doc mon.rules-node") · [stack rules](templates/rules/stack.yml.j2#L15 "§doc mon.rules-stack") · [the bridge socket](templates/monitoring-alert-bridge.socket.j2#L27 "§doc mon.bridge-socket") · [its sandbox](templates/monitoring-alert-bridge@.service.j2#L18 "§doc mon.bridge-sandbox")
 - **Tests:** the [monitoring_server scenario](../../molecule/README.md#moleculemonitoring_server--prometheus-alertmanager-grafana-and-the-alert-bridge) runs Prometheus and Alertmanager on one Debian host and Grafana on another, on Podman (egress filtering on), linked over a stand-in VPN, and a Rocky host in TLS mode. It checks the hardened containers, that each host runs only its own services, scraping, who reaches each port, Grafana's password following the vault, the alert path to email and chat, the refused placements, and removal. A real VPN tunnel and a real mail relay are not covered.
 
 ## Trade-offs
@@ -249,6 +281,7 @@ The images are pinned in the [samples](../../samples/monitoring/README.md)' Comp
 - **Alert delivery cannot report its own failure**; the `Watchdog` alert is there for an outside check, which this role does not set up.
 - **This server is the most valuable target in the fleet**: it can reach every exporter and holds their password.
 - **Local storage only**: losing the host loses the history (the alerting still works on a new one after a full run).
+- **An outside site is only as safe as its machine**: the playbook can't harden it, and its bundle holds the shared password, and Grafana's if Grafana runs there. Its services answer anyone on the VPN who has that password: unlike a host, a site has no firewall rule naming the one host that may connect.
 
 ## Going further
 

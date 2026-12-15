@@ -17,7 +17,9 @@
 # host sees it — its VPN address in a VPN mode, otherwise its inventory
 # address. Derived from monitoring_placement (the [monitoring_server] hosts
 # whose monitoring_services include prometheus); Alertmanager and Grafana
-# never scrape, so a host that runs only those is not admitted.
+# never scrape, so a host that runs only those is not admitted. In a VPN
+# mode, the outside sites that run Prometheus (monitoring_outside_sites) are
+# admitted at their VPN address too; a site cannot scrape a TLS-mode host.
 # monitoring_allowed_sources (defaults/main.yml) overrides the derivation
 # for NAT setups.
 # =============================================================================
@@ -28,7 +30,10 @@
     monitoring_exporter_mode: >-
       {{ 'wireguard' if (wireguard_enabled | bool)
          else ('tailscale' if (tailscale_enabled | bool) else 'tls') }}
-    monitoring_exporter_servers: "{{ monitoring_placement.prometheus }}"
+    monitoring_exporter_servers: "{{ monitoring_placement.prometheus | select('in', groups['all']) | list }}"
+    monitoring_exporter_site_sources: >-
+      {{ monitoring_placement.prometheus | reject('in', groups['all'])
+         | map('extract', monitoring_sites_by_name) | map(attribute='vpn_address') | map('string') | list }}
 
 # Without a monitoring server nobody may scrape the exporter, and an exporter
 # nobody scrapes is attack surface with no benefit. Fail with instructions
@@ -36,7 +41,9 @@
 - name: Require a monitoring server in the inventory
   ansible.builtin.assert:
     that:
-      - monitoring_exporter_servers | length > 0 or monitoring_allowed_sources | length > 0
+      - >-
+        monitoring_exporter_servers | length > 0 or monitoring_exporter_site_sources | length > 0
+        or monitoring_allowed_sources | length > 0
     fail_msg: >-
       monitoring_enabled is true, but no host in the inventory's
       [monitoring_server] group runs Prometheus, so there is nobody the
@@ -147,6 +154,9 @@
             {%- set ns.out = ns.out + [hv.monitoring_scrape_address | default(hv.ansible_host | default(s))] -%}
           {%- endif -%}
         {%- endfor -%}
+        {%- if monitoring_exporter_mode != 'tls' -%}
+          {%- set ns.out = ns.out + monitoring_exporter_site_sources -%}
+        {%- endif -%}
         {{ ns.out | unique }}
       {%- endif -%}
 

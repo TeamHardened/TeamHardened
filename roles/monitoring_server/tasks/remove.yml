@@ -3,9 +3,9 @@
 # tasks/remove.yml — take the monitoring server off a host
 #
 # Runs when monitoring_enabled is false, the host is not (any more) in the
-# [monitoring_server] inventory group, or its monitoring_services no longer
-# include Alertmanager, which the bridge serves. On a host that never ran it
-# every task is a no-op.
+# [monitoring_server] inventory group, or it is no longer the bridge's host
+# (beside Alertmanager, or an outside site's alert_bridge_host). On a host
+# that never ran it every task is a no-op.
 #
 # WHY: a monitoring server nobody maintains keeps the scrape password, a
 # map of the fleet and an outdated Grafana on the host. Switching it off

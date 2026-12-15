@@ -12,29 +12,26 @@
 
 # §doc mon.validated — Every file checked before it is used
 # The files of each service, and the check the projects role runs on each in
-# that service's image. The web configuration holds the password's bcrypt
-# hash, with a salt from the host name so the file is the same on every run.
-# Each host renders the files of the services it runs (monitoring_services):
-# Prometheus' need the scrape targets, which only a Prometheus host reads.
-- name: Render the configuration of this host's monitoring projects
+# that service's image (tasks/render_files.yml, which also renders the
+# outside sites' files). Each host renders the files of the services it
+# runs (monitoring_services): Prometheus' need the scrape targets, which
+# only a Prometheus host reads.
+- name: Render the configuration files of this host's monitoring services
+  ansible.builtin.include_tasks: render_files.yml
+  vars:
+    _render_services: "{{ monitoring_services }}"
+    _render_vars:
+      monitoring_server_place: "{{ inventory_hostname }}"
+      monitoring_server_targets: "{{ _targets }}"
+    _render_tls: "{{ _tls }}"
+    _targets: "{{ monitoring_server_targets | default([]) if 'prometheus' in monitoring_services else [] }}"
+    _tls: "{{ _targets | selectattr('tls') | list | length > 0 }}"
+
+- name: Hand this host's monitoring configuration to the projects role
   ansible.builtin.set_fact:
     monitoring_server_render:
       tls: "{{ _tls }}"
-      prometheus_files: >-
-        {{ {} if 'prometheus' not in monitoring_services else
-           {'prometheus.yml': {'content': lookup('ansible.builtin.template', 'prometheus.yml.j2'),
-                               'check': ['/bin/promtool', 'check', 'config', '--syntax-only', '/check/file']},
-            'rules/node.yml': {'content': lookup('ansible.builtin.template', 'rules/node.yml.j2'),
-                               'check': ['/bin/promtool', 'check', 'rules', '/check/file']},
-            'rules/stack.yml': {'content': lookup('ansible.builtin.template', 'rules/stack.yml.j2'),
-                                'check': ['/bin/promtool', 'check', 'rules', '/check/file']},
-            'rules/watchdog.yml': {'content': lookup('ansible.builtin.file', _sample ~ '/prometheus/config/rules/watchdog.yml'),
-                                   'check': ['/bin/promtool', 'check', 'rules', '/check/file']},
-            'web-config.yml': {'content': _web_config,
-                               'check': ['/bin/promtool', 'check', 'web-config', '/check/file']},
-            'promtool-http.yml': {'content': lookup('ansible.builtin.template', 'promtool-http.yml.j2')}}
-           | combine({'ca.crt': {'content': lookup('ansible.builtin.file', monitoring_server_pki_dir ~ '/ca.crt')}}
-                     if _tls else {}) }}
+      prometheus_files: "{{ _monitoring_server_files.prometheus }}"
       prometheus_host_services: >-
         {%- set out = [] -%}
         {%- for t in _targets if t.self -%}
@@ -52,21 +49,8 @@
                                   'comment': 'node_exporter on ' ~ t.host}) -%}
         {%- endfor -%}
         {{ out }}
-      alertmanager_files:
-        alertmanager.yml:
-          content: "{{ lookup('ansible.builtin.template', 'alertmanager.yml.j2') }}"
-          check: [/bin/amtool, check-config, /check/file]
-        web-config.yml:
-          content: "{{ _web_config }}"
-      grafana_files:
-        datasources/monitoring.yml:
-          content: "{{ lookup('ansible.builtin.template', 'grafana-datasources.yml.j2') }}"
-        dashboards/monitoring.yml:
-          content: "{{ lookup('ansible.builtin.file', _sample ~ '/grafana/config/dashboards/monitoring.yml') }}"
-        dashboards/node-overview.json:
-          content: "{{ lookup('ansible.builtin.file', _sample ~ '/grafana/config/dashboards/node-overview.json') }}"
+      alertmanager_files: "{{ _monitoring_server_files.alertmanager }}"
+      grafana_files: "{{ _monitoring_server_files.grafana }}"
   vars:
-    _sample: "{{ role_path }}/../../samples/monitoring"
-    _targets: "{{ monitoring_server_targets | default([]) }}"
+    _targets: "{{ monitoring_server_targets | default([]) if 'prometheus' in monitoring_services else [] }}"
     _tls: "{{ _targets | selectattr('tls') | list | length > 0 }}"
-    _web_config: "{{ lookup('ansible.builtin.template', 'web-config.yml.j2') }}"

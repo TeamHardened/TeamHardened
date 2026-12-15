@@ -6,14 +6,17 @@
 # connection (Accept=yes), so no bridge process runs between alerts and
 # each request is handled by a fresh process.
 #
-# Where it listens: ONLY on 127.0.0.1, never on a network interface; the
-# monitoring-alertmanager project reaches it as host-loopback.
+# Where it listens: beside a provisioned Alertmanager, ONLY on 127.0.0.1,
+# never on a network interface; the monitoring-alertmanager project reaches
+# it as host-loopback. For an Alertmanager at an outside site
+# (monitoring_outside_sites), ONLY on this host's VPN address instead.
 # Who may connect: ONLY Alertmanager — enforced three times: this IP filter
 # (an eBPF filter systemd attaches to the socket, so nothing from another
-# address is accepted even if a firewall rule is missing), the firewall's
-# owner guard on the port (only the project's account and root may connect;
-# host_services, roles/projects/tasks/firewall.yml), and the bearer token
-# the bridge checks.
+# address is accepted even if a firewall rule is missing); on loopback the
+# firewall's owner guard on the port (only the project's account and root
+# may connect; host_services, roles/projects/tasks/firewall.yml), on the
+# VPN a firewall rule for the site's address alone (tasks/bridge.yml); and
+# the bearer token the bridge checks.
 
 [Unit]
 Description=Alert bridge socket (Alertmanager → email + syslog)
@@ -22,7 +25,12 @@ After=network.target
 
 [Socket]
 {# §doc mon.bridge-socket — Listening for Alertmanager only #}
-ListenStream=127.0.0.1:{{ monitoring_alert_bridge_port }}
+ListenStream={{ monitoring_server_bridge_listen }}:{{ monitoring_alert_bridge_port }}
+{% if monitoring_server_bridge_listen != '127.0.0.1' %}
+# The VPN address may not exist yet when sockets start at boot (the tunnel
+# comes up later): bind to it anyway, and receive once it does.
+FreeBind=yes
+{% endif %}
 Accept=yes
 # Alertmanager sends one request per notification; a handful in parallel is
 # plenty. Anything beyond is refused instead of forking without limit.
@@ -32,7 +40,7 @@ MaxConnectionsPerSource=4
 TriggerLimitIntervalSec=10s
 TriggerLimitBurst=50
 IPAddressDeny=any
-IPAddressAllow=127.0.0.1
+IPAddressAllow={{ monitoring_server_bridge_sources | join(' ') }}
 
 [Install]
 WantedBy=sockets.target

@@ -8,23 +8,28 @@
 #      monitoring_services and no other; each container healthy, its
 #      process not root on the host, read-only root, no capabilities,
 #      no-new-privileges, seccomp, the image the projects role checked and
-#      handed over; the alert bridge only beside Alertmanager; the shared
-#      password the one generated on the controller
+#      handed over; the alert bridge only on the site's alert_bridge_host;
+#      the shared password the one generated on the controller
 #   2. Prometheus: every host UP (self over host-loopback, the Grafana host
-#      over the stand-in VPN, the Rocky host over TLS + basic auth); its API refuses requests without the password;
+#      over the stand-in VPN, the Rocky host over TLS + basic auth), and the
+#      site's Alertmanager; its API refuses requests without the password;
 #      only Prometheus' account reaches the exporters
 #   3. Grafana, on the other host: API only with the vault password, set
 #      back when Grafana's own differs; both data sources reach their
-#      services across the hosts; dashboard provisioned
-#   4. reachability: the bridge answers Alertmanager (401 without the
-#      token) and root, never another account; on the Grafana host only
-#      Grafana's account reaches the linked ports; nothing is reachable
-#      from the monitored host
+#      services across the VPN; dashboard provisioned
+#   4. reachability: the bridge answers the site's Alertmanager (401
+#      without the token), nothing else, not even root on its host; on the
+#      Grafana host only Grafana's account reaches the linked ports;
+#      nothing is reachable from the monitored host
+#   4a. the outside site: its bundle private on the controller, its
+#      Alertmanager healthy, read-only, without capabilities, on its VPN
+#      address only
 #   5. end to end: a failed unit on the Rocky host → alert → email (captured
 #      in the journal) + webhook posts (alert_level respected) → resolved
 #   6. the bridge's sandbox exposure score
 #   7. the placement checks refuse a second Alertmanager, a misspelt
-#      service, and services on hosts without a shared VPN
+#      service, services on hosts without a shared VPN, and a site named
+#      after an inventory host
 # =============================================================================
 
 # The Rocky host's address comes from its facts.
@@ -41,6 +46,8 @@
     services: "{{ monitoring_services }}"
     others: "{{ ['prometheus', 'alertmanager', 'grafana'] | reject('in', monitoring_services) | list }}"
     web_password: "{{ lookup('ansible.builtin.file', test_pki_dir ~ '/web_password') }}"
+    # The site's alert_bridge_host (converge.yml).
+    bridge_here: "{{ inventory_hostname == 'monserver-debian13' }}"
   tasks:
     # --- 1. Projects ------------------------------------------------------------
 
@@ -56,8 +63,8 @@
         that: units.stdout_lines == services | map('regex_replace', '^.*$', 'active') | list
         fail_msg: "{{ services }}: {{ units.stdout_lines }}"
 
-    # The bridge serves Alertmanager, so it runs on its host alone; the
-    # other host has no copy of the password either.
+    # The bridge serves the site's Alertmanager from its alert_bridge_host
+    # alone; the other host has no copy of the password either.
     - name: List the projects placed elsewhere and the alert bridge
       ansible.builtin.shell: |
         for s in {{ others | join(' ') }}; do
@@ -70,13 +77,13 @@
       register: placed
       changed_when: false
 
-    - name: Assert no project placed elsewhere runs here, and the bridge only beside Alertmanager
+    - name: Assert no project placed elsewhere runs here, and the bridge only on its host
       ansible.builtin.assert:
         that:
           - placed.stdout is not search('unit [1-9]')
           - placed.stdout is not search('account [1-9]')
-          - "('bridge: active' in placed.stdout) == ('alertmanager' in services)"
-          - "('secrets: present' in placed.stdout) == ('alertmanager' in services)"
+          - "('bridge: active' in placed.stdout) == (bridge_here | bool)"
+          - "('secrets: present' in placed.stdout) == (bridge_here | bool)"
         fail_msg: "{{ placed.stdout }}"
 
     - name: Read the bridge's copy of the shared password
@@ -84,7 +91,7 @@
         src: /etc/monitoring-server/web_password
       register: bridge_password
       no_log: true
-      when: "'alertmanager' in services"
+      when: bridge_here | bool
 
     - name: Assert the bridge's copy is the password generated on the controller
       ansible.builtin.assert:
@@ -93,7 +100,7 @@
           - (bridge_password.content | b64decode | trim) == web_password
         quiet: true
       no_log: true
-      when: "'alertmanager' in services"
+      when: bridge_here | bool
 
     # Seen from the host: the kernel's view of each container's main
     # process, not only what the engine says it configured.
@@ -137,7 +144,7 @@
       loop_control:
         label: "{{ item.item }}"
 
-- name: Verify — Prometheus, Alertmanager and the alert bridge
+- name: Verify — Prometheus and the alert bridge
   hosts: monserver-debian13
   become: true
   gather_facts: false
@@ -147,6 +154,7 @@
     web_password: "{{ lookup('ansible.builtin.file', test_pki_dir ~ '/web_password') }}"
     rocky_ip: "{{ hostvars['monhost-rockylinux10'].ansible_facts.default_ipv4.address }}"
     grafana_ip: "{{ hostvars['mongrafana-debian13'].ansible_facts.default_ipv4.address }}"
+    own_ip: "{{ ansible_facts.default_ipv4.address }}"
     rules_dir: /var/lib/project-accounts/ct-monitoring-prometheus/project-configs/prometheus/rules
   tasks:
     # --- 2. Prometheus ----------------------------------------------------------
@@ -190,15 +198,16 @@
         _self: "{{ targets.json.data.activeTargets | selectattr('labels.instance', 'equalto', 'monserver-debian13') | list }}"
         _remote: "{{ targets.json.data.activeTargets | selectattr('labels.instance', 'equalto', 'monhost-rockylinux10') | list }}"
         _grafana_host: "{{ targets.json.data.activeTargets | selectattr('labels.instance', 'equalto', 'mongrafana-debian13') | list }}"
-        _am: "{{ targets.json.data.activeTargets | selectattr('labels.instance', 'equalto', 'monserver-debian13:alertmanager') | list }}"
+        # The site's Alertmanager, through the link over the VPN.
+        _am: "{{ targets.json.data.activeTargets | selectattr('labels.instance', 'equalto', 'home-nas:alertmanager') | list }}"
 
     # Egress filtering is on: Prometheus' account may reach the exporter
-    # port on the Rocky host, Alertmanager's may not (000: no answer).
-    - name: Reach the Rocky exporter as Prometheus' and Alertmanager's accounts
+    # port on the Rocky host, another account may not (000: no answer).
+    - name: Reach the Rocky exporter as Prometheus' account and another
       ansible.builtin.shell: |
         c() { runuser -u "$1" -- curl -sk -o /dev/null -m 5 -w '%{http_code}' "https://{{ rocky_ip }}:9100/metrics"; }
         echo "prometheus: $(c ct-monitoring-prometheus)"
-        echo "alertmanager: $(c ct-monitoring-alertmanager)"
+        echo "nobody: $(c nobody)"
       args:
         chdir: /
       register: egress
@@ -208,39 +217,45 @@
       ansible.builtin.assert:
         that:
           - "'prometheus: 401' in egress.stdout"
-          - "'alertmanager: 000' in egress.stdout"
+          - "'nobody: 000' in egress.stdout"
         fail_msg: "{{ egress.stdout }}"
 
     # --- 4. Reachability -----------------------------------------------------------
 
-    # Alertmanager reaches the bridge (401: no token sent); Prometheus'
-    # container has host-loopback too, but the firewall refuses its account;
-    # on the host only root gets through (the control), never another account.
-    - name: Try the alert bridge from the containers and the host
+    # The bridge serves the site's Alertmanager, on this host's VPN address
+    # only: the site's container reaches it (401: no token sent); on this
+    # host nothing listens on 127.0.0.1, and the socket's IP filter refuses
+    # this host's own address, root included.
+    - name: Try the alert bridge from the site's Alertmanager and from this host
       ansible.builtin.shell: |
-        w() { molecule-as "ct-monitoring-$1" podman exec "monitoring-$1-$1-1" \
-                wget -q -O- -T 5 --post-data '{}' http://host-loopback:9095/alert 2>&1 | tail -n 1; }
-        c() { runuser -u "$1" -- curl -s -o /dev/null -m 5 -w '%{http_code}' -d '{}' http://127.0.0.1:9095/alert; }
-        echo "alertmanager: $(w alertmanager)"
-        echo "prometheus: $(w prometheus)"
-        echo "root: $(curl -s -o /dev/null -m 5 -w '%{http_code}' -d '{}' http://127.0.0.1:9095/alert)"
-        echo "nobody: $(c nobody)"
-        echo "prometheus-account: $(c ct-monitoring-prometheus)"
+        c() { curl -s -o /dev/null -m 5 -w '%{http_code}' -d '{}' "http://$1:9095/alert"; }
+        echo "root-loopback: $(c 127.0.0.1)"
+        echo "root-vpn: $(c {{ own_ip }})"
+        echo "prometheus: $(molecule-as ct-monitoring-prometheus podman exec monitoring-prometheus-prometheus-1 \
+                              wget -q -O- -T 5 --post-data '{}' http://host-loopback:9095/alert 2>&1 | tail -n 1)"
       args:
         chdir: /
         executable: /bin/bash
       register: bridge
       changed_when: false
 
-    - name: Assert only Alertmanager and root reach the bridge
+    - name: Try the alert bridge from the site's Alertmanager container
+      ansible.builtin.shell: |
+        docker exec monitoring-alertmanager-1 wget -q -O- -T 5 --post-data '{}' \
+          http://{{ own_ip }}:9095/alert 2>&1 | tail -n 1
+      delegate_to: monsite-debian13
+      register: bridge_site
+      changed_when: false
+      failed_when: false
+
+    - name: Assert only the site's Alertmanager reaches the bridge
       ansible.builtin.assert:
         that:
-          - "bridge.stdout is search('alertmanager: .*401')"
+          - "bridge_site.stdout is search('401')"
+          - "'root-loopback: 000' in bridge.stdout"
+          - "'root-vpn: 000' in bridge.stdout"
           - "bridge.stdout is not search('prometheus: .*401')"
-          - "'root: 401' in bridge.stdout"
-          - "'nobody: 000' in bridge.stdout"
-          - "'prometheus-account: 000' in bridge.stdout"
-        fail_msg: "{{ bridge.stdout }}"
+        fail_msg: "{{ bridge.stdout }} / site: {{ bridge_site.stdout }}"
 
     # --- 6. Sandbox score -------------------------------------------------------------
 
@@ -379,6 +394,7 @@
     grafana: http://127.0.0.1:3000
     grafana_password: "{{ test_grafana_password }}"
     monserver_ip: "{{ hostvars['monserver-debian13'].ansible_facts.default_ipv4.address }}"
+    site_ip: "{{ hostvars['monsite-debian13'].ansible_facts.default_ipv4.address }}"
   tasks:
     # --- 3. Grafana ------------------------------------------------------------------
 
@@ -483,10 +499,11 @@
     # host: egress filtering lets that account alone send there.
     - name: Try the linked ports on the other host as Grafana's account and another
       ansible.builtin.shell: |
-        c() { runuser -u "$1" -- curl -s -o /dev/null -m 5 -w '%{http_code}' "http://{{ monserver_ip }}:$2/"; }
-        echo "grafana-9090: $(c ct-monitoring-grafana 9090)"
-        echo "grafana-9093: $(c ct-monitoring-grafana 9093)"
-        echo "nobody-9090: $(c nobody 9090)"
+        c() { runuser -u "$1" -- curl -s -o /dev/null -m 5 -w '%{http_code}' "http://$2/"; }
+        echo "grafana-9090: $(c ct-monitoring-grafana {{ monserver_ip }}:9090)"
+        echo "grafana-9093: $(c ct-monitoring-grafana {{ site_ip }}:9093)"
+        echo "nobody-9090: $(c nobody {{ monserver_ip }}:9090)"
+        echo "nobody-9093: $(c nobody {{ site_ip }}:9093)"
       args:
         chdir: /
       register: linked
@@ -498,15 +515,72 @@
           - "'grafana-9090: 401' in linked.stdout"
           - "'grafana-9093: 401' in linked.stdout"
           - "'nobody-9090: 000' in linked.stdout"
+          - "'nobody-9093: 000' in linked.stdout"
         fail_msg: "{{ linked.stdout }}"
+
+# --- 4a. The outside site --------------------------------------------------------
+- name: Verify — the outside site's bundle and its Alertmanager
+  hosts: monsite-debian13
+  become: true
+  gather_facts: false
+  vars:
+    bundle: "{{ inventory_dir }}/.monitoring-sites"
+    site_ip: "{{ ansible_facts.default_ipv4.address }}"
+  tasks:
+    # On the controller: private, kept out of the deployment's repository,
+    # and replaced by none of the converges since the first (no .previous).
+    - name: Read the bundle's permissions on the controller
+      ansible.builtin.shell: |
+        stat -c '%n %a' {{ bundle | quote }}/home-nas {{ bundle | quote }}/home-nas/web_password.txt \
+          {{ bundle | quote }}/home-nas/alertmanager/config
+        cat {{ bundle | quote }}/.gitignore
+        test -e {{ bundle | quote }}/home-nas.previous && echo previous || echo no-previous
+      delegate_to: localhost
+      become: false
+      register: bundle_stat
+      changed_when: false
+
+    - name: Assert the bundle is private and has not been replaced
+      ansible.builtin.assert:
+        that:
+          - bundle_stat.stdout_lines[0] is search(' 700$')
+          - bundle_stat.stdout_lines[1] is search(' 644$')
+          - bundle_stat.stdout_lines[2] is search(' 755$')
+          - "'*' in bundle_stat.stdout_lines"
+          - "'no-previous' in bundle_stat.stdout_lines"
+        fail_msg: "{{ bundle_stat.stdout_lines }}"
+
+    # On the site, as the samples harden it: the image pinned by digest,
+    # read-only, no capabilities, no new privileges; its port on the VPN
+    # address (and the sample's loopback one), nowhere else.
+    - name: Inspect the site's Alertmanager
+      ansible.builtin.shell: |
+        c=monitoring-alertmanager-1
+        docker inspect -f 'health={{ '{{' }}.State.Health.Status{{ '}}' }} ro={{ '{{' }}.HostConfig.ReadonlyRootfs{{ '}}' }} caps={{ '{{' }}.HostConfig.CapDrop{{ '}}' }} secopt={{ '{{' }}.HostConfig.SecurityOpt{{ '}}' }} image={{ '{{' }}.Config.Image{{ '}}' }}' "$c"
+        docker port "$c"
+      register: site_am
+      changed_when: false
+
+    - name: Assert the site's Alertmanager is healthy, hardened and on the VPN address
+      ansible.builtin.assert:
+        that:
+          - site_am.stdout is search('health=healthy')
+          - site_am.stdout is search('ro=true')
+          - site_am.stdout is search('caps=.ALL.')
+          - site_am.stdout is search('no-new-privileges')
+          - site_am.stdout is search('image=prom/alertmanager:[^ ]+@sha256:')
+          - site_am.stdout_lines[1:] | sort == ['9093/tcp -> 127.0.0.1:9093', '9093/tcp -> ' ~ site_ip ~ ':9093'] | sort
+        fail_msg: "{{ site_am.stdout_lines }}"
 
 - name: Verify — the monitoring services are not reachable from another host
   hosts: monhost-rockylinux10
   become: true
   gather_facts: false
   tasks:
-    # Prometheus and Alertmanager listen on the VPN address too, for
-    # Grafana, but the firewall admits only the Grafana host there.
+    # Prometheus listens on the VPN address too, for Grafana, and the alert
+    # bridge for the site's Alertmanager, but the firewall admits only
+    # those there. (The site's Alertmanager answers anyone on the VPN, with
+    # a password: a site has no firewall the playbook manages.)
     - name: Try Grafana, Prometheus, Alertmanager and the alert bridge from the Rocky host
       ansible.builtin.command:
         argv: [curl, -s, -o, /dev/null, --max-time, "5", "http://{{ hostvars[item.0].ansible_facts.default_ipv4.address }}:{{ item.1 }}/"]
@@ -516,6 +590,17 @@
       failed_when: remote.rc == 0
 
 # --- 7. Placement checks ----------------------------------------------------------
+# The stand-in VPN of converge.yml: facts do not outlive a playbook, and
+# the site's check needs its alert_bridge_host on the VPN.
+- name: Verify — the stand-in VPN again, for the placement checks
+  hosts: monitoring_server
+  gather_facts: false
+  tasks:
+    - name: Give the monitoring hosts their stand-in VPN address
+      ansible.builtin.set_fact:
+        wireguard_enabled: true
+        wireguard_ip: "{{ ansible_facts.default_ipv4.address }}"
+
 # The role's checks with a placement given as parameters (they outrank the
 # derived one), each of which must refuse.
 - name: Verify — the placement checks refuse what cannot work
@@ -527,6 +612,11 @@
       # The verify plays do not set it: without it the derived placement
       # is empty, and the count check would refuse every case first.
       monitoring_enabled: true
+      monitoring_outside_sites:
+        - name: home-nas
+          vpn_address: "{{ hostvars['monsite-debian13'].ansible_facts.default_ipv4.address }}"
+          services: [alertmanager]
+          alert_bridge_host: monserver-debian13
       container_platform: podman
       vault_monitoring_grafana_admin_password: "{{ test_grafana_password }}"
   tasks:
@@ -570,13 +660,20 @@
 
     - name: Refuse services on two hosts without a shared VPN
       block:
-        - name: Validate the placement as if the hosts had no VPN
+        - name: Validate the placement as if the Grafana host had no VPN
           ansible.builtin.include_role:
             name: monitoring_server
             tasks_from: validate.yml
           vars:
             <<: *placement_base
-            projects_link_vpn: {}
+            # The Grafana host left out of the VPN.
+            projects_link_vpn:
+              monserver-debian13:
+                mode: wireguard
+                address: "{{ hostvars['monserver-debian13'].ansible_facts.default_ipv4.address }}"
+              home-nas:
+                mode: site
+                address: "{{ hostvars['monsite-debian13'].ansible_facts.default_ipv4.address }}"
         - name: Fail, the link without a VPN was accepted
           ansible.builtin.set_fact:
             refused_no_vpn: false
@@ -586,9 +683,32 @@
             # A loop's failure: each item's message is in its results.
             refused_no_vpn: "{{ ansible_failed_result | to_json is search('works over a VPN only') }}"
 
+    - name: Refuse an outside site named after an inventory host
+      block:
+        - name: Validate a site that takes the Rocky host's name
+          ansible.builtin.include_role:
+            name: monitoring_server
+            tasks_from: validate.yml
+          vars:
+            <<: *placement_base
+            monitoring_outside_sites:
+              - name: monhost-rockylinux10
+                vpn_address: "{{ hostvars['monsite-debian13'].ansible_facts.default_ipv4.address }}"
+                services: [alertmanager]
+                alert_bridge_host: monserver-debian13
+        - name: Fail, the site was accepted
+          ansible.builtin.set_fact:
+            refused_site_name: false
+      rescue:
+        - name: Note the refusal
+          ansible.builtin.set_fact:
+            # A loop's failure: each item's message is in its results.
+            refused_site_name: "{{ ansible_failed_result | to_json is search('no inventory host') }}"
+
     - name: Assert each placement was refused, with its reason
       ansible.builtin.assert:
         that:
           - refused_two_alertmanagers | bool
           - refused_misspelt | bool
           - refused_no_vpn | bool
+          - refused_site_name | bool

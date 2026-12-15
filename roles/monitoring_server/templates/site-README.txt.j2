@@ -1,0 +1,63 @@
+{% set site = monitoring_server_site %}
+{% set w = monitoring_server_site_wiring %}
+Monitoring at the outside site "{{ site.name }}"
+{{ '=' * (32 + site.name | length) }}
+
+This directory runs {{ site.services | join(', ') }} for the deployment, on
+a machine the playbook does not provision (a NAS's container app, or any
+machine with Docker). The playbook writes it on every run; do not edit it
+here, change the deployment's settings and run the playbook again.
+
+KEEP IT PRIVATE. It holds, in plain text, the password the monitoring
+services share (web_password.txt){% if 'grafana' in site.services %}, Grafana's admin password
+(grafana/admin_password.txt){% endif %} and a map of every host. Copy it to
+this site only, keep it readable by its owner only (chmod 700), and never
+commit it.
+
+What the site needs
+-------------------
+- Docker with Docker Compose 2.24 or later (`docker compose version`).
+- The VPN up, with this site at {{ site.vpn_address }} (the address in
+  monitoring_outside_sites). The services reach the monitoring hosts, and
+  are reached, only over it.
+- Its admin interface off the internet, and its firmware updates applied
+  promptly: this site runs a root Docker daemon the playbook does not
+  harden.
+
+Starting it, and every update
+-----------------------------
+1. Copy this whole directory to the site, beside the running one, for
+   example:  scp -r {{ site.name }} nas:monitoring/{{ site.name }}.new
+2. On the site, in the new directory, check every configuration file in
+   its service's own image, then start it:
+     sh check.sh && docker compose up -d --wait
+   The project is always named "monitoring", so the new bundle takes over
+   the running services and keeps their data.
+3. If a check fails, the running bundle stays as it is. If the start
+   fails, start the previous directory again:
+     docker compose up -d --wait
+   On the controller, the bundle before this one is kept beside it as
+   {{ site.name }}.previous .
+
+What runs here
+--------------
+{% for svc in site.services %}
+- {{ svc }} ({{ w[svc].project }}){% if w[svc].published | length > 0 %}: port {{ w[svc].published | join(', ') }} on {{ site.vpn_address }}{% endif %}
+
+{% for h in w[svc].extra_hosts %}
+  reaches {{ h.split(':') | first }} at {{ h.split(':') | last }}
+{% endfor %}
+{% endfor %}
+{% if 'alertmanager' in site.services %}
+  Alerts go to the alert bridge on {{ site.alert_bridge_host }}, which emails
+  them and posts them to chat: this site needs no mail account.
+{% endif %}
+{% if 'grafana' in site.services %}
+
+Grafana: http://{{ site.vpn_address }}:3000 from a machine on the VPN, as
+admin with grafana/admin_password.txt .
+{% endif %}
+
+Backups: the services' data is in the Docker volumes monitoring_*. Back
+them up with the site's own tools; losing them loses the metrics history
+{% if 'grafana' in site.services %}and Grafana's hand-made dashboards{% else %}and silences{% endif %}, nothing more.

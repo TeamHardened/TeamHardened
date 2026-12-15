@@ -5,7 +5,8 @@
 #
 # Every alert goes to ONE receiver: the alert bridge, a sandboxed host
 # service on the host's loopback (127.0.0.1:{{ monitoring_alert_bridge_port }}, which the
-# container reaches as host-loopback).
+# container reaches as host-loopback), or, for an Alertmanager at an outside
+# site, on the VPN address of the site's alert_bridge_host.
 # The bridge raises one email per notification with host-alert (base role,
 # recorded in syslog, then emailed to {{ alert_email | default('the alert address') }}) and writes one
 # syslog line per alert, which the webhook role
@@ -47,7 +48,7 @@ inhibit_rules:
 receivers:
   - name: alert-bridge
     webhook_configs:
-      - url: "http://host-loopback:{{ monitoring_alert_bridge_port }}/alert"
+      - url: {{ (monitoring_server_bridge_url | default('http://host-loopback:' ~ monitoring_alert_bridge_port ~ '/alert')) | to_json }}
         # "Resolved" messages are delivered too, so the mailbox and the chat
         # channel show when a problem is over.
         send_resolved: true

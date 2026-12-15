@@ -1,0 +1,104 @@
+---
+# =============================================================================
+# tasks/site_files.yml — the bundle of one outside site (_site), for
+# tasks/sites.yml: its files in _monitoring_server_site_bundles[<site>], and
+# the checks a provisioned host can run in _monitoring_server_site_checks
+# =============================================================================
+
+# Its Prometheus scrapes each inventory host's exporter at the recorded VPN
+# address (sites.yml refused TLS ones); its Alertmanager sends to the alert
+# bridge of its alert_bridge_host, at that host's VPN address.
+- name: Render the configuration files of an outside site
+  ansible.builtin.include_tasks: render_files.yml
+  vars:
+    _render_services: "{{ _site.services }}"
+    _render_tls: false
+    _render_vars:
+      monitoring_server_place: "{{ _site.name }}"
+      monitoring_server_targets: >-
+        {%- set out = [] -%}
+        {%- for r in _monitoring_server_records | default([]) if r.host in groups['all'] -%}
+          {%- set _ = out.append({'host': r.host, 'mode': r.mode, 'tls': false, 'self': false,
+                                  'address': r.address, 'server_name': r.address, 'port': r.port | int}) -%}
+        {%- endfor -%}
+        {{ out }}
+      monitoring_server_bridge_url: >-
+        {{ ('http://' ~ projects_link_vpn[_site.alert_bridge_host].address ~ ':' ~ monitoring_alert_bridge_port ~ '/alert')
+           if 'alertmanager' in _site.services else '' }}
+
+# Per service: the sample's Compose file as it stands, site.yml beside it,
+# and its configuration. A service another place links to publishes its
+# port on the site's VPN address (Grafana's too, for the admins on the
+# VPN); one that links elsewhere reaches it by the same name as on a host,
+# at that place's VPN address. Services that need neither stay on the
+# bundle's internal network, with no route out.
+- name: Assemble the bundle of an outside site
+  ansible.builtin.set_fact:
+    _monitoring_server_site_bundles: >-
+      {{ _monitoring_server_site_bundles | combine({_site.name: _files}) }}
+    _monitoring_server_site_checks: >-
+      {{ _monitoring_server_site_checks + _checks }}
+  vars:
+    _sample: "{{ role_path }}/../../samples/monitoring"
+    _name: "{{ _site.name }}"
+    _from_here: "{{ monitoring_links | selectattr('host', 'equalto', _name) | rejectattr('to_host', 'equalto', _name) | list }}"
+    _to_here: "{{ monitoring_links | selectattr('to_host', 'equalto', _name) | rejectattr('host', 'equalto', _name) | list }}"
+    # {service: {published: [ports], extra_hosts: [name:address], out: bool, image}}
+    _wiring: >-
+      {%- set out = {} -%}
+      {%- for svc in _site.services -%}
+        {%- set project = 'monitoring-' ~ svc -%}
+        {%- set port = monitoring_server_service_ports[svc] -%}
+        {%- set published = [port] if (svc == 'grafana' or _to_here | selectattr('project', 'equalto', project) | list | length > 0) else [] -%}
+        {%- set hosts = [] -%}
+        {%- for lk in _from_here if lk.consumer == project -%}
+          {%- set _ = hosts.append(lk.project ~ ':' ~ projects_link_vpn[lk.to_host].address) -%}
+        {%- endfor -%}
+        {%- set compose = lookup('ansible.builtin.file', _sample ~ '/' ~ svc ~ '/docker-compose.yml') -%}
+        {%- set _ = out.update({svc: {
+              'project': project,
+              'published': published,
+              'extra_hosts': hosts | unique | list,
+              'out': svc in ['prometheus', 'alertmanager'] or published | length > 0 or hosts | length > 0,
+              'compose': compose,
+              'image': (compose | from_yaml).services[svc].image}}) -%}
+      {%- endfor -%}
+      {{ out }}
+    _tv:
+      monitoring_server_site: "{{ _site }}"
+      monitoring_server_site_wiring: "{{ _wiring }}"
+      monitoring_server_site_files: "{{ _monitoring_server_files }}"
+    _files: >-
+      {%- set out = [
+            {'path': 'compose.yml', 'content': lookup('ansible.builtin.template', 'site-compose.yml.j2', template_vars=_tv)},
+            {'path': 'check.sh', 'content': lookup('ansible.builtin.template', 'site-check.sh.j2', template_vars=_tv), 'mode': '0755'},
+            {'path': 'README.txt', 'content': lookup('ansible.builtin.template', 'site-README.txt.j2', template_vars=_tv)},
+            {'path': 'web_password.txt', 'content': monitoring_server_web_password}] -%}
+      {%- for svc in _site.services -%}
+        {%- set _ = out.append({'path': svc ~ '/docker-compose.yml', 'content': _wiring[svc].compose ~ '\n'}) -%}
+        {%- set _ = out.append({'path': svc ~ '/site.yml',
+                                'content': lookup('ansible.builtin.template', 'site-override.yml.j2',
+                                                  template_vars=_tv | combine({'monitoring_server_site_service': svc}))}) -%}
+        {%- for path, f in _monitoring_server_files[svc].items() -%}
+          {%- set _ = out.append({'path': svc ~ '/config/' ~ path, 'content': f.content}) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {%- if 'prometheus' in _site.services -%}
+        {%- set _ = out.append({'path': 'prometheus/scrape_password.txt', 'content': monitoring_server_no_scrape_password}) -%}
+      {%- endif -%}
+      {%- if 'grafana' in _site.services -%}
+        {%- set _ = out.append({'path': 'grafana/admin_password.txt', 'content': vault_monitoring_grafana_admin_password}) -%}
+      {%- endif -%}
+      {{ out }}
+    # The files a provisioned host can check: one that runs the same service.
+    _checks: >-
+      {%- set out = [] -%}
+      {%- for svc in _site.services -%}
+        {%- set hosts = monitoring_placement[svc] | select('in', groups['all']) | list -%}
+        {%- for path, f in _monitoring_server_files[svc].items() if hosts and f.check is defined -%}
+          {%- set _ = out.append({'site': _name, 'service': svc, 'path': path, 'content': f.content,
+                                  'check': f.check, 'check_host': hosts | first}) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+  no_log: true

@@ -13,7 +13,7 @@
 # name so the file is the same each run.
 basic_auth_users:
   {{ monitoring_server_web_user }}: "{{ monitoring_server_web_password
-      | password_hash('bcrypt', salt=((inventory_hostname ~ ':monitoring-web') | hash('sha256'))[:21] ~ 'e', rounds=10) }}"
+      | password_hash('bcrypt', salt=(((monitoring_server_place | default(inventory_hostname)) ~ ':monitoring-web') | hash('sha256'))[:21] ~ 'e', rounds=10) }}"
 
 http_server_config:
   headers:
