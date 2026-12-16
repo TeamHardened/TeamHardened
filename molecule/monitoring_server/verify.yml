@@ -586,14 +586,23 @@
         force_basic_auth: true
 
     # Only Grafana's account may reach the ports it links to on the other
-    # host: egress filtering lets that account alone send there.
+    # host. Here egress filtering would refuse another account too, so the
+    # refusals must also show on the link guards' own counters
+    # (projects.remote-link-guards): a host without egress filtering relies
+    # on them alone.
     - name: Try the linked ports on the other host as Grafana's account and another
       ansible.builtin.shell: |
         c() { runuser -u "$1" -- curl -s -o /dev/null -m 5 -w '%{http_code}' "http://$2/"; }
+        n() { iptables -L ufw-projects-output -v -n -x | awk -v m="ctorigdst $1 ctorigdstport $2 " '/REJECT/ && index($0, m) {s+=$1} END {print s+0}'; }
+        g0=$(( $(n {{ monserver_ip }} 9090) + $(n {{ site_ip }} 9093) ))
         echo "grafana-9090: $(c ct-monitoring-grafana {{ monserver_ip }}:9090)"
         echo "grafana-9093: $(c ct-monitoring-grafana {{ site_ip }}:9093)"
+        g1=$(( $(n {{ monserver_ip }} 9090) + $(n {{ site_ip }} 9093) ))
         echo "nobody-9090: $(c nobody {{ monserver_ip }}:9090)"
         echo "nobody-9093: $(c nobody {{ site_ip }}:9093)"
+        g2=$(( $(n {{ monserver_ip }} 9090) + $(n {{ site_ip }} 9093) ))
+        echo "guard-grafana: $(( g1 - g0 ))"
+        echo "guard-nobody: $([ $(( g2 - g1 )) -ge 2 ] && echo refused || echo "missed ($(( g2 - g1 )))")"
       args:
         chdir: /
       register: linked
@@ -606,6 +615,8 @@
           - "'grafana-9093: 401' in linked.stdout"
           - "'nobody-9090: 000' in linked.stdout"
           - "'nobody-9093: 000' in linked.stdout"
+          - "'guard-grafana: 0' in linked.stdout"
+          - "'guard-nobody: refused' in linked.stdout"
         fail_msg: "{{ linked.stdout }}"
 
 # --- 4a. The outside site --------------------------------------------------------

@@ -6,7 +6,9 @@
       firewall_owner_rules_title      what the block is for (comment)
       firewall_owner_rules_redirects  [{port, proto, target, interfaces}]
                                       interfaces: if set, the only ones redirected
-      firewall_owner_rules_guards     [{port, allowed_uids, allowed_gids, label}]
+      firewall_owner_rules_guards     [{port, dest, allowed_uids, allowed_gids, label}]
+                                      dest: '' for loopback, or an IPv4
+                                      address (a linked host's VPN address)
       firewall_owner_rules_accounts   [{name, uid, kind, egress_any, egress,
                                        loopback_only, dns}]
                                       dns: false drops DNS too, so with no
@@ -76,14 +78,21 @@ COMMIT
 # connect; anyone else would bypass the WAF. Matched on the ORIGINAL destination
 # (conntrack): Docker rewrites a loopback-published port to the container's
 # address before this chain sees the packet.
-{% for g in firewall_owner_rules_guards %}
+# A guard with a VPN address does the same for a project linked on another
+# host: the provider admits this host, so only the linking project's account
+# (and root) may connect from here (IPv4 only, like the VPN addresses). It
+# refuses with an ICMP error, not a TCP reset: the reset would come from the
+# VPN address on lo, which Tailscale's own rules drop as spoofed, so the
+# caller would wait for its timeout instead of failing at once (tested).
+{% for g in firewall_owner_rules_guards if not g.dest | default('') or firewall_owner_rules_family == '4' %}
+{%   set d = g.dest | default('') or lo %}
 {%   for uid in g.allowed_uids | unique %}
--A {{ p }}-output -p tcp -m conntrack --ctorigdst {{ lo }} --ctorigdstport {{ g.port }} -m owner --uid-owner {{ uid }} -j ACCEPT
+-A {{ p }}-output -p tcp -m conntrack --ctorigdst {{ d }} --ctorigdstport {{ g.port }} -m owner --uid-owner {{ uid }} -j ACCEPT
 {%   endfor %}
 {%   for gid in g.allowed_gids | default([]) | unique %}
--A {{ p }}-output -p tcp -m conntrack --ctorigdst {{ lo }} --ctorigdstport {{ g.port }} -m owner --gid-owner {{ gid }} --suppl-groups -j ACCEPT
+-A {{ p }}-output -p tcp -m conntrack --ctorigdst {{ d }} --ctorigdstport {{ g.port }} -m owner --gid-owner {{ gid }} --suppl-groups -j ACCEPT
 {%   endfor %}
--A {{ p }}-output -p tcp -m conntrack --ctorigdst {{ lo }} --ctorigdstport {{ g.port }} -m comment --comment "{{ g.label | regex_replace('[^A-Za-z0-9 ._:/+()-]', '') | truncate(200, true, '') }}" -j REJECT --reject-with tcp-reset
+-A {{ p }}-output -p tcp -m conntrack --ctorigdst {{ d }} --ctorigdstport {{ g.port }} -m comment --comment "{{ g.label | regex_replace('[^A-Za-z0-9 ._:/+()-]', '') | truncate(200, true, '') }}" -j REJECT --reject-with {{ 'icmp-port-unreachable' if g.dest | default('') else 'tcp-reset' }}
 {% endfor %}
 
 {% endif %}

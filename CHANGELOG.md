@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-16
+
+- **Fixed: a link to a project on another host admitted every account of the linking host that isn't a project account.** The provider admits the consumer host's VPN address, and on that host only project accounts were held to their links (by their own egress rules): an admin, a project-admin or a system service could connect to the linked port too, held back only by the service's own password. A guard now admits only the linking project's account and root to the provider's VPN address and port, as the guards on loopback links do, and refuses anyone else at once. The next run on the consumer host applies it ([Links to another host, over the VPN](roles/projects/README.md#links-to-another-host-over-the-vpn)).
+
 ## 2026-12-15
 
 - **Fixed: the alert bridge's limit on slow senders had no effect.** A request to the bridge was meant to end after 30 seconds, but systemd ignores `RuntimeMaxSec=` on a oneshot service. The unit now uses `TimeoutStartSec=30s`, the limit a oneshot service obeys, so a sender that opens a connection and stalls holds it for 30 seconds at most. The next run applies it.

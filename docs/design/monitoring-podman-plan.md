@@ -325,8 +325,14 @@ Also seen: a `restorecon -R` over a project account's home relabels Podman's ima
      - The heartbeat pinged Healthchecks.io. With the NAS Alertmanager stopped, the pings stopped and Healthchecks.io emailed after 15 minutes. With it started again, they resumed within 2 minutes.
      - This also checks F6's link over a real VPN.
 
+   **Done** (2026-12-16): the split across two lab VMs (2 GB each) over Tailscale, with Grafana on Debian and Prometheus, Alertmanager, the bridge and the heartbeat on Rocky.
+   - Grafana read both over the tailnet.
+   - Prometheus scraped Debian's exporter on its tailnet address.
+   - Moving the services removed them from Debian without a failed unit and kept their data, locked.
+   - The heartbeat pinged Healthchecks.io from Rocky.
+   - The run found a gap in F6: on the consumer host, any account that isn't a project account could reach the linked port, stopped only by the service's password. A guard now admits only the linking project's account and root (`projects.remote-link-guards`). It refuses with an ICMP error, because Tailscale's anti-spoofing rules drop the TCP reset that the loopback guards use.
+
    **Still to do:**
-   - The split across two lab VMs.
    - The bundle's upgrade, rollback and volume restore, on a stand-in site VM.
 5. **The docs:**
    - The monitoring_server README rewritten. Its "Docker, not Podman" and "Alert delivery cannot report its own failure" trade-offs go.

@@ -64,6 +64,13 @@
     # admin's own sshd session process, which runs as the admin with their
     # groups. One guard per port, so a port that is an upstream, linked and
     # an admin port admits all of them.
+    # §doc projects.remote-link-guards — A link to another host admits its project only
+    # Each link to a project on another host (F6, remote_links): the
+    # linking project's account and root, on the provider's VPN address and
+    # port. The provider admits this host's VPN address, not an account, so
+    # without this guard any account here that is not a project account
+    # (an admin, a project-admin, a system service) could connect too:
+    # project accounts are held to their own egress anyway.
     # §doc projects.host-service-guards — A host service for one internal project
     # Each host service an internal project reaches (host_services: the
     # monitoring server's alert bridge and node_exporter on 127.0.0.1): that
@@ -84,6 +91,12 @@
                                   'allowed_gids': [],
                                   'label': 'port of ' ~ lk.project ~ ' linked to ' ~ p.name}) -%}
         {%- endfor -%}
+        {%- for lk in p.remote_links | default([]) -%}
+          {%- set _ = out.append({'port': lk.port | int, 'dest': lk.address,
+                                  'allowed_uids': [ansible_facts.getent_passwd[p.account][1], '0'],
+                                  'allowed_gids': [],
+                                  'label': 'port of ' ~ lk.project ~ ' on ' ~ lk.host ~ ' linked to ' ~ p.name}) -%}
+        {%- endfor -%}
         {%- for hs in p.host_services | default([]) -%}
           {%- set _ = out.append({'port': hs.port | int,
                                   'allowed_uids': [ansible_facts.getent_passwd[p.account][1], '0'],
@@ -99,9 +112,15 @@
                                   'label': 'admin port of ' ~ p.name}) -%}
         {%- endfor -%}
       {%- endfor -%}
+      {#- One guard per destination and port: loopback (dest '') or a
+          linked host's VPN address. -#}
+      {%- set keyed = [] -%}
+      {%- for g in out -%}
+        {%- set _ = keyed.append(g | combine({'key': (g.dest | default('')) ~ '/' ~ g.port, 'dest': g.dest | default('')})) -%}
+      {%- endfor -%}
       {%- set merged = [] -%}
-      {%- for port, group in out | groupby('port') -%}
-        {%- set _ = merged.append({'port': port,
+      {%- for key, group in keyed | groupby('key') -%}
+        {%- set _ = merged.append({'port': group[0].port, 'dest': group[0].dest,
                                    'allowed_uids': group | map(attribute='allowed_uids') | flatten | unique | list,
                                    'allowed_gids': group | map(attribute='allowed_gids', default=[]) | flatten | unique | list,
                                    'label': (group | map(attribute='label') | unique | join('; ')) ~ ': only these'}) -%}
