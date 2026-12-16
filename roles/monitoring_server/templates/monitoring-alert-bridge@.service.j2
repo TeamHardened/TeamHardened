@@ -31,8 +31,10 @@ StandardOutput=socket
 StandardError=journal
 SyslogIdentifier=monitoring-alert-bridge
 # A request must be done within this time (slow-sender protection on top
-# of the script's own 10 s read timeout).
-RuntimeMaxSec=30s
+# of the script's own 10 s read timeout). A oneshot service is still
+# "starting" while it runs, so its limit is TimeoutStartSec= (systemd
+# ignores RuntimeMaxSec= on Type=oneshot).
+TimeoutStartSec=30s
 
 # --- Identity -------------------------------------------------------------------
 # A static system account shared with monitoring-alert-mail.service: both

@@ -300,7 +300,7 @@ Also seen: a `restorecon -R` over a project account's home relabels Podman's ima
 ## 8. Phases
 
 0. ~~**First, the hidepid blocker** (§7)~~ Done 2026-12-13: crun for rootless Docker, `/proc` open on Leap Compose hosts until runc can do without it.
-1. **Generic features, F1–F6,** in the projects role, each with a Molecule assertion in the `podman` scenario and the rootless Docker one. Each is a plain project feature with its own CHANGELOG entry and a section in the projects README. F6 needs two hosts on a VPN, so Molecule checks only its rules and refusals; the link itself is checked in the lab (phase 4). **Built:** F1, F2, F3 and F4 (2026-12-13), F5 and F6 (2026-12-14); F6's link over a real VPN is still to be checked in the lab (phase 4).
+1. **Generic features, F1–F6,** in the projects role, each with a Molecule assertion in the `podman` scenario and the rootless Docker one. Each is a plain project feature with its own CHANGELOG entry and a section in the projects README. F6 needs two hosts on a VPN, so Molecule checks only its rules and refusals; the link itself is checked in the lab (phase 4). **Built:** F1, F2, F3 and F4 (2026-12-13), F5 and F6 (2026-12-14); F6's link over a real VPN checked in the lab (2026-12-15, phase 4).
 2. **The three samples,** with READMEs and templates, run as ordinary projects in a Molecule scenario (like `first_site`). **Built** (2026-12-14): [samples/monitoring](../../samples/monitoring/README.md), tested by `molecule/monitoring_samples` on Podman and rootless Docker. Each Compose file pins its image by digest inline; the role's vars and `ci/image-digests.lock` still hold the same pins until phase 3 moves the digest check onto the samples. The samples ship without a password on Prometheus and Alertmanager (a password needs its hash in `web-config.yml`, which a sample can't make); on a host the configuration from the host turns it on.
 3. **The monitoring_server role as a provider of internal projects,** the bridge and self-scrape on loopback, and `docker_rootful` without its monitoring clause. The `monitoring_server` Molecule scenario moves from Docker-in-Docker to the Podman scenario's systemd containers and keeps its checks: healthy services, every target scraped, an alert to email and chat, removal with data kept. **Built** (2026-12-14): the three projects come from `monitoring_server_projects` (roles/common/vars/main.yml), the projects role's `host_services` gives Alertmanager the bridge and Prometheus the exporter on loopback, the bridge's token is the shared password, and the monitoring roles run before `projects`. The digest check reads the samples' inline pins. Then, in the same role:
    - ~~Placement per service and the count checks (§3.7), with Molecule assertions for the refusals.~~ **Built** (2026-12-14): `monitoring_services` per host, `monitoring_placement` and `monitoring_links` derived in roles/common/vars/main.yml, the shared password generated on the controller (each host must present the one the others check), and the `monitoring_server` scenario split across two hosts with a stand-in VPN.
@@ -312,6 +312,22 @@ Also seen: a `restorecon -R` over a project account's home relabels Podman's ima
    - An outside site: a lab VM the playbook doesn't provision, with Docker CE and Tailscale, standing in for the NAS. The bundle's upgrade and rollback steps, and a restore of its volumes.
    - The heartbeat against a real check service: a ping every 5 minutes, then silence when Prometheus stops, the bridge stops, and the mail queue sticks.
    - Before the example calls itself tested, one run on a real Synology or QNAP (the user's, if they have one).
+
+   **Done** (2026-12-15):
+   - All three services on one host, on each of the four distributions: a rerun changes nothing, every service listens on loopback only, and Prometheus refuses requests without its password.
+   - The heartbeat on each distribution against a local stand-in for the check service:
+     - It refuses while mail is stuck in the queue and pings once the queue clears.
+     - It stops pinging within 12 to 16 minutes of Alertmanager stopping, and resumes when Alertmanager is back.
+     - Its sandbox scores 1.5 in `systemd-analyze security`, with no SELinux denials on Rocky and openSUSE.
+   - Alertmanager at an outside site on a real QNAP (Container Station, Docker 27, Compose v5) over Tailscale, with Prometheus, Grafana and the bridge on a Debian lab VM:
+     - The bundle's `check.sh` passed, and the service came up healthy.
+     - Prometheus sent alerts to the NAS, which delivered them to the bridge on the VM's tailnet address.
+     - The heartbeat pinged Healthchecks.io. With the NAS Alertmanager stopped, the pings stopped and Healthchecks.io emailed after 15 minutes. With it started again, they resumed within 2 minutes.
+     - This also checks F6's link over a real VPN.
+
+   **Still to do:**
+   - The split across two lab VMs.
+   - The bundle's upgrade, rollback and volume restore, on a stand-in site VM.
 5. **The docs:**
    - The monitoring_server README rewritten. Its "Docker, not Podman" and "Alert delivery cannot report its own failure" trade-offs go.
    - The projects README: the new fields, and the monitoring server line under Trade-offs removed.
