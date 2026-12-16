@@ -28,6 +28,8 @@ Old snapshots still have to go, or the disk fills. The hosts cannot remove them,
 
 **On each backed-up host:** the backup role, with its repository on this server ([below](#3-point-each-host-at-it)).
 
+On a home NAS, beside the monitoring, with the NAS's snapshots and a copy away from home: [the home NAS example](../../docs/examples/home-nas.md).
+
 ## Setup
 
 ### 1. A login for each host

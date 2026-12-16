@@ -20,8 +20,8 @@ backup_excludes:
 backup_compression: auto
 
 # Also back up the container runtime's volumes, where projects keep their
-# data: Docker's named volumes (/var/lib/docker/volumes), or each Podman
-# project account's volumes (not its images). On Compose hosts only. A
+# data: each project account's volumes, on Podman or rootless Docker (not
+# its images). On Compose hosts only. A
 # database copied while it runs may not restore cleanly: see
 # backup_stop_projects_enabled below, or have the project dump it to a volume.
 backup_container_volumes_enabled: true

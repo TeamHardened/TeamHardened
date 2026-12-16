@@ -222,7 +222,7 @@ Rootless projects have no root daemon and no socket that grants root. What could
 </details>
 
 <details>
-<summary><strong>A root Docker daemon</strong> (<code>container_platform: docker_root</code>, the monitoring server) — the Docker socket, binary, data and configuration</summary>
+<summary><strong>A root Docker daemon</strong> (<code>container_platform: docker_root</code>) — the Docker socket, binary, data and configuration</summary>
 
 Anyone who can use the Docker socket is effectively root, so every access to it is recorded, as are runs of the `docker` binary and direct writes to `/var/lib/docker` and `/etc/docker` ([the rules](templates/audit.rules.j2#L452 "§doc auditd.rules-docker")).
 

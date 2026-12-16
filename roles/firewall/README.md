@@ -198,7 +198,7 @@ A rootless project publishes a port as an ordinary socket of its own account, so
 </details>
 
 <details>
-<summary><strong>A root Docker daemon</strong> (<code>container_platform: docker_root</code>, the monitoring server) — rewritten before the firewall sees it; opened by route rules</summary>
+<summary><strong>A root Docker daemon</strong> (<code>container_platform: docker_root</code>) — rewritten before the firewall sees it; opened by route rules</summary>
 
 Docker rewrites a published port's destination to the container's address before the firewall looks, so the traffic crosses the FORWARD path and INPUT rules never see it. The docker role therefore makes UFW the owner of Docker's `DOCKER-USER` chain, and a published port opens only with a route rule you add; a port in `firewall_blocked_ports` simply gets none. With egress filtering, containers may reach only the `process: docker_user` destinations. Details: [Container traffic and UFW](../docker/README.md#container-traffic-and-ufw).
 

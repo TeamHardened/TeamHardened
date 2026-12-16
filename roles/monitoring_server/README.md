@@ -35,7 +35,7 @@ Each host in `[monitoring_server]` runs the services in its [`monitoring_service
 
 A service can also run at an **outside site**: a machine the playbook doesn't provision, such as a home NAS with its own container app. You list it in [`monitoring_outside_sites`](../common/defaults/main/monitoring.yml#L66 "§doc mon.sites-setting") with its VPN address and its services, which count with the hosts'. The run can't change that machine, so it writes a **bundle** on the controller instead, under `.monitoring-sites/<site>/` in the deployment directory. You copy the bundle to the site and start it with Docker Compose. Its `README.txt` has the steps.
 
-The bundle runs the same samples, with the same pinned images and container hardening, and the configuration the hosts get. It can't carry what the playbook does on a host: no account per service, no firewall rules, no automatic updates or rollback. The NAS runs a root Docker daemon on firmware this project doesn't harden. Where the NAS can run a virtual machine, a provisioned VM on it is the better choice, with the whole design.
+The bundle runs the same samples, with the same pinned images and container hardening, and the configuration the hosts get. It can't carry what the playbook does on a host: no account per service, no firewall rules, no automatic updates or rollback. The NAS runs a root Docker daemon on firmware this project doesn't harden. Where the NAS can run a virtual machine, a provisioned VM on it is the better choice, with the whole design. [A home NAS](../../docs/examples/home-nas.md) works through both forms, with the backups beside the monitoring.
 
 ### The heartbeat
 

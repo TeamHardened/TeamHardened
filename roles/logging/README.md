@@ -115,7 +115,7 @@ Writing to the log needs no privilege, so anyone on the server could write a lin
 </details>
 
 <details>
-<summary><strong>A root Docker daemon</strong> (<code>container_platform: docker_root</code>, the monitoring server) — blocked container connections</summary>
+<summary><strong>A root Docker daemon</strong> (<code>container_platform: docker_root</code>) — blocked container connections</summary>
 
 With egress filtering, blocked connections from its containers appear in the egress block log tagged `[UFW DOCKER EGRESS BLOCK]`. Container output goes to Docker's own log files, rotated by Docker (`docker_log_max_size`, `docker_log_max_file`).
 

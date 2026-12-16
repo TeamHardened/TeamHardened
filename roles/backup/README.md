@@ -65,7 +65,7 @@ The credentials on the server that write backups can also delete them (pruning o
 <details id="what-is-backed-up">
 <summary><strong>What is backed up</strong></summary>
 
-> **The project directory, `/etc`, `/var/log`, and the container volumes: each project account's volumes, and on the monitoring server its root Docker daemon's named volumes.**
+> **The project directory, `/etc`, `/var/log`, and the container volumes: each project account's volumes.**
 >
 > Volumes are where projects keep their data; images are not backed up, they come back from the registry. Add paths with `backup_sources`, skip patterns with `backup_excludes` (the systemd journal is skipped).
 >
@@ -136,9 +136,9 @@ The volumes in each project account's home, `/var/lib/project-accounts/<account>
 </details>
 
 <details>
-<summary><strong>A root Docker daemon</strong> (<code>container_platform: docker_root</code>, the monitoring server) — named volumes</summary>
+<summary><strong>A root Docker daemon</strong> (<code>container_platform: docker_root</code>) — named volumes</summary>
 
-On the monitoring server, `/var/lib/docker/volumes` as well. With `container_platform: docker_root` the containers are yours: add their data to `backup_sources`, and stop them around the backup yourself if they need it.
+Its named volumes (`/var/lib/docker/volumes`) are not backed up: the containers are yours, so add their data to `backup_sources`, and stop them around the backup yourself if they need it.
 
 </details>
 

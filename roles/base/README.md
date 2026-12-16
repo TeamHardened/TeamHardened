@@ -47,7 +47,7 @@ A *user namespace* lets an ordinary account be "root" over its own private copy 
 - **Ubuntu:** AppArmor already restricts them on every host, so an ordinary program gets a user namespace without the rights that make it dangerous, and the container engines' AppArmor profiles allow what they need. The role writes the setting so nothing loosens it.
 - **Rocky, AlmaLinux and openSUSE:** left open. Their only switch (`user.max_user_namespaces`) stops root as well: systemd services sandboxed with `PrivateUsers=` (such as `irqbalance`) then fail to start.
 
-Hosts with a rootless engine (`podman`, `docker`, the monitoring server) keep them for the projects' accounts, which are confined by their own UID ranges and the firewall instead. [`base_user_namespaces_restricted`](defaults/main.yml#L249 "§doc base.userns-setting") decides otherwise.
+Hosts with a rootless engine (`podman` or `docker`, the monitoring server's included) keep them for the projects' accounts, which are confined by their own UID ranges and the firewall instead. [`base_user_namespaces_restricted`](defaults/main.yml#L249 "§doc base.userns-setting") decides otherwise.
 
 ### Kernel boot options
 

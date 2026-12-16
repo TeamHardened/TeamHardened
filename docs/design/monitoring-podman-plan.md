@@ -1,6 +1,6 @@
 # Plan: the monitoring server as rootless projects
 
-**Status:** proposed (2026-12-13), lab checks done the same day ([§7](#7-lab-checks-2026-12-13)); placement on several hosts or a NAS, and the heartbeat, added the same day ([§3.7](#37-placement-several-hosts-or-a-nas), [§3.8](#38-the-heartbeat)). Phase 3 built (2026-12-14 and 15, [§8](#8-phases)): the role on the rootless engine, placement per service, the outside-site bundle and the heartbeat. It carries out the `monitoring_server` row of [the Podman plan's Phase 3](podman-plan.md#48-everything-else-that-touches-docker), and replaces the Docker parts of [the monitoring plan](monitoring-plan.md) (M1–M5 still hold).
+**Status:** proposed (2026-12-13), lab checks done the same day ([§7](#7-lab-checks-2026-12-13)); placement on several hosts or a NAS, and the heartbeat, added the same day ([§3.7](#37-placement-several-hosts-or-a-nas), [§3.8](#38-the-heartbeat)). Phase 3 built (2026-12-14 and 15, [§8](#8-phases)): the role on the rootless engine, placement per service, the outside-site bundle and the heartbeat. Phases 4 (lab runs) and 5 (docs) done 2026-12-16: the plan is complete. It carries out the `monitoring_server` row of [the Podman plan's Phase 3](podman-plan.md#48-everything-else-that-touches-docker), and replaces the Docker parts of [the monitoring plan](monitoring-plan.md) (M1–M5 still hold).
 
 ## 1. Why
 
@@ -341,7 +341,7 @@ Also seen: a `restorecon -R` over a project account's home relabels Podman's ima
    - The run found that a password file made owner-only (`chmod 600`, which this plan's NAS instructions had said) leaves the service, which doesn't run as root, unable to read it. Alertmanager was unhealthy and couldn't sign in to the bridge. `check.sh` now reads each password file as the service's user and refuses to start the bundle, and the bundle's README says to lock the directory instead. The QNAP tolerated it, probably because of how its shared folders handle file ownership.
 
    Phase 4 is complete.
-5. **The docs:**
+5. **The docs:** **Done** (2026-12-16). The READMEs had been rewritten phase by phase. This phase removed the last mentions of the monitoring server as a root Docker host (auditd, backup, base, firewall, logging, sbom_scan), wrote the worked example ([docs/examples/home-nas.md](../examples/home-nas.md)) and marked podman-plan §4.8 done. The list as planned:
    - The monitoring_server README rewritten. Its "Docker, not Podman" and "Alert delivery cannot report its own failure" trade-offs go.
    - The projects README: the new fields, and the monitoring server line under Trade-offs removed.
    - **A worked example, `docs/examples/home-nas.md`:** monitoring and restic storage on a home NAS, in both forms (a hardened VM, or the NAS's containers). It covers the VPN, the bundle, the heartbeat, NAS snapshots and the copy away from home, and the upgrade and recovery steps of §3.7, including restoring a cloud host with the NAS gone.

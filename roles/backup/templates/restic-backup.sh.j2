@@ -70,8 +70,7 @@ fi
 # each project account's volumes, in its Podman store or its rootless
 # dockerd's (not its images, which come back from the registry), with the
 # secrets the projects role generated for it (without them a restored
-# database would be locked out), and on the
-# monitoring server the root daemon's named volumes too. nullglob: a
+# database would be locked out). nullglob: a
 # pattern that matches nothing (no project yet) is dropped instead of being
 # passed to restic as a path that does not exist.
 shopt -s nullglob
