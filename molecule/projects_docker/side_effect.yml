@@ -222,6 +222,10 @@
         printf 'groups: %s\n' "$(id -Gn ct-second)"
         printf 'subuid: %s\n' "$(grep -c '^ct-second:' /etc/subuid)"
         printf 'unit: %s\n' "$(test -e /etc/systemd/system/project-second.service && echo present || echo gone)"
+        # Stopped while projects.json still listed it, so the stop succeeded:
+        # no "unknown project" and no failed unit (an alert) left behind.
+        printf 'stop-refused: %s\n' "$(journalctl -u project-second.service --no-pager -o cat | grep -c 'unknown project')"
+        printf 'unit-state: %s\n' "$(systemctl show -p ActiveState --value project-second.service)"
         printf 'linger: %s\n' "$(test -e /var/lib/systemd/linger/ct-second && echo on || echo off)"
         printf 'manager: %s\n' "$(systemctl is-active user@$(id -u ct-second).service)"
         printf 'checkout: %s\n' "$(test -e /srv/projects/second && echo present || echo gone)"
@@ -241,6 +245,8 @@
           - "'groups: ct-second' in kept.stdout_lines"
           - "'subuid: 1' in kept.stdout"
           - "'unit: gone' in kept.stdout"
+          - "'stop-refused: 0' in kept.stdout"
+          - "'unit-state: inactive' in kept.stdout"
           - "'linger: off' in kept.stdout"
           - "'manager: active' not in kept.stdout"
           - "'checkout: gone' in kept.stdout"
@@ -297,6 +303,10 @@
         printf 'group: %s\n' "$(getent group ct-second || echo gone)"
         printf 'subuid: %s\n' "$(grep -c '^ct-second:' /etc/subuid)"
         printf 'unit: %s\n' "$(test -e /etc/systemd/system/project-second.service && echo present || echo gone)"
+        # Stopped while projects.json still listed it, so the stop succeeded:
+        # no "unknown project" and no failed unit (an alert) left behind.
+        printf 'stop-refused: %s\n' "$(journalctl -u project-second.service --no-pager -o cat | grep -c 'unknown project')"
+        printf 'unit-state: %s\n' "$(systemctl show -p ActiveState --value project-second.service)"
         printf 'state: %s\n' "$(test -e /var/lib/project-accounts/.images/state/second.json && echo present || echo gone)"
         printf 'home: %s\n' "$(test -e /var/lib/project-accounts/ct-second && echo present || echo gone)"
         printf 'marker: %s\n' "$(test -e /var/lib/projects/kept-data/second.json && echo present || echo gone)"
@@ -313,6 +323,8 @@
           - "'group: gone' in removed.stdout"
           - "'subuid: 0' in removed.stdout"
           - "'unit: gone' in removed.stdout"
+          - "'stop-refused: 0' in removed.stdout"
+          - "'unit-state: inactive' in removed.stdout"
           - "'state: gone' in removed.stdout"
           - "'home: gone' in removed.stdout"
           - "'marker: gone' in removed.stdout"

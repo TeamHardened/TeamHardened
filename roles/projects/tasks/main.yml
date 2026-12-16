@@ -39,6 +39,11 @@
 - name: Inspect each project's Compose file
   ansible.builtin.include_tasks: inspect.yml
 
+# Before accounts.yml writes the new projects.json, which no longer lists
+# them: their units stop them through it (tasks/remove_stop.yml).
+- name: Stop the projects no longer configured
+  ansible.builtin.include_tasks: remove_stop.yml
+
 - name: Create the project, builder and pull accounts
   ansible.builtin.include_tasks: accounts.yml
 

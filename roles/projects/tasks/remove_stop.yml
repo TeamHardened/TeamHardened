@@ -1,0 +1,44 @@
+---
+# =============================================================================
+# projects role — stop the projects that are no longer configured
+#
+# Runs BEFORE accounts.yml writes the new projects.json: each project's unit
+# stops it with `projectctl stop <name>`, which reads the project (its
+# account, engine and Compose files) from projects.json. Once the new file
+# no longer lists it, the stop fails ("unknown project") and the unit is
+# left failed, which raises an alert. The rest of the removal (units,
+# accounts, checkouts) is tasks/remove.yml, later in the run.
+# =============================================================================
+
+- name: Find project units of removed projects
+  ansible.builtin.find:
+    paths: /etc/systemd/system
+    patterns: "project-*.service"
+  register: _projects_units
+
+- name: Select the stale project units
+  ansible.builtin.set_fact:
+    _projects_stale_units: >-
+      {{ _projects_units.files | map(attribute='path') | map('basename')
+         | reject('in', projects_running | map(attribute='name') | map('regex_replace', '^(.*)$', 'project-\1.service') | list)
+         | reject('equalto', 'project-notify@.service')
+         | list }}
+
+- name: Stop and disable removed projects
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ _projects_stale_units }}"
+  failed_when: false
+
+# A stop that failed anyway leaves the unit "failed" after its file is gone,
+# and a failed unit is an alert (SystemdUnitFailed) about a project that no
+# longer exists.
+- name: Clear the failed state of removed projects' units
+  ansible.builtin.command:
+    argv: "{{ ['systemctl', 'reset-failed'] + _projects_stale_units }}"
+  when: _projects_stale_units | length > 0
+  changed_when: false
+  failed_when: false
+

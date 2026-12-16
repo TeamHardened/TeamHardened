@@ -79,28 +79,8 @@
       {{ _projects_stale_accounts
          | reject('in', _projects_kept_removed | map('regex_replace', '^', 'ct-') | list) | list }}
 
-- name: Find project units of removed projects
-  ansible.builtin.find:
-    paths: /etc/systemd/system
-    patterns: "project-*.service"
-  register: _projects_units
-
-- name: Select the stale project units
-  ansible.builtin.set_fact:
-    _projects_stale_units: >-
-      {{ _projects_units.files | map(attribute='path') | map('basename')
-         | reject('in', projects_running | map(attribute='name') | map('regex_replace', '^(.*)$', 'project-\1.service') | list)
-         | reject('equalto', 'project-notify@.service')
-         | list }}
-
-- name: Stop and disable removed projects
-  ansible.builtin.systemd:
-    name: "{{ item }}"
-    state: stopped
-    enabled: false
-  loop: "{{ _projects_stale_units }}"
-  failed_when: false
-
+# The removed projects' units were found and stopped before the new
+# projects.json was written (tasks/remove_stop.yml).
 - name: Remove units and overrides of removed projects
   ansible.builtin.file:
     path: "{{ item }}"
