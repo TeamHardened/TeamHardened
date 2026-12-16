@@ -38,6 +38,8 @@ DEFINE_RE = re.compile(r'^\s*(?:#\s*)?(vault_[a-z0-9_]+):(?:\s|$)')
 ALLOW_UNDEFINED = {
     'vault_password_file': 'ansible.cfg / ansible-vault setting, not a vault variable',
     'vault_path': 'local Python variable in ci/conflict-check/check_conflicts.py',
+    'vault_x': 'a placeholder name in a comment of playbook.yml',
+    'vault_chat_smtp_password': 'an example name in roles/projects/README.md (the example file shows vault_mattermost_smtp_password)',
 }
 # Defined in the example, but intentionally not referenced by code.
 ALLOW_UNUSED = {}

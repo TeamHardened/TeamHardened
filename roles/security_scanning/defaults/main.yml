@@ -55,7 +55,7 @@ devsec_scan_schedule: "*-*-08 05:00:00" # DevSec baselines: monthly on the 8th
 openscap_scan_schedule: "*-*-08 06:00:00" # OpenSCAP: monthly on the 8th
 
 # §doc scan.compliance-settings — Compliance scans
-# Learn: docs/compliance.md
+# Learn: docs/compliance.md#what-each-scan-measures
 # Measure the host against published baselines each month, and raise an
 # alert when a check that passed starts failing (the first run reports
 # every failure once). What each scan measures, and every check this
