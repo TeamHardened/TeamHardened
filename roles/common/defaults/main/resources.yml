@@ -22,7 +22,8 @@ connection_timeout_seconds: auto
 # §doc common.resource-check — Do the enabled features fit the host?
 # At the start of every run the playbook adds up the memory and disk the
 # enabled features need (resource_estimates below, and each project's) and
-# warns when the host has less. A host short of memory swaps or has the
+# warns when the host has less (disk: its file systems, and space still free
+# in its LVM volume groups). A host short of memory swaps or has the
 # kernel's out-of-memory killer end a service (often the database or the
 # malware scanner, mid-scan); one short of disk stops writing logs and
 # alerts. The warning never stops the run: the figures are estimates.

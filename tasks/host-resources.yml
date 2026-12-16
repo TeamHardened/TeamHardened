@@ -108,6 +108,14 @@
         {%- set _ = seen.append(m.device) -%}
         {%- set total.mb = total.mb + m.size_total / 1048576 -%}
       {%- endfor -%}
+      {#- Space still free in a volume group counts too: the base role makes
+          its audit and container volumes there (storage-probe.py), so the
+          host has it to give. Ansible reports it (as root, with the LVM
+          tools installed) in GB, as text, and as "N/A" otherwise. -#}
+      {%- set lvm = ansible_facts.lvm | default({}) -%}
+      {%- for vg in ((lvm.vgs | default({})) if lvm is mapping else {}).values() if vg is mapping -%}
+        {%- set total.mb = total.mb + (vg.free_g | default(0) | float) * 1024 -%}
+      {%- endfor -%}
       {{ total.mb | int }}
   when: resource_check_enabled | bool
 
@@ -130,7 +138,7 @@
       server swaps, or the kernel ends a service (often the database or the malware scanner).
       {% endif %}
       {% if _short_disk | bool %}
-      Disk: about {{ _disk_need }} MB needed, {{ _disk_have }} MB in all. Short of disk, logs and
+      Disk: about {{ _disk_need }} MB needed, {{ _disk_have }} MB in all (file systems and free LVM space). Short of disk, logs and
       alerts stop being written.
       {% endif %}
       What needs the most (estimates, in MB of memory / disk):
