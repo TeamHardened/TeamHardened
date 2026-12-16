@@ -1,0 +1,4 @@
+---
+# The SELinux module that lets syslog-ng read the audit log (SELinux hosts:
+# tasks/syslog_ng.yml). Its name, without .cil, is the module's name.
+logging_audit_selinux_module_file: /etc/selinux/teamhardened_syslog_audit.cil

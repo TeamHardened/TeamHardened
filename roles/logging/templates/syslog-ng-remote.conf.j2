@@ -112,7 +112,6 @@ destination d_remote_syslog {
 #                    CrowdSec and fail2ban read for port-scan detection.
 #   daemon.warning+ — Service warnings and errors; surfaces configuration
 #                    problems and resource exhaustion before they escalate.
-#   local6         — auditd via audisp-syslog (all syscall audit events).
 #   local4         — Samhain host integrity events (ids role; all of local4 is forwarded — the severity threshold is set in samhainrc).
 #   local5         — Suricata network IDS alerts (ids role, one JSON line
 #                    per alert; only present when suricata_enabled).
@@ -120,15 +119,15 @@ destination d_remote_syslog {
 #                    its report, so the collector holds the evidence even
 #                    when the email is lost: f_host_alert (syslog-ng.conf),
 #                    root and trusted services only.
-# fail2ban's own log file is forwarded by a separate log path (below), since
-# it is read from a file rather than from the system log.
+# The audit log and fail2ban's own log file are forwarded by separate log
+# paths (below), since they are read from files rather than from the system
+# log.
 # =============================================================================
 
 filter f_remote_forward {
     facility(auth, authpriv)
     or facility(kern)
     or (facility(daemon) and level(warning..emerg))
-    or facility(local6)
     or facility(local4)
     or facility(local5)
     or filter(f_host_alert);
@@ -157,6 +156,17 @@ log {
 # its original time.
 log {
     source(s_fail2ban);
+    destination(d_remote_syslog);
+    flags(flow-control);
+};
+
+# Every audit record (/var/log/audit/audit.log via s_audit, defined in
+# syslog-ng.conf), as local6 from program "audispd", each with its own time.
+# The collector's copy is the one an intruder with root here cannot erase.
+# The first time this runs on a host, the collector receives the audit log
+# written so far, once.
+log {
+    source(s_audit);
     destination(d_remote_syslog);
     flags(flow-control);
 };

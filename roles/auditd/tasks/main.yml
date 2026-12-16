@@ -1,15 +1,16 @@
 ---
 # =============================================================================
-# Role: auditd — Linux Audit daemon, comprehensive syscall rules, and
-# audisp-syslog integration for remote log forwarding.
+# Role: auditd — Linux Audit daemon and comprehensive syscall rules; the
+# logging role's syslog-ng reads the records from audit.log and forwards them.
 #
 # What this role does:
-#   1. Installs auditd and the audisp plugins package
+#   1. Installs auditd
 #   2. Deploys a hardened auditd.conf configuration
 #   3. Deploys comprehensive audit rules covering identity changes, privilege
 #      escalation, kernel module loading, network config, and more
-#   4. Configures the audisp-syslog plugin to forward audit events to syslog-ng
-#      (which then optionally forwards to a remote server via the logging role)
+#   4. Keeps auditd's syslog plugin off: syslog-ng reads audit.log itself
+#      and optionally forwards it to a remote server (logging role), and the
+#      plugin would copy every record into the journal
 #   5. Ensures auditd is enabled and running
 #
 # Why auditd matters:
@@ -36,7 +37,7 @@
 - name: Configure auditd daemon and audit rules
   ansible.builtin.include_tasks: configure.yml
 
-- name: Configure audisp-syslog plugin
+- name: Keep auditd's syslog plugin off
   ansible.builtin.include_tasks: audisp.yml
 
 # -------------------------------------------------------------------------

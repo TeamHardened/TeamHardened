@@ -54,7 +54,7 @@
 #       only allowed egress ports, across UFW/Docker restarts and boot order.
 #     - The webhook scenario converges logging, ids (fail2ban) and webhook
 #       together and checks what two local webhook targets receive: real
-#       fail2ban bans, audit records replayed through audisp-syslog (first
+#       fail2ban bans, audit records read from the audit log (first
 #       alert + one digest per admin), and the per-target alert_level.
 #     - The monitoring_server scenario runs Prometheus, Alertmanager and
 #       Grafana in Docker inside a Debian 13 container and proves the

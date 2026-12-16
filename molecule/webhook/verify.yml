@@ -4,8 +4,8 @@
 #
 # Two targets point at the local sink (prepare.yml): "all" (generic JSON, no
 # alert_level) and "warn" (Slack JSON, alert_level: warning). The test
-# raises real fail2ban bans, replays audit records through the real
-# audisp-syslog plugin, raises a crit and an info scan alert (host-alert), and then checks
+# raises real fail2ban bans, writes audit records into the audit log as
+# auditd does, raises a crit and an info scan alert (host-alert), and then checks
 # both sinks:
 #   all  — pam-generic ban at once; one sshd ban summary with both
 #          addresses; one "Privileged command" alert per admin; ONE digest
@@ -85,7 +85,9 @@
 
     # alice: four commands, three different programs (one burst);
     # bob: one command. Plus one account change (key identity).
-    - name: Replay audit records through the audisp-syslog plugin
+    # Plus a day-old account change, as if written before syslog-ng first
+    # read the log: it must not be posted as new.
+    - name: Write audit records into the audit log
       ansible.builtin.command: "/usr/local/bin/audit-replay.sh {{ item }}"
       loop:
         - privileged-commands 1000 alice /usr/bin/apt
@@ -94,6 +96,15 @@
         - privileged-commands 1000 alice /usr/bin/systemctl
         - privileged-commands 1001 bob /usr/bin/vim
         - identity 1000 alice /usr/sbin/useradd
+        - identity 1000 alice /usr/sbin/molecule-old-useradd molecule-old-useradd 86400
+      changed_when: true
+
+    # Any account can write a local6 line tagged "audispd" with logger(1).
+    # Only records from the audit log count: this must reach no target.
+    - name: Forge an audit record from an unprivileged account
+      ansible.builtin.shell: |
+        runuser -u nobody -- logger -p local6.info -t audispd \
+          "node=$(hostname) type=SYSCALL msg=audit($(date +%s).001:1): auid=1000 uid=0 comm=\"molecule-forged\" key=\"identity\""
       changed_when: true
 
     # Raised with host-alert, as the scan scripts do: a header line and a
@@ -167,6 +178,7 @@
           - "'192.0.2.7' in sshd_summary[0] and '192.0.2.8' in sshd_summary[0]"
           - pam_ban | length == 1
           - all_msgs | select('search', 'key=\"identity\"') | list | length == 1
+          - all_msgs | select('search', 'molecule-forged|molecule-old-useradd') | list | length == 0
           - all_msgs | select('search', 'critical scan finding') | list | length == 1
           - all_msgs | select('search', 'informational package notice') | list | length == 1
           - all_msgs | select('search', 'report line') | list | length == 0

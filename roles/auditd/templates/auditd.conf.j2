@@ -212,8 +212,10 @@ action_mail_acct = root
 # Dispatcher (audisp) settings
 # =============================================================================
 
-# auditd hands every record to its plugins (the syslog plugin, see
-# plugins.d/syslog.conf) through an internal queue. When a plugin is too slow
+# auditd hands every record to its active plugins through an internal queue.
+# None is active by default: syslog-ng reads audit.log itself (logging role),
+# and the syslog plugin stays off (tasks/audisp.yml). For a plugin you add
+# (audisp-remote, say), this is what happens when it is too slow
 # and the queue fills, overflow_action decides what happens:
 #   SYSLOG  — drop the record for the plugins and log that it happened
 #             (audit.log itself still gets every record)
@@ -251,7 +253,8 @@ action_mail_acct = root
 #
 # auditd can act as a remote aggregation server, receiving audit records from
 # other hosts over TCP. This is not the architecture used here — remote
-# forwarding is handled by audisp-syslog → syslog-ng → remote syslog server.
+# forwarding is handled by syslog-ng, which reads audit.log and sends each
+# record to the remote syslog server (logging role).
 # Leaving these at defaults (no tcp_listen_port) disables the listener.
 # =============================================================================
 

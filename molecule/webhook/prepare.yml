@@ -7,10 +7,9 @@
 #     firewall role do this on a real host)
 #   * create the authentication log fail2ban's sshd jail reads (written by
 #     syslog-ng on a real host; converge installs syslog-ng after this)
-#   * install the audit userspace for /sbin/audisp-syslog, the plugin the
-#     test replays audit records through (the auditd role installs it on a
-#     real host). policy-rc.d keeps Debian from starting auditd, which
-#     cannot run in a container.
+#   * create the audit log, which syslog-ng reads (auditd writes it on a
+#     real host; it cannot run in a container, so the test writes the
+#     records itself)
 #   * install logrotate (base/logging roles on a real host) and start the
 #     HTTP sink that stands in for Slack/Discord
 # =============================================================================
@@ -44,16 +43,33 @@
         mode: "0755"
       when: ansible_facts.os_family == 'Debian'
 
-    - name: Install the audit plugins, logrotate and procps
+    - name: Install logrotate and procps
       ansible.builtin.package:
-        name: "{{ _audit_packages[ansible_facts.os_family] + ['logrotate', 'procps'] }}"
+        name: "{{ _extra_packages[ansible_facts.os_family] + ['logrotate', 'procps'] }}"
         state: present
       vars:
-        # The package that contains /sbin/audisp-syslog on each family.
-        _audit_packages:
-          Debian: [auditd]
-          RedHat: [audit, audispd-plugins]
-          Suse: [audit, util-linux-systemd, hostname] # logger, hostname: not in the minimal image
+        _extra_packages:
+          Debian: []
+          RedHat: []
+          Suse: [util-linux-systemd, hostname] # logger, hostname: not in the minimal image
+
+    # Root-only, as auditd keeps it.
+    - name: Create the audit log's directory
+      ansible.builtin.file:
+        path: /var/log/audit
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Create the audit log
+      ansible.builtin.copy:
+        dest: /var/log/audit/audit.log
+        content: ""
+        force: false
+        owner: root
+        group: root
+        mode: "0600"
 
     - name: Allow Debian to start services again
       ansible.builtin.file:

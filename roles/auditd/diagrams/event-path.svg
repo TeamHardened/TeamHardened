@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 344" width="800" role="img" aria-labelledby="title desc">
   <title id="title">What happens to an audit event</title>
-  <desc id="desc">The hardening rules are loaded into the kernel and locked until reboot with -e 2. When a system call or a watched file matches a rule, the kernel hands the event to auditd, which writes the record with the rule's key and the audit UID of the admin who logged in. The record goes three ways: into audit.log, which auditd rotates itself and ausearch -k searches; into a warning email when free space runs low; and through audisp-syslog to syslog-ng under facility local6. From syslog-ng, a copy goes to a remote collector over TLS, where deleting the local log cannot erase it, and key events go to the chat webhook.</desc>
+  <desc id="desc">The hardening rules are loaded into the kernel and locked until reboot with -e 2. When a system call or a watched file matches a rule, the kernel hands the event to auditd, which writes the record with the rule's key and the audit UID of the admin who logged in. auditd writes it into audit.log, which it rotates itself and ausearch -k searches, and emails a warning when free space runs low. syslog-ng reads each record from audit.log as it is written, under facility local6: a copy goes to a remote collector over TLS, where deleting the local log cannot erase it, and key events go to the chat webhook.</desc>
   <style>
     /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
     .panel { fill: #f8fafc; stroke: #d0d7de; }
@@ -84,29 +84,29 @@
   <text class="muted small" x="240" y="186">with a key and</text>
   <text class="muted small" x="240" y="202">the admin's auid</text>
 
-  <!-- Three places it goes -->
+  <!-- Where auditd writes -->
   <path class="line" d="M370 156 H394 V58 H418" marker-end="url(#arrow)"/>
-  <path class="line" d="M370 168 H394 V158 H418" marker-end="url(#arrow)"/>
   <path class="line" d="M370 180 H394 V258 H418" marker-end="url(#arrow)"/>
   <rect class="neutral" x="420" y="24" width="186" height="68" rx="8"/>
   <text class="ink title" x="432" y="46">audit.log</text>
   <text class="muted small" x="432" y="66">rotated by auditd itself</text>
   <text class="muted small" x="432" y="82">search: ausearch -k &lt;key&gt;</text>
-  <rect class="alert" x="420" y="124" width="186" height="68" rx="8"/>
-  <text class="t-alert title" x="432" y="146">Warning email</text>
-  <text class="muted small" x="432" y="166">when free space runs low</text>
-  <rect class="neutral" x="420" y="224" width="186" height="68" rx="8"/>
-  <text class="ink title" x="432" y="246">syslog-ng</text>
-  <text class="muted small" x="432" y="266">through audisp-syslog,</text>
-  <text class="muted small" x="432" y="282">facility local6</text>
+  <line class="line" x1="513" y1="94" x2="513" y2="122" marker-end="url(#arrow)"/>
+  <rect class="neutral" x="420" y="124" width="186" height="68" rx="8"/>
+  <text class="ink title" x="432" y="146">syslog-ng</text>
+  <text class="muted small" x="432" y="166">reads each record,</text>
+  <text class="muted small" x="432" y="182">facility local6</text>
+  <rect class="alert" x="420" y="224" width="186" height="68" rx="8"/>
+  <text class="t-alert title" x="432" y="246">Warning email</text>
+  <text class="muted small" x="432" y="266">when free space runs low</text>
 
   <!-- From syslog-ng -->
-  <path class="line" d="M608 248 H624 V218 H640" marker-end="url(#arrow)"/>
-  <path class="line" d="M608 268 H624 V298 H640" marker-end="url(#arrow)"/>
-  <rect class="protected" x="642" y="190" width="138" height="56" rx="8"/>
-  <text class="t-protected title" x="654" y="212">Remote copy</text>
-  <text class="muted small" x="654" y="232">over TLS</text>
-  <rect class="alert" x="642" y="270" width="138" height="56" rx="8"/>
-  <text class="t-alert title" x="654" y="292">Webhook</text>
-  <text class="muted small" x="654" y="312">key events</text>
+  <path class="line" d="M608 150 H624 V124 H640" marker-end="url(#arrow)"/>
+  <path class="line" d="M608 166 H624 V192 H640" marker-end="url(#arrow)"/>
+  <rect class="protected" x="642" y="96" width="138" height="56" rx="8"/>
+  <text class="t-protected title" x="654" y="118">Remote copy</text>
+  <text class="muted small" x="654" y="138">over TLS</text>
+  <rect class="alert" x="642" y="164" width="138" height="56" rx="8"/>
+  <text class="t-alert title" x="654" y="186">Webhook</text>
+  <text class="muted small" x="654" y="206">key events</text>
 </svg>

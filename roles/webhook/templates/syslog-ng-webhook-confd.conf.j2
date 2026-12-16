@@ -208,19 +208,29 @@ parser p_webhook_privileged_digest {
 # =============================================================================
 
 {# §doc webhook.auditd — Account and security-configuration changes #}
+filter f_webhook_audit_record {
+    # A record syslog-ng read from auditd's own log (source s_audit, logging
+    # role), which sets ${.audit_log.epoch}: any local account can write a
+    # local6 line tagged "audispd" with logger(1), and those are not audit
+    # records. The first time syslog-ng reads an existing audit log it
+    # starts at the top, so only records from the last 10 minutes (by the
+    # record's own time) are alerted: old ones would be posted as new.
+    "${.audit_log.epoch}" ne "" and
+    "$(- ${R_UNIXTIME} ${S_UNIXTIME})" < "600";
+};
+
 filter f_webhook_auditd {
-    # local6 is the audisp-syslog facility for auditd events (program
-    # "audispd"). Only keys that indicate a change to accounts, privileges
-    # or security configuration are forwarded immediately — routine syscall
-    # and file-access events would flood the channel. Every key below exists
-    # in roles/auditd/templates/audit.rules.j2 .
+    # Only keys that indicate a change to accounts, privileges or security
+    # configuration are forwarded immediately — routine syscall and
+    # file-access events would flood the channel. Every key below exists in
+    # roles/auditd/templates/audit.rules.j2 .
     #
     # useradd/userdel/usermod only match when the tool is run WITHOUT root
     # rights: the kernel records the key of the first matching rule, and the
     # privileged-commands rule (or root-commands) comes first, so a
     # `sudo useradd` is reported under privileged-commands (first alert /
     # digest, below) — and its write to /etc/passwd under "identity".
-    facility(local6) and program("audispd") and (
+    filter(f_webhook_audit_record) and (
         message("key=\"identity\"")      or  # user/group account file changes
         message("key=\"sudoers\"")       or  # sudoers file modification
         message("key=\"pam\"")           or  # PAM config changes
@@ -235,7 +245,7 @@ filter f_webhook_auditd {
 filter f_webhook_privileged {
     # Programs an admin ran as root (sudo, setuid-root binaries). Only the
     # SYSCALL record of each event carries the key.
-    facility(local6) and program("audispd") and
+    filter(f_webhook_audit_record) and
     message("key=\"privileged-commands\"");
 };
 
@@ -387,6 +397,7 @@ destination d_webhook_{{ loop.index }} {
 log {
     source(s_system);
     source(s_fail2ban);
+    source(s_audit);
 
     # A junction sends each event into every channel; an event leaves a
     # channel only if the channel's filter accepts it, so every event comes

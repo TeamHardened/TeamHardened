@@ -5,12 +5,8 @@
 # collection and logging engine.
 auditd_package: auditd
 
-# Package that provides audisp (audit dispatcher) plugins, including the
-# syslog plugin that forwards audit events to syslog-ng. Without this package
-# the audisp-syslog plugin binary and its default config do not exist on disk.
-auditd_plugins_package: audispd-plugins
-
-# Path to the audisp-syslog plugin configuration file.
+# Path to the audisp-syslog plugin configuration file. The role turns the
+# plugin off when a package installed it (tasks/audisp.yml).
 # On Debian/Ubuntu, newer versions of auditd (>= 3.0) store plugin configs
 # under /etc/audit/plugins.d/. This is the standard location for both
 # Debian 13 (auditd 4.0.x) and Ubuntu 26.04 (auditd 4.1.x).

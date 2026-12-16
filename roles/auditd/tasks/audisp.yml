@@ -1,75 +1,47 @@
 ---
-# §doc auditd.audisp — Events forwarded to syslog
+# §doc auditd.audisp — Records off the host, and out of the journal
 # =============================================================================
-# audisp.yml — Configure the audisp-syslog plugin
+# audisp.yml — keep auditd's syslog plugin off
 #
-# What this task file does:
-#   Deploys the audisp-syslog plugin configuration that tells the auditd
-#   dispatcher (built into auditd) to pass all audit records to syslog-ng using the
-#   local6 syslog facility.
+# Why records must leave the host:
+#   auditd writes audit records to /var/log/audit/audit.log, which is
+#   local-only. An attacker who gains root can delete or truncate the file
+#   and erase the evidence of their intrusion. The logging role's syslog-ng
+#   reads audit.log as it is written (source s_audit) and, when
+#   syslog_remote_host is set, forwards every record to an off-host
+#   collector over TLS. Records that have already left cannot be erased.
 #
-# Why this integration matters:
-#   auditd writes audit records to /var/log/audit/audit.log by default. That
-#   log is local-only. If an attacker gains root, they can delete or truncate
-#   the file and erase evidence of their intrusion. The audisp-syslog plugin
-#   causes audit records to be ALSO sent to syslog-ng, which (when the logging
-#   role is configured with syslog_remote_host) immediately forwards them to
-#   an off-host log server over TLS. The attacker cannot retroactively delete
-#   records that have already left the host.
-#
-# Facility choice (local6):
-#   The local0–local7 facilities are reserved for local use by syslog
-#   convention. local6 is the de-facto standard for auditd because:
-#     - It is distinct enough from auth/authpriv that it does not mix with
-#       SSH/PAM login events in the same facility bucket
-#     - The logging role's syslog-ng-remote.conf.j2 already forwards local6
-#       to the remote server, so no additional syslog configuration is needed
-#
-# Integration with the logging role:
-#   This role only activates the audisp-syslog plugin → syslog-ng path. The
-#   syslog-ng → remote server path is managed by the logging role (which runs
-#   after auditd). Both legs must be configured for full off-host coverage.
+# Why not auditd's syslog plugin (audisp-syslog), which this role used to
+# turn on: it writes each record through /dev/log, which on a systemd host
+# is the journal's socket. The journal then holds a second copy of every
+# record, and its size limit pushes out every other service's messages (on
+# a small Rocky host, audit records were 87% of the journal). Some packages
+# ship the plugin, and an image may have it on; it is turned off here, so
+# the journal keeps the services' messages and audit.log the audit records.
 # =============================================================================
 
-# The audisp-syslog plugin configuration file tells audispd:
-#   active = yes    — this plugin is enabled and will receive records
-#   path = /sbin/audisp-syslog — the syslog plugin program (audit 3.0+ has
-#                     no built-in syslog plugin; the old "path = syslog" form
-#                     was rejected and nothing reached syslog)
-#   type = always   — start it with auditd and restart it if it exits
-#   args = LOG_INFO LOG_LOCAL6 — write audit records as local6.info
-#   format = string — send records as human-readable strings (not binary)
-#
-# Mode 0640: only root can write; root and (implicitly) the audit daemon can
-# read. Other users cannot see plugin configuration which could reveal
-# monitoring gaps.
-- name: Deploy audisp-syslog plugin configuration
-  ansible.builtin.template:
-    src: audisp-syslog.conf.j2
-    dest: "{{ auditd_syslog_plugin_conf }}"
-    owner: root
-    group: root
-    mode: "0640"
+- name: Read the syslog plugin's configuration
+  ansible.builtin.stat:
+    path: "{{ auditd_syslog_plugin_conf }}"
+  register: _auditd_syslog_plugin
+
+# Restarting auditd reloads its plugins; the rules stay loaded.
+- name: Turn auditd's syslog plugin off
+  ansible.builtin.lineinfile:
+    path: "{{ auditd_syslog_plugin_conf }}"
+    regexp: '^\s*active\s*='
+    line: active = no
   notify: Restart auditd
+  when: _auditd_syslog_plugin.stat.exists
 
-# Informational message confirming the integration chain is complete.
-# This fires only when syslog_remote_host is set, giving the operator
-# a clear signal that audit events will flow all the way to the remote server.
-- name: Confirm auditd → syslog-ng → remote syslog integration is active
+# Informational: where the records go, so the operator knows whether they
+# survive an attacker with root on this host.
+- name: Say where audit records are forwarded
   ansible.builtin.debug:
     msg: >-
-      auditd is forwarding events to syslog-ng via LOG_LOCAL6.
-      syslog-ng will forward local6 to {{ syslog_remote_host }}:{{ syslog_remote_port }}
-      as configured by the logging role (templates/syslog-ng-remote.conf.j2).
-  when: syslog_remote_host | default('') | length > 0
-
-# When no remote host is configured, remind the operator that audit events
-# are local-only and won't survive an attacker who achieves root access.
-- name: Note that audit events are local-only (no remote syslog configured)
-  ansible.builtin.debug:
-    msg: >-
-      syslog_remote_host is not set. Audit events will be written to
-      /var/log/audit/audit.log and the local syslog, but will NOT be forwarded
-      to a remote log server. Consider setting syslog_remote_host in
-      settings.yml to protect audit records from on-host tampering.
-  when: syslog_remote_host | default('') | length == 0
+      {{ 'syslog-ng (logging role) forwards every audit record to '
+         ~ syslog_remote_host ~ ':' ~ syslog_remote_port | default('')
+         if syslog_remote_host | default('') | length > 0 else
+         'syslog_remote_host is not set: audit records stay in /var/log/audit/audit.log
+         on this host, where an attacker with root can delete them. Set
+         syslog_remote_host in settings.yml to keep a copy out of their reach.' }}

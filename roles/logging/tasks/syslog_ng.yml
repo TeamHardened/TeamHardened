@@ -105,6 +105,48 @@
     group: root
     mode: "0644"
 
+# §doc logging.audit-selinux — Reading the audit log under SELinux
+# syslog-ng reads auditd's log itself (source s_audit, syslog-ng.conf), but
+# the SELinux policies of Rocky, AlmaLinux and openSUSE give the system
+# logger (syslogd_t) no access to the audit log (auditd_log_t): the source
+# would wait forever for a file it is not allowed to open, and nothing
+# would say so (the policy hides the denial). This module adds exactly that
+# access, reading the directory and its files; not writing, which stays
+# auditd's alone. It is written in CIL, which semodule loads as it is, so
+# no policy compiler is needed on the host. `sudo semodule -l | grep
+# teamhardened` lists it; `sudo semodule -r teamhardened_syslog_audit`
+# removes it.
+- name: Write the SELinux rule that lets syslog-ng read the audit log
+  ansible.builtin.copy:
+    dest: "{{ logging_audit_selinux_module_file }}"
+    content: |
+      ; Managed by Ansible (logging role): syslog-ng reads the audit log.
+      (allow syslogd_t auditd_log_t (dir (getattr search open read)))
+      (allow syslogd_t auditd_log_t (file (getattr open read)))
+    owner: root
+    group: root
+    mode: "0600"
+  register: _logging_audit_cil
+  when: ansible_facts.selinux.status | default('disabled') == 'enabled'
+
+- name: List the loaded SELinux modules
+  ansible.builtin.command: semodule -l
+  register: _logging_semodules
+  changed_when: false
+  check_mode: false
+  when: ansible_facts.selinux.status | default('disabled') == 'enabled'
+
+# Loading rebuilds the whole policy (some seconds), so only when the rule is
+# new or changed, or the module is missing.
+- name: Load the SELinux rule that lets syslog-ng read the audit log
+  ansible.builtin.command: semodule -i {{ logging_audit_selinux_module_file | quote }}
+  changed_when: true
+  notify: Restart syslog-ng
+  when:
+    - ansible_facts.selinux.status | default('disabled') == 'enabled'
+    - _logging_audit_cil is changed
+      or _logging_semodules.stdout is not search('(?m)^' ~ (logging_audit_selinux_module_file | basename | splitext | first) ~ '( .*)?$')
+
 - name: Deploy syslog-ng main configuration
   ansible.builtin.template:
     src: syslog-ng.conf.j2

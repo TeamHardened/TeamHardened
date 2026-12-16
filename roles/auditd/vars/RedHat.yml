@@ -15,13 +15,8 @@ auditd_package: audit
 # (Debian 13 / Ubuntu 26.04 ship these files inside the auditd package.)
 auditd_rules_package: audit-rules
 
-# Package that provides the audisp plugins on RHEL-family systems.
-# audispd-plugins ships the syslog forwarding plugin, the remote plugin,
-# and other dispatchers. The package name has been stable since RHEL 8 and
-# is unchanged on RHEL 10 (Rocky 10, AlmaLinux 10).
-auditd_plugins_package: audispd-plugins
-
-# Path to the audisp-syslog plugin configuration file.
+# Path to the audisp-syslog plugin configuration file. The role turns the
+# plugin off when a package installed it (tasks/audisp.yml).
 # auditd >= 3.0 (RHEL 9 onward, including RHEL 10's audit 4.x) stores plugin
 # configs under /etc/audit/plugins.d/ (the same layout as Debian/Ubuntu).
 # RHEL 8 used /etc/audisp/plugins.d/, which is no longer read.

@@ -19,7 +19,7 @@
 #
 # true/false are written yes/no. A key not in the defaults is added at the
 # end of the file. Refused, because other parts of the playbook depend on
-# them: log_file (ausearch, AIDE and the syslog forwarding read it there),
+# them: log_file (ausearch, AIDE and syslog-ng, which forwards it, read it there),
 # action_mail_acct (root, which the mail relay sends to the security list)
 # and tcp_listen_port (this host forwards its records, it does not collect
 # others'). A change that can stop auditing or lose records (marked ⚠️) is
@@ -70,7 +70,7 @@ auditd_conf_defaults:
   admin_space_left_action: SUSPEND # ⚠️
   disk_full_action: ROTATE # ⚠️ ROTATE overwrites the oldest; SUSPEND stops writing
   disk_error_action: SUSPEND # ⚠️
-  q_depth: 2000 # records queued for the plugins (the syslog forwarding)
+  q_depth: 2000 # records queued for plugins (none is active by default)
   overflow_action: SYSLOG # ⚠️ a full queue drops records for the plugins, and says so
   name_format: HOSTNAME # each record names its host, for the remote collector
   transport: TCP

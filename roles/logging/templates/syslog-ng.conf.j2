@@ -149,6 +149,84 @@ source s_fail2ban {
     };
 };
 
+{# §doc logging.source-audit — The audit log #}
+# =============================================================================
+# Audit log source
+#
+# syslog-ng reads auditd's own log, /var/log/audit/audit.log (auditd role),
+# so each audit record leaves the host as it is written (50-remote.conf) and
+# the webhook role can post account and privilege changes (90-webhook.conf).
+#
+# Why the file, and not auditd's syslog plugin (audisp-syslog): the plugin
+# writes through /dev/log, which on a systemd host is the journal's socket.
+# The journal then keeps a copy of every audit record, which audit.log
+# already holds, and its size limit pushes out every other service's
+# messages: on a small Rocky host, audit records were 87% of the journal,
+# and an hour of it was all that fitted. Read from the file, audit records
+# stay out of the journal and out of the general log, and are still in
+# audit.log, where ausearch and aureport read them.
+#
+# Read from the file, a record can also only be auditd's: any local account
+# can write a local6 line tagged "audispd" with logger(1), and a filter on
+# facility and program alone would take it for an audit record (a fake
+# "account changed" alert in chat). The webhook role's filters accept only
+# records that came through this source (${.audit_log.epoch}, set below).
+#
+# How lines are read:
+#   flags(no-parse)          — audit.log lines are auditd's own format, not
+#                              syslog, so the whole line is the message.
+#   program-override, default-facility, default-severity — tag every record
+#                              as the audit plugin did (program "audispd",
+#                              local6.info), the names collectors and SIEM
+#                              rules (and the remote filter) already know.
+#   follow-freq(1)           — check for new lines every second.
+# auditd rotates the file itself (audit.log becomes audit.log.1, auditd
+# role); syslog-ng finishes the renamed file, sees a new file with the name,
+# and continues there. Its read position is kept in syslog-ng's persist
+# file, so a restart neither skips nor repeats records. The first time it
+# sees the file it reads it from the start, so the collector receives the
+# history once; each record keeps its own time (below), and the webhook
+# ignores old ones.
+#
+# On SELinux hosts (Rocky, AlmaLinux, openSUSE) syslog-ng may read the audit
+# log only with a rule the policy lacks: tasks/syslog_ng.yml loads it. A
+# file source on a file it cannot open, or one that does not exist (auditd
+# off), waits for it and costs nothing.
+# =============================================================================
+
+source s_audit {
+    channel {
+        source {
+            file("/var/log/audit/audit.log"
+                flags(no-parse)
+                program-override("audispd")
+                default-facility(local6)
+                default-severity(info)
+                follow-freq(1)
+            );
+        };
+        # Example line (log_format ENRICHED, name_format HOSTNAME):
+        #   node=web1 type=SYSCALL msg=audit(1797437628.200:11): arch=c000003e ... key="identity"<0x1D>ARCH=x86_64 AUID="alice" ...
+        # The record's time, seconds since 1970, becomes the message's own
+        # time; ${.audit_log.epoch} also marks the message as an audit record
+        # read from this file.
+        parser {
+            regexp-parser(
+                prefix(".audit_log.")
+                patterns(' msg=audit\((?<epoch>[0-9]+)\.')
+            );
+            date-parser(format("%s") template("${.audit_log.epoch}"));
+        };
+        # ENRICHED records separate the raw fields from the interpreted ones
+        # (AUID="alice") with the control character 0x1D, which syslog-ng
+        # would send on as it is. A space, as the audit plugin wrote it,
+        # keeps the line readable and every field parsable.
+        rewrite {
+            subst("\x1d", " ", value("MESSAGE") flags(global));
+        };
+    };
+};
+
 # =============================================================================
 # Filters
 # =============================================================================

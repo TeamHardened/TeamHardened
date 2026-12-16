@@ -6,17 +6,10 @@
 # auditctl, ausearch, aureport, and augenrules.
 auditd_package: audit
 
-# Package that provides the audisp plugins on SUSE/openSUSE.
-# "audit-audispd-plugins" is the SUSE package name for the dispatcher
-# plugins (including the syslog plugin). On some openSUSE versions this
-# functionality is bundled into the main "audit" package — the install
-# task handles this with ignore_errors and a fallback check.
-auditd_plugins_package: audit-audispd-plugins
-
-# Path to the audisp-syslog plugin configuration file.
+# Path to the audisp-syslog plugin configuration file. The role turns the
+# plugin off when a package installed it (tasks/audisp.yml).
 # openSUSE Leap 16 uses auditd >= 3.0 which stores plugin configs in
-# /etc/audit/plugins.d/. If the file is not present after package install,
-# the audisp task creates it from the template.
+# /etc/audit/plugins.d/.
 auditd_syslog_plugin_conf: /etc/audit/plugins.d/syslog.conf
 
 # Directory that contains audit rules fragments.

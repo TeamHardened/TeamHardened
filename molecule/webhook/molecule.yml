@@ -5,13 +5,13 @@
 # Converges the logging, ids (fail2ban only) and webhook roles together on
 # Debian 13 and Rocky Linux 10 — the inter-role alert plumbing:
 #   fail2ban → /var/log/fail2ban.log → syslog-ng s_fail2ban (logging role)
-#   auditd's audisp-syslog plugin → syslog local6 → syslog-ng s_system
+#   auditd's /var/log/audit/audit.log → syslog-ng s_audit (logging role)
 #   → 90-webhook.conf (webhook role) → two webhook targets
 # The targets are a local HTTP sink (files/webhook-sink.py) recording every
 # POST, one target with the default alert_level (everything) and one with
-# alert_level: warning. verify.yml raises a real fail2ban ban, replays audit
-# records through the real audisp-syslog plugin (auditd itself cannot run in
-# a container) and checks what each target received: immediate alerts, the
+# alert_level: warning. verify.yml raises a real fail2ban ban, writes audit
+# records into the audit log as auditd does (auditd itself cannot run in a
+# container), forges one with logger(1), and checks what each target received: immediate alerts, the
 # privileged-commands first alert + digest, ban summaries, the per-target
 # severity threshold, and that a rotated fail2ban log is still followed.
 #

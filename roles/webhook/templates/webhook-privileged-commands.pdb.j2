@@ -24,7 +24,8 @@
 -->
 <patterndb version='6' pub_date='2026-10-10'>
   <ruleset name='webhook-privileged-commands' id='5f0c7d3e-9a41-4b8e-a6d2-3c1f0e9b7a52'>
-    <!-- The audisp-syslog plugin logs as program "audispd". -->
+    <!-- Audit records carry the program name "audispd" (source s_audit,
+         logging role), the name auditd's syslog plugin used. -->
     <pattern>audispd</pattern>
     <rules>
       <rule provider='teamhardened-webhook' id='b3e81a64-2d7f-4c90-8f15-6a9d4e2c1b07' class='system'

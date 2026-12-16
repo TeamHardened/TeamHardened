@@ -7,7 +7,7 @@
 # auditd.conf keys refused in auditd_conf, each with what depends on it
 # (tasks/configure.yml, "Validate auditd_conf").
 auditd_conf_owned_keys:
-  log_file: ausearch, aureport, AIDE and the syslog forwarding read /var/log/audit/audit.log
+  log_file: ausearch, aureport, AIDE and syslog-ng (which forwards the records) read /var/log/audit/audit.log
   action_mail_acct: root, which the mail relay sends to the security list
   tcp_listen_port: this host forwards its records (logging role); it does not collect other hosts'
 
@@ -21,7 +21,7 @@ auditd_conf_weakening_keys:
   admin_space_left_action: "⚠️ near a full disk, auditd now does this instead of suspending."
   disk_full_action: "⚠️ on a full disk, auditd now does this."
   disk_error_action: "⚠️ on a write error, auditd now does this instead of suspending."
-  overflow_action: "⚠️ a full plugin queue is now handled this way (records for the syslog forwarding may be lost silently)."
+  overflow_action: "⚠️ a full plugin queue is now handled this way (records for an active plugin may be lost silently)."
 
 # The size in MiB of the filesystem that holds /var/log/audit, as df
 # reported it (tasks/configure.yml; 0 when unknown).

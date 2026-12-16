@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 300" width="800" role="img" aria-labelledby="title desc">
   <title id="title">Where the logs go</title>
-  <desc id="desc">Events come from four kinds of source: logins through SSH, sudo and PAM; the kernel, including firewall drops and out-of-memory kills; the detectors auditd, Samhain and Suricata; and fail2ban's ban-log file. syslog-ng receives them all, sorts them by facility, and has its configuration checked before every restart. It writes them to three local files (authentication, general and kernel), rotated weekly with 52 kept; sends them to a remote collector over TLS, queued on disk while the collector is unreachable; and, with egress filtering, writes blocked outbound connections to their own log, which is emailed as a daily digest.</desc>
+  <desc id="desc">Events come from four kinds of source: logins through SSH, sudo and PAM; the kernel, including firewall drops and out-of-memory kills; the detectors Samhain and Suricata; and two log files, auditd's audit log and fail2ban's ban log. syslog-ng receives them all, sorts them by facility, and has its configuration checked before every restart. It writes them (all but the audit records, which are in the audit log already) to three local files (authentication, general and kernel), rotated weekly with 52 kept; sends them to a remote collector over TLS, queued on disk while the collector is unreachable; and, with egress filtering, writes blocked outbound connections to their own log, which is emailed as a daily digest.</desc>
   <style>
     /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
     .panel { fill: #f8fafc; stroke: #d0d7de; }
@@ -73,11 +73,11 @@
   <path class="line" d="M212 120 H240 V156 H266" marker-end="url(#arrow)"/>
   <rect class="neutral" x="20" y="160" width="190" height="56" rx="8"/>
   <text class="ink title" x="32" y="182">Detectors</text>
-  <text class="muted small" x="32" y="200">auditd, Samhain, Suricata</text>
+  <text class="muted small" x="32" y="200">Samhain, Suricata</text>
   <path class="line" d="M212 188 H240 V156 H266" marker-end="url(#arrow)"/>
   <rect class="neutral" x="20" y="228" width="190" height="56" rx="8"/>
-  <text class="ink title" x="32" y="250">fail2ban</text>
-  <text class="muted small" x="32" y="268">its ban-log file</text>
+  <text class="ink title" x="32" y="250">Log files</text>
+  <text class="muted small" x="32" y="268">audit.log, fail2ban's bans</text>
   <path class="line" d="M212 256 H240 V156 H266" marker-end="url(#arrow)"/>
 
   <!-- syslog-ng sorts and sends -->
