@@ -332,8 +332,15 @@ Also seen: a `restorecon -R` over a project account's home relabels Podman's ima
    - The heartbeat pinged Healthchecks.io from Rocky.
    - The run found a gap in F6: on the consumer host, any account that isn't a project account could reach the linked port, stopped only by the service's password. A guard now admits only the linking project's account and root (`projects.remote-link-guards`). It refuses with an ICMP error, because Tailscale's anti-spoofing rules drop the TCP reset that the loopback guards use.
 
-   **Still to do:**
-   - The bundle's upgrade, rollback and volume restore, on a stand-in site VM.
+   **Done** (2026-12-16): the bundle's steps on a stand-in site. The site was a Debian 13 cloud image with Docker CE 29, Compose v5 and Tailscale, not provisioned by the playbook, with Prometheus and Grafana on the Debian lab VM.
+   - A marker silence in Alertmanager's volume survived each step:
+     - **Upgrade:** a new bundle copied beside the running one, checked, and started from there.
+     - **Rollback:** the previous directory started again.
+     - **Restore:** the volume backed up with `tar` in a throwaway container, deleted (the silence was gone), then restored (it was back).
+   - Alerts and the Watchdog reached the bridge over the tailnet.
+   - The run found that a password file made owner-only (`chmod 600`, which this plan's NAS instructions had said) leaves the service, which doesn't run as root, unable to read it. Alertmanager was unhealthy and couldn't sign in to the bridge. `check.sh` now reads each password file as the service's user and refuses to start the bundle, and the bundle's README says to lock the directory instead. The QNAP tolerated it, probably because of how its shared folders handle file ownership.
+
+   Phase 4 is complete.
 5. **The docs:**
    - The monitoring_server README rewritten. Its "Docker, not Podman" and "Alert delivery cannot report its own failure" trade-offs go.
    - The projects README: the new fields, and the monitoring server line under Trade-offs removed.

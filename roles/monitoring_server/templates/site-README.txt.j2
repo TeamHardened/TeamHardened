@@ -11,8 +11,12 @@ here, change the deployment's settings and run the playbook again.
 KEEP IT PRIVATE. It holds, in plain text, the password the monitoring
 services share (web_password.txt){% if 'grafana' in site.services %}, Grafana's admin password
 (grafana/admin_password.txt){% endif %} and a map of every host. Copy it to
-this site only, keep it readable by its owner only (chmod 700), and never
-commit it.
+this site only, and never commit it. Lock the directory, not the files in
+it:  chmod 700 .  keeps every other account on the site out. Leave the
+password files' own modes as they are: Docker mounts each into its
+container with the file's owner and mode, and the services, which do not
+run as root, must read them. A password file only its owner may read
+(chmod 600) leaves them signed out and unhealthy.
 
 What the site needs
 -------------------

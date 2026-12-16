@@ -22,14 +22,33 @@ check() {
   fi
 }
 
+# Each password file must be readable by the service's own user, as Docker
+# mounts it with the file's owner and mode: a file only its owner may read
+# (chmod 600) leaves a service that is not root signed out and unhealthy.
+# Lock the directory instead (chmod 700 .; README.txt).
+readable() {
+  image=$1; file=$2
+  echo "== $file (readable by the service)"
+  if ! docker run --rm --pull missing --network none --read-only --cap-drop ALL \
+         --security-opt no-new-privileges --entrypoint cat \
+         -v "$PWD/$file:/check/file:ro" "$image" /check/file >/dev/null; then
+    echo "FAILED: $file cannot be read by the service's user; leave its mode as the bundle wrote it (chmod 644 $file)"
+    failed=1
+  fi
+}
+
 {% for svc in monitoring_server_site.services %}
+readable {{ monitoring_server_site_wiring[svc].image | quote }} web_password.txt
+{% if svc == 'grafana' %}
+readable {{ monitoring_server_site_wiring[svc].image | quote }} grafana/admin_password.txt
+{% endif %}
 {% for path, f in monitoring_server_site_files[svc].items() if f.check is defined %}
 check {{ monitoring_server_site_wiring[svc].image | quote }} {{ (svc ~ '/config/' ~ path) | quote }} {{ f.check | map('quote') | join(' ') }}
 {% endfor %}
 {% endfor %}
 
 if [ "$failed" -ne 0 ]; then
-  echo "Some files failed their check: keep the running bundle, and fix the deployment's settings."
+  echo "Some checks failed (FAILED above): keep the running bundle. Fix a file's mode here; fix a configuration in the deployment's settings and run the playbook again."
   exit 1
 fi
 echo "All files passed their checks."
