@@ -68,8 +68,14 @@ if [[ $AIDE_EXIT -ne 0 ]]; then
     } | host-alert --tag security-scan --severity crit \
         --subject "AIDE $SEVERITY on $HOSTNAME_FQDN (exit $AIDE_EXIT)"
 
+    # The alert is raised, so the service ends successfully: a failed unit
+    # would raise a second alert for the same finding (monitoring's
+    # SystemdUnitFailed). The unit fails only when the alert itself could
+    # not be raised (set -e, pipefail), and then monitoring's alert is the
+    # one that reaches you. Until the baseline is updated, each day's check
+    # finds the changes again and raises them again.
     echo "[${TIMESTAMP}] AIDE alert raised (exit $AIDE_EXIT)"
-    exit $AIDE_EXIT
+    exit 0
 fi
 
 echo "[${TIMESTAMP}] AIDE check: clean — no violations"

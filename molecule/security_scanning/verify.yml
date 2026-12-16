@@ -110,6 +110,9 @@
         printf 'x\n' > /var/log/audit/molecule-planted-log.1
         sleep 1; t=$(date '+%Y-%m-%d %H:%M:%S')   # --since counts whole seconds
         systemctl start security-scan-aide.service || true
+        # Raised, so the service ends successfully: a failed unit would be a
+        # second alert (SystemdUnitFailed, from monitoring) for the same finding.
+        echo "unit-result=$(systemctl show -P Result security-scan-aide.service)"
         journalctl -t security-scan SYSLOG_FACILITY=19 --since "$t" -o cat --no-pager | grep '^ALERT id='
       register: aide_alert
       changed_when: false
@@ -139,10 +142,12 @@
       ansible.builtin.assert:
         that:
           - aide_alert.stdout is search('subject="AIDE (INTEGRITY VIOLATION|ERROR)')
+          - aide_alert.stdout is search('(?m)^unit-result=success$')
           - aide_report.rc == 0
         fail_msg: >-
           The AIDE check must raise an alert (host-alert, local3) whose saved
-          report names /usr/bin/molecule-planted. Alert: {{ aide_alert.stdout_lines }};
+          report names /usr/bin/molecule-planted, and its service end
+          successfully. Alert: {{ aide_alert.stdout_lines }};
           report search rc {{ aide_report.rc }}.
 
     - name: Search the reports for the file planted in container storage
@@ -351,7 +356,9 @@
 
     # The SCAP content marks nearly every rule as applying to a machine, not
     # a container, so in this container OpenSCAP checks nothing: the scan
-    # must say it could not measure, not log a clean result.
+    # must say it could not measure, not log a clean result. Its alert
+    # raised, the scan ends successfully (exit 0): a failed unit would be a
+    # second alert for the same fault.
     - name: Run the OpenSCAP scan
       ansible.builtin.shell: |
         HOST_ALERT_DRY_RUN=1 /usr/local/sbin/compliance-scan openscap 2>&1
@@ -364,7 +371,7 @@
     - name: Assert a scan that checked nothing raises its could-not-run alert
       ansible.builtin.assert:
         that:
-          - "'exit=1' in openscap_scan.stdout_lines"
+          - "'exit=0' in openscap_scan.stdout_lines"
           - "'state=none' in openscap_scan.stdout_lines"
           - openscap_scan.stdout is search('Compliance scan .?openscap.? could not run')
           - openscap_scan.stdout is search('checked nothing')

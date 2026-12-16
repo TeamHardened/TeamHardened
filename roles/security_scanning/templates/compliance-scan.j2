@@ -16,6 +16,10 @@
 #                     nothing (content for another system, a profile or
 #                     waivers that leave no check: a clean result would
 #                     mean nothing).
+# Once its alert is raised, the scan's service ends successfully, whatever
+# it found: a failed unit would be a second alert (monitoring's
+# SystemdUnitFailed) for the same thing. It fails only when an alert could
+# not be raised.
 # A check that keeps failing is not raised again each month: it was raised
 # once, and the report lists it every time. A check that passes again is
 # named in the scan's log line.
@@ -87,7 +91,12 @@ def alert(subject, advice, lines, report_path, severity='warning'):
            '--severity', severity, '--subject', subject]
     if report_path:
         cmd += ['--report', report_path]
-    subprocess.run(cmd, input=body, text=True, check=False)
+    # An alert that could not be raised ends the scan as failed, before its
+    # state is saved: monitoring's SystemdUnitFailed then reports the unit,
+    # and next month's run raises the finding again.
+    if subprocess.run(cmd, input=body, text=True, check=False).returncode != 0:
+        log(f'host-alert failed: {subject}')
+        sys.exit(1)
 
 
 def fail_to_run(scan, why, report_path=None):
@@ -99,7 +108,9 @@ def fail_to_run(scan, why, report_path=None):
           f'  sudo systemctl start security-scan-{scan}.service\n'
           '  sudo tail -50 /var/log/compliance-scan.log',
           [why], report_path, severity='err')
-    sys.exit(1)
+    # Raised: the service ends successfully, so monitoring does not raise
+    # the same fault a second time as a failed unit.
+    sys.exit(0)
 
 
 def report_path(scan, ext):

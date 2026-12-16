@@ -149,7 +149,7 @@ These commands only read, apart from the second, which runs one AIDE check.
    sudo systemctl start security-scan-aide.service; sudo tail -n 2 /var/log/aide/aide-check.log
    ```
 
-   `AIDE check: clean`, or `AIDE alert raised (exit <n>)` with the alert in your inbox (its full report in `/var/lib/host-alert/reports/`). When it finds changes the service ends as failed, so `systemctl --failed` lists it until the next clean check.
+   `AIDE check: clean`, or `AIDE alert raised (exit <n>)` with the alert in your inbox (its full report in `/var/lib/host-alert/reports/`). The service ends successfully either way: the alert is the signal, and it comes again each day until you accept the changes or undo them. It ends as failed only when the alert itself could not be raised, which monitoring then reports.
 
 3. **The latest findings, as alerts:**
 
