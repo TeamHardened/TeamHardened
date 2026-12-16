@@ -107,7 +107,8 @@ projects_compose_sha256:
 
 # Fixed paths (projectctl.py reads them from projects.json)
 projects_config_dir: /etc/projects
-projects_images_dir: /var/lib/container-images
+# projects_images_dir (the image hand-over folder) is in roles/common/vars/main.yml:
+# the auditd role watches it too.
 # Each project's git data (project_repos.yml): root-only, outside the
 # group-writable checkout, which holds only a .git file pointing here.
 projects_git_dir: /var/lib/projects-git

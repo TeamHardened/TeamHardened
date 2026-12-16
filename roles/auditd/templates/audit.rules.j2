@@ -559,7 +559,7 @@
 ##   3. Subordinate ID ranges (/etc/subuid, /etc/subgid) — each project's
 ##      private UID range; two projects given overlapping ranges could read
 ##      each other's files.
-##   4. The verified-image records (/var/lib/container-images/) — which image
+##   4. The verified-image records (projects_images_dir) — which image
 ##      IDs each project may run; a forged entry would run an unreviewed image.
 ##   5. The engine, run by a person — an admin, or a project-admin through
 ##      `sudo -u ct-<project> podman` (or docker). Runs started by systemd
@@ -570,10 +570,12 @@
 ##   RootlessKit), which each account's daemon runs; each account's
 ##   daemon.json and unit are root-owned in its home.
 ##
-## The paths are fixed in roles/projects/vars/main.yml. This role runs before the
-## projects role, so on a first run some do not exist yet: every watch names a
-## path whose parent always exists, and the kernel starts watching when the
-## path is created.
+## The paths are fixed in roles/projects/vars/main.yml and, for the image
+## records, roles/common/vars/main.yml. This role runs before the projects
+## role, so on a first run some do not exist yet: every watch names a path
+## whose parent always exists (this role creates the accounts' folder, the
+## image records' parent), and the kernel starts watching when the path is
+## created.
 
 -w /etc/projects/              -p wa -k projects-config
 -w /usr/local/sbin/projectctl  -p wa -k projects-helpers
@@ -582,7 +584,7 @@
 -w /usr/local/sbin/project-log-alerts -p wa -k projects-helpers
 -w /etc/subuid                 -p wa -k projects-subids
 -w /etc/subgid                 -p wa -k projects-subids
--w /var/lib/container-images/  -p wa -k projects-images
+-w {{ projects_images_dir }}/  -p wa -k projects-images
 {%   if projects_engine | default('podman') == 'podman' %}
 -w /etc/containers/            -p wa -k podman-config
 -a always,exit -F path=/usr/bin/podman -F perm=x -F auid>=1000 -F auid!=unset -k projects-admin

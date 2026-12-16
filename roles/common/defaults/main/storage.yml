@@ -38,7 +38,7 @@ storage_disk: ""
 storage_audit_size: 5G
 
 # The container storage's volume: the project accounts' homes on Compose
-# hosts, /var/lib/docker under docker_root, /var/lib/containerd on
+# hosts (with the image archives handed to them), /var/lib/docker under docker_root, /var/lib/containerd on
 # Kubernetes nodes. auto: what is left after the audit volume and the
 # reserve, which grows by itself on the next run once the disk is larger.
 # A size (e.g. 100G) grows when raised; never shrinks.

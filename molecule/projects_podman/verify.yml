@@ -278,7 +278,7 @@
       ansible.builtin.shell: |
         python3 - <<'EOF'
         import json, subprocess
-        st = json.load(open("/var/lib/container-images/state/webtest.json"))
+        st = json.load(open("/var/lib/project-accounts/.images/state/webtest.json"))
         def iid(acct, ref):
             r = subprocess.run(["molecule-as", acct, "podman", "image", "inspect", "-f", "{% raw %}{{.Id}}{% endraw %}", ref],
                                capture_output=True, text=True)
@@ -291,8 +291,8 @@
         assert iid("ct-pull", "docker.io/library/busybox:1.37") == st["current"]["web"], "pull cache"
         print("images-ok")
         EOF
-        stat -c 'state-dir %a %U' /var/lib/container-images/state
-        stat -c 'shared %a %U:%G' /var/lib/container-images/shared
+        stat -c 'state-dir %a %U' /var/lib/project-accounts/.images/state
+        stat -c 'shared %a %U:%G' /var/lib/project-accounts/.images/shared
         stat -c 'override %a %U:%G' /etc/projects/overrides/webtest.json
       register: img
       changed_when: false
@@ -778,7 +778,7 @@
         r ct-second /var/lib/project-accounts/ct-webtest/.config/containers/storage.conf second-reads-webtest-home
         w() { if runuser -u ct-webtest -- touch "$1" 2>/dev/null; then echo "$2=yes"; else echo "$2=no"; fi; }
         w /srv/projects/webtest/x webtest-writes-repo
-        w /var/lib/container-images/shared/x webtest-writes-shared
+        w /var/lib/project-accounts/.images/shared/x webtest-writes-shared
       register: disk
       changed_when: false
 

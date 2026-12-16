@@ -55,7 +55,7 @@
         _ids: |
           python3 - <<'EOF'
           import json, subprocess
-          st = json.load(open("/var/lib/container-images/state/webtest.json"))
+          st = json.load(open("/var/lib/project-accounts/.images/state/webtest.json"))
           run = subprocess.run(["molecule-as", "ct-webtest", "podman", "inspect", "-f", "{% raw %}{{.Image}}{% endraw %}",
                                 "webtest-web-1"], capture_output=True, text=True).stdout.strip()
           def has(acct, ref):
@@ -68,7 +68,7 @@
           print(json.dumps({"state": st, "running_web": run,
                             "checkout": git("/srv/projects/webtest"), "origin": git("/srv/webtest"),
                             "has": {r: has("ct-webtest", i) for r, i in ids.items()},
-                            "archives": subprocess.run("find /var/lib/container-images -name '*.tar*' | wc -l",
+                            "archives": subprocess.run("find /var/lib/project-accounts/.images -name '*.tar*' | wc -l",
                                                        shell=True, capture_output=True, text=True).stdout.strip()}))
           EOF
 
@@ -134,7 +134,7 @@
         set -- {{ item }}
         {{ _commit_web }}
         /usr/local/sbin/projectctl update webtest
-        python3 -c "import json; print('current-web', json.load(open('/var/lib/container-images/state/webtest.json'))['current']['web'])"
+        python3 -c "import json; print('current-web', json.load(open('/var/lib/project-accounts/.images/state/webtest.json'))['current']['web'])"
       loop:
         - docker.io/library/busybox:1.36
         - docker.io/library/busybox:1.35
@@ -361,7 +361,7 @@
         printf 'group: %s\n' "$(getent group ct-second || echo gone)"
         printf 'subuid: %s\n' "$(grep -c '^ct-second:' /etc/subuid)"
         printf 'unit: %s\n' "$(test -e /etc/systemd/system/project-second.service && echo present || echo gone)"
-        printf 'state: %s\n' "$(test -e /var/lib/container-images/state/second.json && echo present || echo gone)"
+        printf 'state: %s\n' "$(test -e /var/lib/project-accounts/.images/state/second.json && echo present || echo gone)"
         printf 'home: %s\n' "$(test -e /var/lib/project-accounts/ct-second && echo present || echo gone)"
         printf 'marker: %s\n' "$(test -e /var/lib/projects/kept-data/second.json && echo present || echo gone)"
         printf 'chains: %s\n' "$(grep -c 'ct-second' /etc/ufw/before.rules)"

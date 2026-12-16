@@ -114,8 +114,8 @@ The loss: projects no longer join the WAF by editing their own Compose labels; a
 ```mermaid
 flowchart LR
     R[(Registries)] -->|"tcp/443, verified by digest"| PULL["ct-pull<br/>pulls only, runs no containers"]
-    PULL -->|"podman save (image archive)<br/>named by image ID"| SH["/var/lib/container-images/shared/<br/>ct-pull:ct-images 2750"]
-    PULL -->|"images that needed credentials"| PRIV["/var/lib/container-images/ct-app/<br/>ct-pull:ct-app 2750"]
+    PULL -->|"podman save (image archive)<br/>named by image ID"| SH["/var/lib/project-accounts/.images/shared/<br/>ct-pull:ct-images 2750"]
+    PULL -->|"images that needed credentials"| PRIV["/var/lib/project-accounts/.images/ct-app/<br/>ct-pull:ct-app 2750"]
     SH -->|"podman load + ID check"| A["ct-app<br/>DNS-only egress"]
     SH --> B["ct-other<br/>DNS-only egress"]
     PRIV --> A
@@ -130,10 +130,10 @@ flowchart LR
   5. Root writes `images.override.yml`, which sets each service's `image:` to its verified ID, and runs `docker-compose -f <compose file> -f images.override.yml up -d --pull never`.
   6. If the health check fails, the previous override file is restored. Rollback is "start the previous IDs", which are still in the account's storage.
 - **Why an override file:** saving re-encodes the manifest, so the *registry* digest doesn't survive the hand-off (Phase 0: `sha256:66a6…` came back as a different digest on each distribution) and a `tag@sha256` reference in the Compose file no longer resolves. The image ID does survive, so it is what gets run. The project's Compose file stays unchanged and its digest pins stay meaningful, because step 2 checks them.
-- **Shared archive directory (your suggestion).** Public images go to `/var/lib/container-images/shared/` (`ct-pull:ct-images`, mode 2750, files 0640), named by image ID, so an image used by several projects is stored once. Every project account is in `ct-images`; no project account can write, replace or rename an archive (Phase 0 checked all three). Integrity doesn't depend on the directory, because every load is ID-checked.
+- **Shared archive directory (your suggestion).** Public images go to `/var/lib/project-accounts/.images/shared/` (`ct-pull:ct-images`, mode 2750, files 0640), named by image ID, so an image used by several projects is stored once. Every project account is in `ct-images`; no project account can write, replace or rename an archive (Phase 0 checked all three). Integrity doesn't depend on the directory, because every load is ID-checked.
 - **Exception: private images.** An image pulled with registry credentials goes to that project's own directory (`ct-pull:ct-<project>`, 2750), so a project's private image is never readable by other projects. Registry credentials live in per-project auth files readable by `ct-pull` only.
 - **The saving is in archives only.** Each account still unpacks its own copy into its own storage, because rootless accounts can't share loaded layers. Cleanup is described below.
-- **Cleanup: what each place keeps, and when the rest goes.** All state lives in root-owned files under `/var/lib/container-images/state/<project>.json`: the `current` image IDs and up to `container_rollback_generations` (default 1) `previous` sets. These files are the only source of truth; nothing is deleted by age alone.
+- **Cleanup: what each place keeps, and when the rest goes.** All state lives in root-owned files under `/var/lib/project-accounts/.images/state/<project>.json`: the `current` image IDs and up to `container_rollback_generations` (default 1) `previous` sets. These files are the only source of truth; nothing is deleted by age alone.
 
   | Place | Keeps | Removed when |
   |---|---|---|

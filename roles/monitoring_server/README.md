@@ -25,7 +25,7 @@ On the monitoring server, Prometheus, Alertmanager and Grafana run as three root
 
 ### Three projects, written for you
 
-The three are the [monitoring samples](../../samples/monitoring/README.md), run as the projects `monitoring-prometheus`, `monitoring-alertmanager` and `monitoring-grafana`. You don't list them in `projects`: [the common role derives them](../common/vars/main.yml#L120 "§doc mon.projects") on the monitoring server, and the projects role runs them like any other, with the same isolation, updates, backups and checks. This role adds what only it knows: the scrape targets from the exporters' records, Prometheus' and Alertmanager's configuration, and the alert bridge. Their names, and the alert bridge's port, are [kept for it](../projects/tasks/validate.yml#L136 "§doc projects.reserved").
+The three are the [monitoring samples](../../samples/monitoring/README.md), run as the projects `monitoring-prometheus`, `monitoring-alertmanager` and `monitoring-grafana`. You don't list them in `projects`: [the common role derives them](../common/vars/main.yml#L129 "§doc mon.projects") on the monitoring server, and the projects role runs them like any other, with the same isolation, updates, backups and checks. This role adds what only it knows: the scrape targets from the exporters' records, Prometheus' and Alertmanager's configuration, and the alert bridge. Their names, and the alert bridge's port, are [kept for it](../projects/tasks/validate.yml#L136 "§doc projects.reserved").
 
 ### One host or several
 
@@ -59,7 +59,7 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 
 | Threat | Mitigation in the code |
 |---|---|
-| A bug in Prometheus, Alertmanager or Grafana taking the host | [each service a rootless project in its own account](../common/vars/main.yml#L120 "§doc mon.projects"), read-only and without capabilities ([the samples](../../samples/monitoring/README.md#what-is-hardened-and-why)) |
+| A bug in Prometheus, Alertmanager or Grafana taking the host | [each service a rootless project in its own account](../common/vars/main.yml#L129 "§doc mon.projects"), read-only and without capabilities ([the samples](../../samples/monitoring/README.md#what-is-hardened-and-why)) |
 | A tampered image | images pinned by digest in the samples' Compose files and `ci/image-digests.lock` |
 | Web interfaces reached by another local account, or alerts silenced | `127.0.0.1` only, guarded per account by the firewall, and [a password on every request](tasks/password.yml#L15 "§doc mon.secrets") |
 | A compromised service moving sideways or exfiltrating | links to the other two only; no egress and no DNS but Prometheus' to the exporters |
@@ -86,7 +86,7 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 >
 > A process that escapes its container is an account that owns nothing but its own data. Their configuration is written by root into each project's configuration directory and mounted read-only. None of them may use DNS.
 >
-> **In the code:** [the entries](../common/vars/main.yml#L120 "§doc mon.projects"), [the configuration](tasks/render.yml#L13 "§doc mon.validated").
+> **In the code:** [the entries](../common/vars/main.yml#L129 "§doc mon.projects"), [the configuration](tasks/render.yml#L13 "§doc mon.validated").
 
 </details>
 
@@ -95,13 +95,13 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 
 > **A service on another host is reached over the VPN, by the same name, and only by the project linked to it.**
 >
-> [The common role works out](../common/vars/main.yml#L43 "§doc mon.placement") which host runs each service and which links that makes: each Prometheus to the Alertmanager, Grafana to its own host's Prometheus (or else the first one) and to the Alertmanager. A link on one host stays on its loopback. A link to another host is a [link over the VPN](../projects/README.md#links-to-another-host-over-the-vpn): the provider publishes the port on its VPN address too, and the firewall admits only the linked host there and, on that host, only the linked project's account. Both hosts need the same VPN, and the provider must run Podman. The password the services share is therefore [generated once on the controller](tasks/password.yml#L15 "§doc mon.secrets"), beside the monitoring CA, so every host presents the one the others check.
+> [The common role works out](../common/vars/main.yml#L52 "§doc mon.placement") which host runs each service and which links that makes: each Prometheus to the Alertmanager, Grafana to its own host's Prometheus (or else the first one) and to the Alertmanager. A link on one host stays on its loopback. A link to another host is a [link over the VPN](../projects/README.md#links-to-another-host-over-the-vpn): the provider publishes the port on its VPN address too, and the firewall admits only the linked host there and, on that host, only the linked project's account. Both hosts need the same VPN, and the provider must run Podman. The password the services share is therefore [generated once on the controller](tasks/password.yml#L15 "§doc mon.secrets"), beside the monitoring CA, so every host presents the one the others check.
 >
 > The exporters admit only the hosts that run Prometheus. The alert bridge runs beside Alertmanager, and is removed from a host that no longer runs it.
 >
 > A service that moves to another host starts there with no history. Its data stays, locked, on the old host until `monitoring_server_data_purge_enabled` deletes it.
 >
-> **In the code:** [the placement](../common/vars/main.yml#L43 "§doc mon.placement"), [its checks](tasks/validate.yml#L71 "§doc mon.placement-check").
+> **In the code:** [the placement](../common/vars/main.yml#L52 "§doc mon.placement"), [its checks](tasks/validate.yml#L71 "§doc mon.placement-check").
 
 </details>
 
@@ -301,7 +301,7 @@ The images are pinned in the [samples](../../samples/monitoring/README.md)' Comp
 ## Where it lives in the code
 
 - **Settings you change:** [on or off](../common/defaults/main/monitoring.yml#L6 "§doc mon.enable-setting"); [which host runs which service](../common/defaults/main/monitoring.yml#L54 "§doc mon.services-setting"); [outside sites](../common/defaults/main/monitoring.yml#L66 "§doc mon.sites-setting"); [the heartbeat](../common/defaults/main/monitoring.yml#L89 "§doc mon.heartbeat-setting"); [retention, timing and alert thresholds](defaults/main.yml#L10 "§doc mon.settings") and [the exporter's](../monitoring_exporter/defaults/main.yml#L10 "§doc mexp.settings"); `vault_monitoring_grafana_admin_password` and `vault_monitoring_heartbeat_url` (`secrets.yml`).
-- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc mon.overview") · [where it runs](../common/vars/main.yml#L36 "§doc mon.active") · [which host runs which service](../common/vars/main.yml#L43 "§doc mon.placement") · [the three projects](../common/vars/main.yml#L120 "§doc mon.projects") · [prerequisites](tasks/validate.yml#L9 "§doc mon.validate") · [the placement checked](tasks/validate.yml#L71 "§doc mon.placement-check") · [targets](tasks/targets.yml#L35 "§doc mon.targets") · [the shared password](tasks/password.yml#L15 "§doc mon.secrets") · [checked configuration](tasks/render.yml#L13 "§doc mon.validated") · [the bridge](tasks/bridge.yml#L36 "§doc mon.bridge") · [the heartbeat](tasks/heartbeat.yml#L14 "§doc mon.heartbeat") · [Grafana's admin password](tasks/grafana_admin.yml#L17 "§doc mon.grafana-admin") · [removal](tasks/main.yml#L71 "§doc mon.disable")
+- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc mon.overview") · [where it runs](../common/vars/main.yml#L45 "§doc mon.active") · [which host runs which service](../common/vars/main.yml#L52 "§doc mon.placement") · [the three projects](../common/vars/main.yml#L129 "§doc mon.projects") · [prerequisites](tasks/validate.yml#L9 "§doc mon.validate") · [the placement checked](tasks/validate.yml#L71 "§doc mon.placement-check") · [targets](tasks/targets.yml#L35 "§doc mon.targets") · [the shared password](tasks/password.yml#L15 "§doc mon.secrets") · [checked configuration](tasks/render.yml#L13 "§doc mon.validated") · [the bridge](tasks/bridge.yml#L36 "§doc mon.bridge") · [the heartbeat](tasks/heartbeat.yml#L14 "§doc mon.heartbeat") · [Grafana's admin password](tasks/grafana_admin.yml#L17 "§doc mon.grafana-admin") · [removal](tasks/main.yml#L71 "§doc mon.disable")
 - **Templates:** [Alertmanager's routing](templates/alertmanager.yml.j2#L22 "§doc mon.routing") · [host rules](templates/rules/node.yml.j2#L20 "§doc mon.rules-node") · [stack rules](templates/rules/stack.yml.j2#L16 "§doc mon.rules-stack") · [the bridge socket](templates/monitoring-alert-bridge.socket.j2#L27 "§doc mon.bridge-socket") · [its sandbox](templates/monitoring-alert-bridge@.service.j2#L18 "§doc mon.bridge-sandbox") · [Watchdog's route](templates/alertmanager.yml.j2#L34 "§doc mon.routing-watchdog") · [the heartbeat's two steps](templates/monitoring-heartbeat.service.j2#L16 "§doc mon.heartbeat-unit")
 - **Tests:** the [monitoring_server scenario](../../molecule/README.md#moleculemonitoring_server--prometheus-alertmanager-grafana-and-the-alert-bridge) runs Prometheus and Alertmanager on one Debian host and Grafana on another, on Podman (egress filtering on), linked over a stand-in VPN, and a Rocky host in TLS mode. It checks the hardened containers, that each host runs only its own services, scraping, who reaches each port, Grafana's password following the vault, the alert path to email and chat, the refused placements, and removal. A real VPN tunnel and a real mail relay are not covered.
 

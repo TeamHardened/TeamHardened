@@ -114,6 +114,19 @@
   register: _auditd_containerd_run
   when: container_platform | default('podman') == 'kubernetes'
 
+# The image records' watch (audit.rules.j2, Compose hosts) needs its parent,
+# the folder of the project accounts' homes, which the projects role makes
+# only later: a watch the kernel refuses drops every rule after it. Created
+# as the projects role (and the base role's containers volume) leave it.
+- name: Create the folder of the project accounts' homes (Compose hosts)
+  ansible.builtin.file:
+    path: "{{ projects_accounts_home }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: container_platform | default('podman') in ['podman', 'docker']
+
 # The network rules skip samhain's port check once samhain is installed
 # (audit.rules.j2 says why): RHEL's kernel refuses an exe rule for a
 # program that does not exist, and a refused line drops every rule after it.

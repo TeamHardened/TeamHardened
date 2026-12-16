@@ -94,7 +94,7 @@ When one file system holds everything, one full disk stops everything. A project
 So the role gives the two things that grow from what others send a host their own LVM volumes ([how](tasks/storage.yml#L47 "§doc base.storage")):
 
 - **`/var/log/audit`**, 5 GiB by default, `nodev,nosuid,noexec`. auditd keeps up to 80% of it as history, where it keeps 20% of a disk it shares with everything else ([the auditd role](../auditd/README.md#sizing-the-log)).
-- **The container storage**: the project accounts' homes on a Compose host, `/var/lib/docker` under `docker_root`, `/var/lib/containerd` on a Kubernetes node. `nodev` only, because every container's programs run from it. It gets what is left after the audit volume and a reserve.
+- **The container storage**: the project accounts' homes on a Compose host (with the image archives handed to them, in `.images`), `/var/lib/docker` under `docker_root`, `/var/lib/containerd` on a Kubernetes node. `nodev` only, because every container's programs run from it. It gets what is left after the audit volume and a reserve.
 
 *LVM* (the Logical Volume Manager) pools disks and partitions into a *volume group* and hands out *volumes* from it, each of which holds a file system like a partition does. Unlike a partition, a volume can grow while it is mounted. 20% of the pool stays unallocated as the *reserve* (`storage_reserve_percent`): room to grow into without a larger disk, and room the audit volume can always take.
 

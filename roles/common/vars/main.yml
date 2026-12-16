@@ -20,6 +20,15 @@ projects_engine: >-
 # shared image archives (projects role), and sudo starts commands run as
 # any of its members in that account's home (users role, sudoers).
 projects_images_group: ct-images
+# Where pulled and built images are handed over to the project accounts
+# (derived; do not set it): archives (shared/, projects/, builds/) and the
+# root-only records of which image IDs each project may run (state/).
+# Inside the accounts' folder, so the containers volume
+# (storage_layout: volumes) holds the archives too: a host with many images
+# fills that volume, never the root file system that logging, auditing and
+# mail need. Hidden (.images), so nothing that lists the accounts' homes
+# takes it for one. The projects role creates it; the auditd role watches it.
+projects_images_dir: "{{ projects_accounts_home }}/.images"
 
 # The entries this host runs (derived; do not set it): on Compose hosts those
 # with a repo (a Git URL, or a sample in this playbook), on Kubernetes nodes
