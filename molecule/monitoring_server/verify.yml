@@ -786,13 +786,13 @@
             refused_no_vpn: "{{ ansible_failed_result | to_json is search('works over a VPN only') }}"
 
     - name: Refuse an outside site named after an inventory host
+      vars: *placement_base
       block:
         - name: Validate a site that takes the Rocky host's name
           ansible.builtin.include_role:
             name: monitoring_server
             tasks_from: validate.yml
           vars:
-            <<: *placement_base
             monitoring_outside_sites:
               - name: monhost-rockylinux10
                 vpn_address: "{{ hostvars['monsite-debian13'].ansible_facts.default_ipv4.address }}"
@@ -808,13 +808,13 @@
             refused_site_name: "{{ ansible_failed_result | to_json is search('no inventory host') }}"
 
     - name: Refuse the heartbeat without its URL
+      vars: *placement_base
       block:
         - name: Validate the bridge's host without vault_monitoring_heartbeat_url
           ansible.builtin.include_role:
             name: monitoring_server
             tasks_from: validate.yml
           vars:
-            <<: *placement_base
             vault_monitoring_heartbeat_url: ""
         - name: Fail, the missing URL was accepted
           ansible.builtin.set_fact:
