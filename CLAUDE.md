@@ -35,6 +35,7 @@ The playbook is designed to provision any of the following distributions:
 
 ```bash
 # One-time toolchain setup (Python 3.12+; exact pins in ci/requirements.txt and requirements.yml)
+git submodule update --init                                # the sample projects (samples/<name>), if not cloned with --recurse-submodules
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r ci/requirements.txt
 ansible-galaxy collection install -r requirements.yml     # installs into ./collections
@@ -118,6 +119,7 @@ TeamHardened/
 │           ├── settings.yml   # only what this deployment changes from the defaults
 │           ├── prompted.yml   # the first-run prompts' answers (generated)
 │           └── secrets.yml    # ansible-vault encrypted secrets (never plaintext)
+├── samples/<name>/       # sample projects: git submodules, each its own repository, pinned at a v* tag (samples/README.md)
 ├── vault/
 │   └── secrets.yml.example    # every secret the playbook can use, with placeholders
 └── roles/
@@ -141,6 +143,8 @@ TeamHardened/
 **Bootstrap safety:** The first 5 roles (base, dns, users, ssh, firewall) are tagged `bootstrap` and are safe to run on a fresh server with default SSH on port 22. The full playbook run (`-u root -k`, which creates the vault on a first run) is the recommended first-run path — the bootstrap tag remains for targeted re-runs of just those roles.
 
 **User roles:** `admin_users[]` entries have an optional `role` field: `superuser` (default, full sudo, which needs the password they set at first login) or `project-admin` (scoped sudo for assigned projects only: full control of each assigned project's own engine, `sudo -u ct-<project> podman|docker`, never the root-equivalent docker group). The `project_admins` field on `projects[]` entries assigns project-admins to specific projects. On production hosts, compose files are root-owned, read-only and immutable (`chattr +i`, so a project-admin cannot delete and replace them either): only git changes them. On dev hosts (`unsafe_dev_server=true` in inventory), project-admins get writable compose files — an intentional security relaxation that is flagged by Ansible warnings and a login banner.
+
+**Samples:** each `samples/<name>` is a git submodule, a repository of its own (codefloe.com/TeamHardened/<name>) that stands alone without this playbook, pinned to an annotated `v*` tag. Change a sample in its own repository (commit, CHANGELOG entry, tag, push), then move the pin here (`git -C samples/<name> checkout <tag>`, `git add samples/<name>`); `ci/check-samples.py` refuses an untagged pin. The projects role copies a sample to the host without its repository files (`projects_sample_repo_files`).
 
 **Secrets:** Only vault-encrypted values go in a deployment's `group_vars/all/secrets.yml` (the first run creates it). Reference them as `{{ vault_<name> }}`. A `vault/secrets.yml.example` with placeholder values must be kept in sync.
 

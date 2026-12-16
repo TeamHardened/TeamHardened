@@ -68,6 +68,13 @@ projects_network_mode_re: '^(bridge|none|pasta|slirp4netns|(service|container):[
 # copied: project_repos.yml).
 projects_repo_url_re: '^(https://|ssh://|git@|file:///)'
 
+# A sample's repository files that are not part of the sample, kept off
+# the host when it is copied (tasks/project_repos.yml): the submodule's
+# .git pointer file, and the repository's LICENSE, CHANGELOG.md and
+# .gitignore (which keeps the secrets you create beside a standalone copy
+# out of its commits).
+projects_sample_repo_files: ['.git', '.gitignore', 'LICENSE', 'CHANGELOG.md']
+
 projects_volumes_subdir:
   podman: .local/share/containers/storage/volumes
   docker: .local/share/docker/volumes

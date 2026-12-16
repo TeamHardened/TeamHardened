@@ -189,6 +189,8 @@ jobs:
       - name: Check out repository (full history)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The samples are git submodules (samples/<name>).
+          submodules: true
           fetch-depth: 0
 
       - name: Choose the runner and the scenarios
@@ -255,6 +257,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The samples are git submodules (samples/<name>).
+          submodules: true
 
       - name: Cache pip packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -1,0 +1,27 @@
+[submodule "samples/honeypot"]
+	path = samples/honeypot
+	url = https://codefloe.com/TeamHardened/honeypot.git
+[submodule "samples/infisical"]
+	path = samples/infisical
+	url = https://codefloe.com/TeamHardened/infisical.git
+[submodule "samples/mattermost"]
+	path = samples/mattermost
+	url = https://codefloe.com/TeamHardened/mattermost.git
+[submodule "samples/monitoring"]
+	path = samples/monitoring
+	url = https://codefloe.com/TeamHardened/monitoring.git
+[submodule "samples/rest-server-backup"]
+	path = samples/rest-server-backup
+	url = https://codefloe.com/TeamHardened/rest-server-backup.git
+[submodule "samples/sftp-backup"]
+	path = samples/sftp-backup
+	url = https://codefloe.com/TeamHardened/sftp-backup.git
+[submodule "samples/syslog-collector"]
+	path = samples/syslog-collector
+	url = https://codefloe.com/TeamHardened/syslog-collector.git
+[submodule "samples/wazuh-server"]
+	path = samples/wazuh-server
+	url = https://codefloe.com/TeamHardened/wazuh-server.git
+[submodule "samples/wordpress"]
+	path = samples/wordpress
+	url = https://codefloe.com/TeamHardened/wordpress.git

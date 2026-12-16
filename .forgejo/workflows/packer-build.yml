@@ -113,6 +113,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The samples are git submodules (samples/<name>).
+          submodules: true
 
       - name: Install Packer
         # Manual Packer install replaces hashicorp/setup-packer@main which may
@@ -179,6 +182,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The samples are git submodules (samples/<name>).
+          submodules: true
 
       - name: Install Packer
         # Manual Packer install replaces hashicorp/setup-packer@main which may

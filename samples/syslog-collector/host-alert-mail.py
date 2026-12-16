@@ -1,1 +1,0 @@
-../../roles/logging/files/host-alert-mail.py

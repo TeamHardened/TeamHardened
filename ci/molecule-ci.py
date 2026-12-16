@@ -23,7 +23,8 @@ WHY ONLY THE CHANGED SCENARIOS:
                           another role (meta dependencies, include_role)
   - roles/common/...      every scenario (every role depends on it)
   - molecule/<s>/...      <s>, and the scenarios that reuse its files
-  - samples/<x>/...       the scenarios that deploy that sample
+  - samples/<x>           the scenarios that deploy that sample (a new pin
+                          of its submodule: the gitlink is the one path)
   - a file a role reads (ci/image-digests.lock) -> that role's scenarios
   - playbook.yml, tasks/, templates/ -> every scenario (the playbook's
     pre_tasks), as do ansible.cfg, requirements.yml, ci/requirements.txt
@@ -222,13 +223,13 @@ class Repo:
             hit = {s for s in self.scenarios if self.scenario_roles[s] & readers}
             # A sample's file a role reads too (the Grafana sample's
             # dashboard): the sample's own scenarios as well.
-            m = re.match(r"samples/([^/]+)/", path)
+            m = re.match(r"samples/([^/]+)(?:/|$)", path)
             if m:
                 hit |= {s for s in self.scenarios if f"samples/{m.group(1)}/" in self.scenario_refs[s]}
             return hit, "read by role " + ", ".join(sorted(readers))
         if any(re.match(p, path) for p in NONE_PATTERNS):
             return set(), "no scenario runs it"
-        m = re.match(r"samples/([^/]+)/", path)
+        m = re.match(r"samples/([^/]+)(?:/|$)", path)
         if m:
             hit = {s for s in self.scenarios if f"samples/{m.group(1)}/" in self.scenario_refs[s]}
             return hit, f"sample {m.group(1)}"

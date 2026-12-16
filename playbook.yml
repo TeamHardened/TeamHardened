@@ -1757,6 +1757,44 @@
       ansible.builtin.import_tasks: tasks/host-resources.yml
       tags: [always]
 
+    # §doc playbook.samples-checked-out — The samples a host runs, checked out
+    # Each sample under samples/ is a git submodule (a repository of its own,
+    # pinned to a tagged version), copied to the host from this checkout. A
+    # clone made without --recurse-submodules has those directories empty,
+    # and a sample copied from an empty directory would run nothing. So the
+    # run stops, before it changes anything, when a sample this host uses
+    # (a projects entry's repo: samples/<name>, or the monitoring samples on
+    # a monitoring host) is not checked out.
+    - name: Require the samples this host runs to be checked out
+      ansible.builtin.assert:
+        that: _missing | length == 0
+        fail_msg: >-
+          The sample {{ _missing | join(', ') }} is not checked out on this
+          computer: its directory is a git submodule, empty in a clone made
+          without --recurse-submodules. Fetch it with
+          `git submodule update --init {{ _missing | join(' ') }}` in the
+          playbook's directory, then run again.
+        quiet: true
+      vars:
+        _samples: >-
+          {%- set out = [] -%}
+          {%- for p in projects | default([]) if p is mapping and (p.repo | default('')) is string
+                and (p.repo | default('')) is match('^samples/') -%}
+            {%- set _ = out.append((p.repo.split('/'))[:2] | join('/')) -%}
+          {%- endfor -%}
+          {%- if monitoring_enabled | default(false) | bool
+                and inventory_hostname in (groups['monitoring_server'] | default([])) -%}
+            {%- set _ = out.append('samples/monitoring') -%}
+          {%- endif -%}
+          {{ out | unique }}
+        _missing: >-
+          {%- set out = [] -%}
+          {%- for sm in _samples if not (playbook_dir ~ '/' ~ sm ~ '/README.md') is file -%}
+            {%- set _ = out.append(sm) -%}
+          {%- endfor -%}
+          {{ out }}
+      tags: [always]
+
   roles:
     # -------------------------------------------------------------------------
     # 1. Base OS hardening — timezone, packages, sysctl, disable unneeded

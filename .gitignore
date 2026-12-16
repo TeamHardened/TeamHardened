@@ -32,10 +32,6 @@ monitoring-pki/
 .vault-pass
 *.vault-pass
 
-# Docker Compose environment files (contain real passwords — never commit)
-docs/*/.env
-samples/wazuh-server/config/certs/
-
 # Control-node toolchain (built from ci/requirements.txt and requirements.yml)
 .venv/
 collections/

@@ -88,7 +88,11 @@
 # samples/wordpress), runs a hardened sample project shipped with this
 # playbook. Its files are copied on every run, so a
 # newer playbook brings a newer sample; there is no checkout, so the update
-# timer only updates its images. Owner, group and modes are the ones the
+# timer only updates its images. Each sample is a git submodule (its own
+# repository, pinned to a tag): the repository's own files, which are not
+# part of the sample (projects_sample_repo_files: the submodule's .git
+# pointer, .gitignore, LICENSE, CHANGELOG.md), stay on the control node. Owner, group
+# and modes are the ones the
 # next task sets on every project, so a second run changes nothing; a
 # project-admin's Compose file is root:root 0644 here too (production).
 - name: List the files of each sample project
@@ -99,7 +103,8 @@
         {%- set grp = ('project-' ~ p.name) if p.name in _scoped else projects_group -%}
         {#- The project directory itself: closed to "other" (below). -#}
         {%- set _ = out.append({'project': p.name, 'path': '', 'src': '', 'state': 'directory', 'group': grp, 'mode': '2770'}) -%}
-        {%- for f in lookup('community.general.filetree', _playbook_root ~ '/' ~ p.repo, wantlist=True) -%}
+        {%- for f in lookup('community.general.filetree', _playbook_root ~ '/' ~ p.repo, wantlist=True)
+              if f.path not in projects_sample_repo_files and not f.path.startswith('.git/') -%}
           {%- set protected = f.path in projects_locked_files[p.name] -%}
           {%- set _ = out.append({'project': p.name, 'path': f.path, 'src': f.src | default(''), 'state': f.state, 'locked': protected,
                                   'group': 'root' if protected else grp,

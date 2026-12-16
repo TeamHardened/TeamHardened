@@ -24,7 +24,7 @@
 #   repository consistency — ci/check-no-end-host.sh , check-task-names.sh ,
 #                     check-template-exists.py , check-vault-example-sync.py ,
 #                     check-vars-consumed.py , check-profiles.py ,
-#                     check-doc-links.py , check-readme-skeleton.py ,
+#                     check-doc-links.py , check-samples.py , check-readme-skeleton.py ,
 #                     check-alert-path.py , check-jinja-backslashes.py ,
 #                     check-role-parity.sh
 #   yamllint        — YAML structure across all .yml files
@@ -64,6 +64,8 @@ jobs:
       - name: Check out repository (full history)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The samples are git submodules (samples/<name>).
+          submodules: true
           # gitleaks scans every commit, not just the last one: a secret
           # added and later removed is still in the history.
           fetch-depth: 0
@@ -127,6 +129,10 @@ jobs:
       - name: Documentation links, anchors and diagrams resolve
         if: ${{ !cancelled() }}
         run: python3 ci/check-doc-links.py
+
+      - name: Each sample pinned to a released version; the collector's mailer matches the hosts'
+        if: ${{ !cancelled() }}
+        run: python3 ci/check-samples.py
 
       - name: Role READMEs follow the skeleton; settings have Learn pointers
         if: ${{ !cancelled() }}

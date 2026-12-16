@@ -132,6 +132,10 @@ pipelines:
         caches:
           - pip
         script:
+          # The samples are git submodules (samples/<name>), which Bitbucket
+          # does not fetch; this image has no git of its own.
+          - apt-get update -qq && apt-get install -y -qq --no-install-recommends git > /dev/null
+          - git submodule update --init
           - pip install -r ci/requirements.txt
           - ansible-galaxy collection install -r requirements.yml
           # Feature flag combinations that conflict (e.g. cloudflared without
@@ -150,6 +154,7 @@ pipelines:
           - python3 ci/check-vars-consumed.py
           - python3 ci/check-profiles.py
           - python3 ci/check-doc-links.py
+          - python3 ci/check-samples.py
           - python3 ci/check-readme-skeleton.py
           - python3 ci/check-alert-path.py
           - python3 ci/check-jinja-backslashes.py
@@ -284,6 +289,8 @@ pipelines:
             changesets:
               includePaths:
                 - "roles/monitoring_server/**"
+                # A new pin of the monitoring sample (a submodule) may change its tags.
+                - "samples/monitoring"
                 - "ci/image-digests.lock"
           script:
             - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-prometheus.txt prom/prometheus:v3.16.0-distroless

@@ -99,6 +99,13 @@ Every run adds up what the features you enabled need, and warns when the server 
 > - **sshpass** — needed only for the first run (`-k` flag), which logs in with the provider's password before any admin account exists. Not needed for subsequent runs.
 > - **git** — to clone this repository and manage changes
 >
+> Clone the repository with its [sample projects](samples/README.md), which are git submodules:
+>
+> ```bash
+> git clone --recurse-submodules https://codefloe.com/TeamHardened/TeamHardened.git
+> cd TeamHardened
+> ```
+>
 > Then, from the cloned repository, install Ansible itself into a **virtual environment** — a private folder (`.venv/`) holding the exact tool versions this playbook is tested with, isolated from anything else on your workstation:
 >
 > ```bash
@@ -211,7 +218,7 @@ The order keeps a first run safe. Bootstrap puts admin accounts, key + TOTP SSH 
 | [molecule/](molecule/README.md) | Molecule test scenarios, one or more per role that can be tested in containers (ssh, firewall, knockd, tailscale, wireguard, mail_relay, webhook, ids, docker_root, projects_podman, wazuh_agent, security_scanning, gui, backup, bunkerweb, monitoring_exporter, monitoring_server), on Debian 13, Ubuntu 26.04 or Rocky Linux 10 depending on the scenario |
 | [sbom/](sbom/README.md) | SBOM (Software Bill of Materials) and VEX (Vulnerability Exploitability eXchange) for CVE scan false-positive suppression |
 
-**Sample projects** to start from are in [samples/](samples/README.md): the hardened WordPress site the profiles start with, honeypots, and the companion servers the settings refer to (a syslog collector, backup targets, a Wazuh server, chat, a secrets manager). Each one's README says where it runs and how it is hardened.
+**Sample projects** to start from are in [samples/](samples/README.md): the hardened WordPress site the profiles start with, honeypots, and the companion servers the settings refer to (a syslog collector, backup targets, a Wazuh server, chat, a secrets manager). Each one is a repository of its own, pinned here to a released version, and its README says where it runs and how it is hardened.
 
 > [!IMPORTANT]
 > **Deployed service security is your responsibility**

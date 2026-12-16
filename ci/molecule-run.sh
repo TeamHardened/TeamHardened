@@ -32,6 +32,10 @@ set -euo pipefail
 scenario="${1:?usage: ci/molecule-run.sh <scenario>}"
 cd "$(dirname "$0")/.."
 
+# The samples are git submodules (samples/<name>): fetch them where the
+# checkout did not (Bitbucket never does). Nothing to do where they are.
+git submodule update --init --quiet
+
 if [ -n "${MOLECULE_SCENARIOS:-}" ]; then
   if ! python3 ci/molecule-ci.py select "$MOLECULE_SCENARIOS" \
       --base "${MOLECULE_BASE:-}" --contains "$scenario"; then
