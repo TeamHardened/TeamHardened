@@ -34,7 +34,7 @@
       {%- for p in host_projects -%}
         {%- set compose = [p.compose_file | default('docker-compose.yml')] if (p.compose_file | default('docker-compose.yml')) is string else p.compose_file -%}
         {%- set locked = (p.project_admins | default([]) | length > 0) and not (unsafe_dev_server | default(false) | bool) -%}
-        {%- set _ = out.update({p.name: (compose + (['.git'] if p.repo is match(projects_repo_url_re) else [])) if locked else []}) -%}
+        {%- set _ = out.update({p.name: (compose + ['.git']) if locked else []}) -%}
       {%- endfor -%}
       {{ out }}
 
@@ -64,6 +64,13 @@
     group: root
     mode: "0700"
 
+# §doc projects.clone — Every project cloned from its repository
+# Every project, the samples included, comes from the Git repository its
+# entry names, so a sample is replaced by a fork of it (or by any other
+# project) by changing repo: alone. With no branch, the checkout follows
+# the repository's default branch (its HEAD: main or master, whichever it
+# uses); a branch name follows that branch, and a tag (v1.0.1) stays on
+# that release until the entry names another.
 # Clone on the first run only (update: false). After that only the updater
 # moves a checkout (projectctl update, every projects_update_interval_minutes),
 # so every new commit takes one path: checked, backed up, applied with health
@@ -75,104 +82,13 @@
     repo: "{{ item.repo }}"
     dest: "{{ projects_dir }}/{{ item.name }}"
     separate_git_dir: "{{ projects_git_dir }}/{{ item.name }}"
-    version: "{{ item.branch | default('main') }}"
+    version: "{{ item.branch | default('HEAD', true) }}"
     force: false
     update: false
-  loop: "{{ host_projects | selectattr('repo', 'match', projects_repo_url_re) | list }}"
+  loop: "{{ host_projects }}"
   loop_control:
     label: "{{ item.name }}"
   when: host_projects | length > 0
-
-# §doc projects.samples — Sample projects, copied from the playbook
-# A projects entry whose repo is a path, not a Git URL (repo:
-# samples/wordpress), runs a hardened sample project shipped with this
-# playbook. Its files are copied on every run, so a
-# newer playbook brings a newer sample; there is no checkout, so the update
-# timer only updates its images. Each sample is a git submodule (its own
-# repository, pinned to a tag): the repository's own files, which are not
-# part of the sample (projects_sample_repo_files: the submodule's .git
-# pointer, .gitignore, LICENSE, CHANGELOG.md), stay on the control node. Owner, group
-# and modes are the ones the
-# next task sets on every project, so a second run changes nothing; a
-# project-admin's Compose file is root:root 0644 here too (production).
-- name: List the files of each sample project
-  ansible.builtin.set_fact:
-    _projects_sample_files: >-
-      {%- set out = [] -%}
-      {%- for p in host_projects if p.repo is not match(projects_repo_url_re) -%}
-        {%- set grp = ('project-' ~ p.name) if p.name in _scoped else projects_group -%}
-        {#- The project directory itself: closed to "other" (below). -#}
-        {%- set _ = out.append({'project': p.name, 'path': '', 'src': '', 'state': 'directory', 'group': grp, 'mode': '2770'}) -%}
-        {%- for f in lookup('community.general.filetree', _playbook_root ~ '/' ~ p.repo, wantlist=True)
-              if f.path not in projects_sample_repo_files and not f.path.startswith('.git/') -%}
-          {%- set protected = f.path in projects_locked_files[p.name] -%}
-          {%- set _ = out.append({'project': p.name, 'path': f.path, 'src': f.src | default(''), 'state': f.state, 'locked': protected,
-                                  'group': 'root' if protected else grp,
-                                  'mode': ('2775' if f.state == 'directory' else '0644' if protected else 'u=rwX,g=rwX,o=rX')}) -%}
-        {%- endfor -%}
-      {%- endfor -%}
-      {{ out }}
-  vars:
-    _playbook_root: "{{ (role_path ~ '/../..') | realpath }}"
-    _scoped: >-
-      {{ host_projects | selectattr('project_admins', 'defined') | rejectattr('project_admins', 'equalto', [])
-         | map(attribute='name') | list }}
-
-- name: Create each sample project's directories
-  ansible.builtin.file:
-    path: "{{ projects_dir }}/{{ item.project }}{{ ('/' ~ item.path) if item.path else '' }}"
-    state: directory
-    owner: root
-    group: "{{ item.group }}"
-    mode: "{{ item.mode }}"
-  loop: "{{ _projects_sample_files | selectattr('state', 'equalto', 'directory') | list }}"
-  loop_control:
-    label: "{{ item.project }}/{{ item.path }}"
-
-# A locked Compose file (lock.yml) cannot be replaced, not even by root,
-# while its immutable flag is set. When a newer playbook brings a newer
-# one, the flag is cleared for the copy, and lock.yml sets it again later in
-# this run and checks that the file it locks is the playbook's.
-- name: Find the locked sample files a newer playbook changes
-  ansible.builtin.copy:
-    src: "{{ item.src }}"
-    dest: "{{ projects_dir }}/{{ item.project }}/{{ item.path }}"
-    owner: root
-    group: "{{ item.group }}"
-    mode: "{{ item.mode }}"
-  check_mode: true
-  loop: "{{ _projects_sample_files | selectattr('state', 'equalto', 'file') | selectattr('locked') | list }}"
-  loop_control:
-    label: "{{ item.project }}/{{ item.path }}"
-  register: _projects_sample_locked
-
-- name: Unlock them for the copy
-  ansible.builtin.command:
-    argv: [chattr, -i, --, "{{ projects_dir }}/{{ item.item.project }}/{{ item.item.path }}"]
-    removes: "{{ projects_dir }}/{{ item.item.project }}/{{ item.item.path }}"
-  loop: "{{ _projects_sample_locked.results | default([]) | selectattr('changed') | list }}"
-  loop_control:
-    label: "{{ item.item.project }}/{{ item.item.path }}"
-
-- name: Copy each sample project's files
-  ansible.builtin.copy:
-    src: "{{ item.src }}"
-    dest: "{{ projects_dir }}/{{ item.project }}/{{ item.path }}"
-    owner: root
-    group: "{{ item.group }}"
-    mode: "{{ item.mode }}"
-  loop: "{{ _projects_sample_files | selectattr('state', 'equalto', 'file') | list }}"
-  loop_control:
-    label: "{{ item.project }}/{{ item.path }}"
-  register: _projects_sample_copy
-
-# A changed sample file (a newer playbook) takes effect when its project
-# restarts (services.yml): Compose sees a changed definition, and PHP and
-# Apache read their settings files only at start.
-- name: Note the sample projects whose files changed
-  ansible.builtin.set_fact:
-    projects_samples_changed: >-
-      {{ _projects_sample_copy.results | default([]) | selectattr('changed') | map(attribute='item.project') | unique | list }}
 
 # Defensively compute users_projects_with_admins if not already set by the users
 # role (e.g. when running --tags projects without --tags users). The users_

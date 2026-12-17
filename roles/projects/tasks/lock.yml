@@ -31,9 +31,7 @@
 #
 # Who clears it: projectctl, only while it moves the checkout to a commit,
 # with the directory closed to group writes meanwhile (projectctl.py,
-# checkout_unlocked); and this playbook, before copying a newer sample's
-# Compose file (project_repos.yml), checking below that the file it locks
-# is the playbook's. Only files at the top of the checkout can be locked
+# checkout_unlocked). Only files at the top of the checkout can be locked
 # (validate.yml): a directory inside it could be renamed away, file and all.
 #
 # What it does not stop, and is not meant to: a project-admin keeps full use
@@ -61,8 +59,7 @@
       {%- set out = [] -%}
       {%- for p in host_projects -%}
         {%- for f in projects_locked_files[p.name] -%}
-          {%- set _ = out.append({'project': p.name, 'file': f, 'path': projects_dir ~ '/' ~ p.name ~ '/' ~ f,
-                                  'checkout': p.repo is match(projects_repo_url_re)}) -%}
+          {%- set _ = out.append({'project': p.name, 'file': f, 'path': projects_dir ~ '/' ~ p.name ~ '/' ~ f}) -%}
         {%- endfor -%}
       {%- endfor -%}
       {{ out }}
@@ -119,7 +116,7 @@
   when: _projects_lock_stat.results | selectattr('stat.exists') | list | length > 0
 
 # Until a file is locked, a project-admin could have replaced it (the first
-# clone, a newer sample, or a project that just got project_admins): it is
+# clone, or a project that just got project_admins): it is
 # locked now, so what it holds can be checked once and for all.
 - name: Compare the locked files of each checkout with its commit
   ansible.builtin.shell:
@@ -133,7 +130,7 @@
       git diff --name-only HEAD -- {{ _files | map('quote') | join(' ') }}
   vars:
     _files: "{{ projects_locked_files[item] | reject('equalto', '.git') | list }}"
-  loop: "{{ _projects_lock | selectattr('checkout') | map(attribute='project') | unique | list }}"
+  loop: "{{ _projects_lock | map(attribute='project') | unique | list }}"
   register: _projects_lock_git
   changed_when: false
   when: not ansible_check_mode
@@ -155,30 +152,3 @@
   loop: "{{ _projects_lock_git.results | default([]) | rejectattr('skipped', 'defined') | list }}"
   loop_control:
     label: "{{ item.item }}"
-
-- name: Compare the locked files of each sample with the playbook's
-  ansible.builtin.copy:
-    src: "{{ item.src }}"
-    dest: "{{ projects_dir }}/{{ item.project }}/{{ item.path }}"
-    owner: root
-    group: root
-    mode: "0644"
-  check_mode: true
-  loop: "{{ _projects_sample_files | default([]) | selectattr('state', 'equalto', 'file') | selectattr('locked') | list }}"
-  loop_control:
-    label: "{{ item.project }}/{{ item.path }}"
-  register: _projects_lock_samples
-
-- name: Check the locked files of each sample are the playbook's
-  ansible.builtin.assert:
-    that:
-      - not item.changed
-    fail_msg: >-
-      {{ projects_dir }}/{{ item.item.project }}/{{ item.item.path }} was
-      changed between the copy and its lock in this run. Look at it, then run
-      the playbook again: it copies the sample's file again.
-    quiet: true
-  loop: "{{ _projects_lock_samples.results | default([]) }}"
-  loop_control:
-    label: "{{ item.item.project }}/{{ item.item.path }}"
-  when: not ansible_check_mode

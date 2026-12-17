@@ -4,7 +4,9 @@
 # (samples/monitoring/) as ordinary projects
 #
 # Debian 13 runs them on Podman, Rocky Linux 10 on rootless Docker, each
-# from the playbook's own copy (repo: samples/monitoring/<service>), with
+# cloned from the sample's repository at the commit this playbook pins
+# (molecule/first_site/sample-repos.yml), each its own directory's Compose
+# file, with
 # the project features the monitoring_server role will give them
 # (docs/design/monitoring-podman-plan.md, phase 2):
 #   - Prometheus' and Alertmanager's configuration from the host (F1),

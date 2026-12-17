@@ -1,8 +1,7 @@
 ---
 # =============================================================================
 # molecule/honeypot/prepare.yml — test-only container adjustments, and the
-# guide's two honeypot projects, copied as shipped into local git
-# repositories (cloned by the projects role)
+# honeypot sample's repository, served offline (cloned by the projects role)
 # =============================================================================
 
 - name: Prepare — container adjustments and test projects
@@ -58,6 +57,21 @@
       changed_when: false
       when: ansible_facts.os_family == 'RedHat'
 
+    # Test-only: on the scenario's own networks (molecule.yml), Docker gives
+    # each container its embedded resolver, 127.0.0.11, a loopback address
+    # that a rootless dockerd's network namespace (rootlesskit) cannot reach,
+    # so its image pulls failed to resolve. A real host's resolver
+    # (systemd-resolved) is one rootless Docker reaches. Rocky runs rootless
+    # Docker here; Podman's pasta (Debian) reaches the embedded one.
+    - name: Resolve names through a public resolver (Rocky test container only)
+      ansible.builtin.copy:
+        dest: /etc/resolv.conf
+        content: "nameserver 9.9.9.9\nnameserver 149.112.112.112\n"
+        mode: "0644"
+        # Docker bind-mounts /etc/resolv.conf: written in place, not replaced.
+        unsafe_writes: true
+      when: ansible_facts.os_family == 'RedHat'
+
     # Test-only: the scenario pulls the same few Docker Hub images many times
     # (every update checks every image), and Docker Hub's anonymous limit
     # (100 manifest requests per 6 hours per IP) is easily reached from a
@@ -82,23 +96,9 @@
           [[registry.mirror]]
           location = "mirror.gcr.io"
 
-    - name: Copy the guide's honeypot projects, as shipped
-      ansible.builtin.copy:
-        src: "../../samples/honeypot/{{ item }}/"
-        dest: "/srv/{{ item }}/"
-        mode: "0644"
-        directory_mode: "0755"
-      loop: [cowrie, opencanary]
-
-    - name: Commit them to local git repositories
-      ansible.builtin.shell: |
-        set -e
-        cd "{{ item }}"
-        [ -d .git ] && exit 0
-        git init -q -b main
-        git -c user.name=molecule -c user.email=molecule@test add -A
-        git -c user.name=molecule -c user.email=molecule@test commit -q -m "honeypot"
-        echo created
-      register: _git_init
-      changed_when: "'created' in _git_init.stdout"
-      loop: [/srv/cowrie, /srv/opencanary]
+    # The honeypot sample's repository, at the commit this playbook pins,
+    # for both projects (each runs its own directory's Compose file).
+    - name: Serve the honeypot sample's repository
+      ansible.builtin.include_tasks: ../first_site/sample-repos.yml
+      vars:
+        _sample_repos: [samples/honeypot]

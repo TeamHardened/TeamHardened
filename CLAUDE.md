@@ -35,7 +35,7 @@ The playbook is designed to provision any of the following distributions:
 
 ```bash
 # One-time toolchain setup (Python 3.12+; exact pins in ci/requirements.txt and requirements.yml)
-git submodule update --init                                # the sample projects (samples/<name>), if not cloned with --recurse-submodules
+git submodule update --init                                # the sample projects (samples/<name>; the monitoring server and tests need them), if not cloned with --recurse-submodules
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r ci/requirements.txt
 ansible-galaxy collection install -r requirements.yml     # installs into ./collections
@@ -144,7 +144,7 @@ TeamHardened/
 
 **User roles:** `admin_users[]` entries have an optional `role` field: `superuser` (default, full sudo, which needs the password they set at first login) or `project-admin` (scoped sudo for assigned projects only: full control of each assigned project's own engine, `sudo -u ct-<project> podman|docker`, never the root-equivalent docker group). The `project_admins` field on `projects[]` entries assigns project-admins to specific projects. On production hosts, compose files are root-owned, read-only and immutable (`chattr +i`, so a project-admin cannot delete and replace them either): only git changes them. On dev hosts (`unsafe_dev_server=true` in inventory), project-admins get writable compose files — an intentional security relaxation that is flagged by Ansible warnings and a login banner.
 
-**Samples:** each `samples/<name>` is a git submodule, a repository of its own (codefloe.com/TeamHardened/<name>) that stands alone without this playbook, pinned to an annotated `v*` tag. Change a sample in its own repository (commit, CHANGELOG entry, tag, push), then move the pin here (`git -C samples/<name> checkout <tag>`, `git add samples/<name>`); `ci/check-samples.py` refuses an untagged pin. The projects role copies a sample to the host without its repository files (`projects_sample_repo_files`).
+**Samples:** each `samples/<name>` is a git submodule, a repository of its own (codefloe.com/TeamHardened/<name>) that stands alone without this playbook, pinned to an annotated `v*` tag. Change a sample in its own repository (commit, CHANGELOG entry, tag, push), then move the pin here (`git -C samples/<name> checkout <tag>`, `git add samples/<name>`) and set the same tag in `samples_pinned` (`roles/common/vars/main.yml`); `ci/check-samples.py` refuses an untagged pin or a mismatch. Hosts never get a sample from the playbook: a `projects` entry names its repository's URL (`repo: https://codefloe.com/TeamHardened/<name>.git`, no `branch` follows its default branch, a tag holds a release), and the host clones it like any project, so a fork replaces it by URL alone. Nothing may key on a sample's name or path: detect what a project needs from its files (the WordPress installer from its Compose mount). Molecule scenarios serve the pinned commit offline (`molecule/first_site/sample-repos.yml`).
 
 **Secrets:** Only vault-encrypted values go in a deployment's `group_vars/all/secrets.yml` (the first run creates it). Reference them as `{{ vault_<name> }}`. A `vault/secrets.yml.example` with placeholder values must be kept in sync.
 

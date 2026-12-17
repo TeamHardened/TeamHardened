@@ -116,20 +116,21 @@ resource_estimates:
     disk_mb: 800
 
 # What a project needs when its projects entry gives no memory_mb or
-# disk_mb: the playbook's own samples by their repo, anything else by
+# disk_mb: the playbook's samples (and forks of them) by their repository's
+# name (the last part of repo, without .git), anything else by
 # resource_project_default. Set memory_mb and disk_mb on a projects entry
 # for an accurate check (its documented minimum, or what `podman stats`
 # shows under load); disk_mb counts its images and data. Its engine comes on
 # top (resource_engine_mb).
 resource_sample_estimates:
-  samples/wordpress: { memory_mb: 350, disk_mb: 3000 } # WordPress and MariaDB
-  samples/mattermost: { memory_mb: 2000, disk_mb: 5000 } # with PostgreSQL (estimate)
-  samples/infisical: { memory_mb: 1000, disk_mb: 3000 } # with PostgreSQL and Redis (estimate)
-  samples/wazuh-server: { memory_mb: 8000, disk_mb: 50000 } # its README's minimum
-  samples/honeypot: { memory_mb: 150, disk_mb: 1000 } # Cowrie and OpenCanary
-  samples/syslog-collector: { memory_mb: 300, disk_mb: 10000 } # the collected logs (estimate)
-  samples/rest-server-backup: { memory_mb: 300, disk_mb: 1000 } # the pruner's peak; plus the backups it holds (estimate)
-  samples/sftp-backup: { memory_mb: 100, disk_mb: 1000 } # plus the backups it holds (estimate)
+  wordpress: { memory_mb: 350, disk_mb: 3000 } # WordPress and MariaDB
+  mattermost: { memory_mb: 2000, disk_mb: 5000 } # with PostgreSQL (estimate)
+  infisical: { memory_mb: 1000, disk_mb: 3000 } # with PostgreSQL and Redis (estimate)
+  wazuh-server: { memory_mb: 8000, disk_mb: 50000 } # its README's minimum
+  honeypot: { memory_mb: 150, disk_mb: 1000 } # Cowrie and OpenCanary
+  syslog-collector: { memory_mb: 300, disk_mb: 10000 } # the collected logs (estimate)
+  rest-server-backup: { memory_mb: 300, disk_mb: 1000 } # the pruner's peak; plus the backups it holds (estimate)
+  sftp-backup: { memory_mb: 100, disk_mb: 1000 } # plus the backups it holds (estimate)
 resource_project_default: { memory_mb: 500, disk_mb: 3000 }
 
 # What each project's own engine adds (REQUIREMENTS.md, "What each project

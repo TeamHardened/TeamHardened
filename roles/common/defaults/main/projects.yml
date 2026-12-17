@@ -78,14 +78,25 @@
 # Where Compose projects are cloned (projects_dir/<name>).
 projects_dir: /srv/projects
 
+# §doc projects.samples-base — Where the samples' repositories are
+# The sample projects (samples/README.md) are repositories of their own,
+# here: a projects entry names one by its full URL (such as
+# https://codefloe.com/TeamHardened/wordpress.git), which the first run's
+# prompt writes for you. Point it at a mirror or a fork's group to have
+# the first-run prompt and the monitoring server use those instead.
+# Learn: samples/README.md#each-sample-is-its-own-repository
+samples_repo_base: https://codefloe.com/TeamHardened
+
 projects: []
 # - name: my-app                       # also the Compose project and unit name
 #   # --- Compose hosts (container_platform: podman or docker) ---
 #   repo: "https://github.com/your-org/my-app.git"
-#                                      # or a sample shipped with this playbook, by its
-#                                      # path: samples/wordpress (copied, and updated with
-#                                      # each newer playbook; see the WordPress sample below)
-#   branch: main
+#                                      # cloned on the host; a sample, or a fork of one,
+#                                      # by its repository's URL (the WordPress sample below)
+#   branch: main                       # a branch to follow, or a tag (v1.0.1) to stay on;
+#                                      # default: the repository's default branch (main
+#                                      # or master). New commits reach the host through
+#                                      # projectctl's checked update, never a playbook run.
 #   compose_file: docker-compose.yml   # relative to project dir; default: docker-compose.yml.
 #                                      # A list is merged by Compose in order, e.g.
 #                                      # [docker-compose.yml, docker-compose.host.yml]:
@@ -171,17 +182,19 @@ projects: []
 # A hardened WordPress site, the first project of the example profiles
 # (inventories/profiles/) and the first run's offer on a host with none:
 #   - name: wordpress
-#     repo: samples/wordpress
+#     repo: https://codefloe.com/TeamHardened/wordpress.git
 #     secrets: [db_password, admin_password]
 #     egress_ports: [{port: 443, proto: tcp, dest: any, comment: HTTPS}]
 #     waf: {server_names: [blog.example.org], upstream_port: 20001}
-# WordPress and MariaDB from samples/wordpress/, hardened (each measure
-# explained in its files), served through the WAF. The playbook completes
-# WordPress's installer before anyone can reach the site, so it is never
-# left for the first visitor to claim: the admin is the first superuser,
-# with a generated password (sudo cat the file the run names). Replace it
-# with another sample or a repository of your own (a Git URL in repo:),
-# or remove it.
+# WordPress and MariaDB from the WordPress sample (samples/wordpress/),
+# hardened (each measure explained in its files), served through the WAF.
+# The playbook completes WordPress's installer before anyone can reach the
+# site, so it is never left for the first visitor to claim: the admin is
+# the first superuser, with a generated password (sudo cat the file the run
+# names); a fork of the sample keeps that. With no branch it follows the
+# sample's default branch; branch: v1.0.0 stays on that release. Replace
+# repo with your fork's URL, another sample's or any repository of your
+# own, or remove the entry.
 # Learn: samples/wordpress/README.md#why-it-is-installed-for-you
 
 # Companion service examples — complete Docker Compose files, .env templates,
@@ -196,8 +209,7 @@ projects: []
 # See samples/mattermost/ for the full compose file and setup guide.
 # ---------------------------------------------------------------------------
 # - name: mattermost
-#   repo: "https://github.com/YOUR-ORG/mattermost-compose.git"
-#   branch: main
+#   repo: https://codefloe.com/TeamHardened/mattermost.git   # or your fork of it
 #   compose_file: docker-compose.yml
 #   update_enabled: true
 #   rollback_wait_seconds: 300       # migrations after an upgrade can take minutes; a
@@ -220,8 +232,7 @@ projects: []
 # See samples/rest-server-backup/ for the full compose file and setup guide.
 # ---------------------------------------------------------------------------
 # - name: rest-server-backup
-#   repo: "https://github.com/YOUR-ORG/rest-server-backup.git"
-#   branch: main
+#   repo: https://codefloe.com/TeamHardened/rest-server-backup.git   # or your fork of it
 #   compose_file: docker-compose.yml
 #   update_enabled: true
 #   secrets: [prune_password]        # the pruner's restic key, made here
@@ -240,8 +251,7 @@ projects: []
 # See samples/sftp-backup/ for the full compose file and setup guide.
 # ---------------------------------------------------------------------------
 # - name: sftp-backup
-#   repo: "https://github.com/YOUR-ORG/sftp-backup-compose.git"
-#   branch: main
+#   repo: https://codefloe.com/TeamHardened/sftp-backup.git   # or your fork of it
 #   compose_file: docker-compose.yml
 #   update_enabled: true
 #   rollback_wait_seconds: 15
@@ -258,8 +268,7 @@ projects: []
 # See samples/syslog-collector/ for the full compose file and setup guide.
 # ---------------------------------------------------------------------------
 # - name: syslog-collector
-#   repo: "https://github.com/YOUR-ORG/syslog-collector-compose.git"
-#   branch: main
+#   repo: https://codefloe.com/TeamHardened/syslog-collector.git   # or your fork of it
 #   compose_file: docker-compose.yml
 #   update_enabled: true
 #   rollback_wait_seconds: 15
@@ -286,8 +295,7 @@ projects: []
 # should evaluate HashiCorp Vault instead — see samples/infisical/README.md .
 # ---------------------------------------------------------------------------
 # - name: infisical
-#   repo: "https://github.com/YOUR-ORG/infisical-compose.git"
-#   branch: main
+#   repo: https://codefloe.com/TeamHardened/infisical.git   # or your fork of it
 #   compose_file: docker-compose.yml
 #   update_enabled: true
 #   rollback_wait_seconds: 300       # its migrations run before it listens (over a

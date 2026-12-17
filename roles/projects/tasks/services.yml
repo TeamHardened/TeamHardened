@@ -139,7 +139,7 @@
   ansible.builtin.systemd:
     name: "project-{{ item.name }}.service"
     state: >-
-      {{ 'restarted' if item.name in (projects_dockerd_restarted | default([]) + projects_samples_changed | default([])
+      {{ 'restarted' if item.name in (projects_dockerd_restarted | default([])
                                       + projects_secrets_changed | default([])
                                       + projects_override_changed | default([]))
          else 'started' }}

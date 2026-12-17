@@ -77,8 +77,10 @@
 # §doc playbook.resource-check — Do the enabled features fit?
 # resource_estimates (roles/common/defaults/main/resources.yml) for the
 # features, and each project's memory_mb and disk_mb (or its sample's
-# figures, or resource_project_default) plus its engine's memory. Disk counts the local file
-# systems' whole size: what the system already uses is in the first entry.
+# figures, or resource_project_default) plus its engine's memory; the
+# monitoring server's projects are counted once, as features. Disk counts
+# the local file systems' whole size: what the system already uses is in
+# the first entry.
 - name: Add up the memory and disk the enabled features need
   ansible.builtin.set_fact:
     _host_needs: >-
@@ -87,8 +89,9 @@
         {%- set _ = rows.append({'name': e.name, 'memory_mb': e.memory_mb | int, 'disk_mb': e.disk_mb | int}) -%}
       {%- endfor -%}
       {%- if projects_engine != 'none' -%}
-        {%- for p in host_projects -%}
-          {%- set guess = resource_sample_estimates[p.repo | default('')] | default(resource_project_default) -%}
+        {%- for p in host_projects if p.name not in (monitoring_server_projects | map(attribute='name')) -%}
+          {%- set sample = p.repo | default('') | regex_replace('/+$', '') | basename | regex_replace('[.]git$', '') -%}
+          {%- set guess = resource_sample_estimates[sample] | default(resource_project_default) -%}
           {%- set _ = rows.append({'name': 'project ' ~ p.name,
                                    'memory_mb': (p.memory_mb | default(guess.memory_mb) | int)
                                                 + (resource_engine_mb[projects_engine] | default(0) | int),

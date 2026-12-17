@@ -75,7 +75,7 @@
 
 - name: Complete the setup of sample projects (WordPress's installer)
   ansible.builtin.include_tasks: samples.yml
-  when: projects_running | selectattr('sample', 'equalto', 'wordpress') | list | length > 0
+  when: projects_running | rejectattr('wordpress_service', 'equalto', '') | list | length > 0
 
 - name: Deploy the log alerts of projects that ask for them
   ansible.builtin.include_tasks: log_alerts.yml

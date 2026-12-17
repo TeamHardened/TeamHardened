@@ -107,7 +107,8 @@
     _webtest:
       name: webtest
       repo: "file:///srv/webtest"
-      branch: main
+      # No branch: the repository's default branch (HEAD), which the
+      # updater follows in side_effect.yml (projects_docker names main).
       # A file shared with other hosts, then this host's addition (its
       # upstream port); BunkerWeb's own services in the first are ignored.
       compose_file: [docker-compose.yml, docker-compose.host.yml]

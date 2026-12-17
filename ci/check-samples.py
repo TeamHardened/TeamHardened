@@ -10,6 +10,11 @@ WHY THIS EXISTS:
   commit in between that nobody released (docs/design/sample-repos-plan.md
   §4).
 
+  Hosts clone the samples from their repositories, and the playbook names
+  the release each submodule is pinned to in samples_pinned
+  (roles/common/vars/main.yml): the monitoring server stays on it, and runs
+  warn about a projects entry holding an older one. A bump must move both.
+
   The syslog collector sample mails alerts with the same script the hosts
   run, roles/logging/files/host-alert-mail.py. The sample's repository holds
   a copy, so a fix to one must reach the other: the two must be identical.
@@ -23,8 +28,11 @@ import os
 import subprocess
 import sys
 
+import yaml
+
 MAILER_ROLE = 'roles/logging/files/host-alert-mail.py'
 MAILER_SAMPLE = 'samples/syslog-collector/host-alert-mail.py'
+PINNED_VARS = 'roles/common/vars/main.yml'
 
 
 def git(path, *args):
@@ -33,6 +41,9 @@ def git(path, *args):
 
 def main():
     failed = []
+    with open(PINNED_VARS) as f:
+        pinned = yaml.safe_load(f).get('samples_pinned') or {}
+    seen = set()
     modules = configparser.ConfigParser()
     if not modules.read('.gitmodules'):
         print('check-samples: no .gitmodules here (run from the repository root)')
@@ -52,7 +63,15 @@ def main():
             commit = git(path, 'rev-parse', '--short', 'HEAD').stdout.strip()
             failed.append(f'{path}: pinned at {commit}, which is no released version (an annotated v* tag)')
         else:
-            print(f'ok: {path} at {sorted(annotated)[-1]}')
+            name = path.split('/', 1)[1]
+            seen.add(name)
+            if pinned.get(name) not in annotated:
+                failed.append(f'{path} is pinned at {sorted(annotated)[-1]}, but samples_pinned in '
+                              f'{PINNED_VARS} says {pinned.get(name)}: set it to the pin')
+            else:
+                print(f'ok: {path} at {sorted(annotated)[-1]}')
+    for name in sorted(set(pinned) - seen):
+        failed.append(f'samples_pinned in {PINNED_VARS} names {name}, which is no sample submodule')
     if os.path.isfile(MAILER_SAMPLE):
         if filecmp.cmp(MAILER_ROLE, MAILER_SAMPLE, shallow=False):
             print(f'ok: {MAILER_SAMPLE} matches {MAILER_ROLE}')

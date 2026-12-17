@@ -56,9 +56,8 @@
       projects:
         # As samples/honeypot/README.md shows them.
         - name: cowrie
-          repo: "file:///srv/cowrie"
-          branch: main
-          compose_file: "{{ 'docker-compose.podman.yml' if ansible_facts.os_family == 'Debian' else 'docker-compose.yml' }}"
+          repo: https://codefloe.com/TeamHardened/honeypot.git
+          compose_file: "cowrie/{{ 'docker-compose.podman.yml' if ansible_facts.os_family == 'Debian' else 'docker-compose.yml' }}"
           update_enabled: true
           exposed_to_attackers: true
           egress_ports: []
@@ -68,9 +67,8 @@
           crowdsec: cowrie
           log_alerts: { mode: digest, source_field: src_ip }
         - name: opencanary
-          repo: "file:///srv/opencanary"
-          branch: main
-          compose_file: "{{ 'docker-compose.podman.yml' if ansible_facts.os_family == 'Debian' else 'docker-compose.yml' }}"
+          repo: https://codefloe.com/TeamHardened/honeypot.git
+          compose_file: "opencanary/{{ 'docker-compose.podman.yml' if ansible_facts.os_family == 'Debian' else 'docker-compose.yml' }}"
           update_enabled: true
           exposed_to_attackers: true
           egress_ports: []

@@ -1,0 +1,52 @@
+---
+# =============================================================================
+# molecule/first_site/sample-repos.yml — the samples' repositories, offline
+# (test only; included by the scenarios that run a sample)
+#
+# Hosts clone a sample from its repository's URL (samples_repo_base). A test
+# should run the commit this playbook pins (the submodule under samples/),
+# not whatever the repository's default branch holds today, and should not
+# need the network. So each sample named in _sample_repos (its path:
+# samples/<name>) becomes a bare repository on the test host, at
+# /srv/sample-repos/<name>.git, whose default branch (main) is the pinned
+# commit, with the pin's tag; and git on the host is told to fetch
+# samples_repo_base's URLs from there (url.<base>.insteadOf, system-wide).
+# Settings keep the real URL, as a deployment's would.
+# =============================================================================
+
+- name: Choose where to build the samples' repositories (control node)
+  ansible.builtin.set_fact:
+    _sample_repos_dir: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/sample-repos"
+
+- name: Build each sample's repository from its pin (control node)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    out={{ (_sample_repos_dir ~ '/' ~ (item | basename) ~ '.git') | quote }}
+    rm -rf "$out"
+    mkdir -p "$(dirname "$out")"
+    git init -q --bare -b main "$out"
+    git -C {{ (_sample_repos_root ~ '/' ~ item) | quote }} push -q "$out" HEAD:refs/heads/main
+    tag=$(git -C {{ (_sample_repos_root ~ '/' ~ item) | quote }} describe --tags --exact-match HEAD)
+    git -C {{ (_sample_repos_root ~ '/' ~ item) | quote }} push -q "$out" "refs/tags/$tag"
+  args:
+    executable: /bin/bash
+  delegate_to: localhost
+  become: false
+  run_once: true
+  changed_when: false
+  loop: "{{ _sample_repos }}"
+  vars:
+    _sample_repos_root: "{{ (playbook_dir ~ '/../..') | realpath }}"
+
+- name: Copy the samples' repositories to the host
+  ansible.builtin.copy:
+    src: "{{ _sample_repos_dir }}/{{ item | basename }}.git"
+    dest: /srv/sample-repos/
+    mode: preserve
+  loop: "{{ _sample_repos }}"
+
+- name: Fetch the samples' URLs from those repositories (test only)
+  community.general.git_config:
+    scope: system
+    name: "url.file:///srv/sample-repos/.insteadOf"
+    value: "{{ samples_repo_base | default('https://codefloe.com/TeamHardened') }}/"

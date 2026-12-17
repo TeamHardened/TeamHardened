@@ -61,7 +61,7 @@
       {%- for r in _projects_compose_models.results -%}
         {%- set m = r.stdout | from_json -%}
         {%- set ns = namespace(build=false, low=[], host=[], sock=[], published=[], loopback=[],
-                               services=[], netopts=[]) -%}
+                               services=[], netopts=[], wp='') -%}
         {#- BunkerWeb's own services (its documentation's examples include
             them) are ignored on this host, which runs its own WAF (the
             internal project bunkerweb, which runs those images): never
@@ -79,6 +79,10 @@
           {%- for v in s.volumes | default([]) -%}
             {%- if (v.source | default('')) is search('(docker|podman)\.sock$') -%}
               {%- set ns.sock = ns.sock + [svc] -%}
+            {%- endif -%}
+            {#- The WordPress sample's installer (samples.yml), in it or in a fork. -#}
+            {%- if v.target | default('') == projects_wordpress_installer -%}
+              {%- set ns.wp = svc -%}
             {%- endif -%}
           {%- endfor -%}
           {%- for p in s.ports | default([]) -%}
@@ -111,8 +115,8 @@
           'compose_file': ([r.item.compose_file | default('docker-compose.yml')]
                            if (r.item.compose_file | default('docker-compose.yml')) is string else r.item.compose_file),
           'repo': r.item.repo | default(''),
-          'sample': '' if (r.item.repo | default('')) is match(projects_repo_url_re) else (r.item.repo | default('') | basename),
-          'branch': r.item.branch | default('main'),
+          'wordpress_service': ns.wp,
+          'branch': r.item.branch | default('', true),
           'update_enabled': r.item.update_enabled | default(true) | bool,
           'rollback_wait_seconds': r.item.rollback_wait_seconds | default(30) | int,
           'project_admins': r.item.project_admins | default([]),
@@ -358,3 +362,26 @@
     _exposed: "{{ projects_running | selectattr('exposed_to_attackers') | map(attribute='name') | list }}"
     _others: "{{ projects_running | rejectattr('exposed_to_attackers') | map(attribute='name') | list }}"
   when: _exposed | length > 0 and _others | length > 0
+
+# A project that mounts the WordPress sample's installer (samples.yml)
+# needs what it uses, checked before anything starts. The installer gives
+# the site the first name of its waf section (the WAF is the only way in:
+# the sample publishes on 127.0.0.1 only), and the Compose file names the
+# two secrets: one left out of the entry would make Compose look for a
+# password file beside the Compose file, and stop the project.
+- name: Require the WordPress projects' waf section and secrets
+  ansible.builtin.assert:
+    that:
+      - item.waf.server_names | default([]) | length > 0
+      - (['db_password', 'admin_password'] | difference(item.secrets | default([]))) | length == 0
+    fail_msg: >-
+      projects entry '{{ item.name }}': it runs the WordPress sample's
+      installer, so it needs secrets: [db_password, admin_password] and a
+      waf: section with server_names, the site's host name (such as
+      [blog.example.com]), and upstream_port: 20001. The installer gives the
+      site that address, and the WAF is how visitors reach it (the sample's
+      README.md).
+    quiet: true
+  loop: "{{ projects_running | rejectattr('wordpress_service', 'equalto', '') | list }}"
+  loop_control:
+    label: "{{ item.name }}"

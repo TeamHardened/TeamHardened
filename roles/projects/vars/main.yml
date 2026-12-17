@@ -63,17 +63,15 @@ projects_podman_host_loopback: 169.254.1.3
 # NETWORK_MODE_RE is the same): none with options.
 projects_network_mode_re: '^(bridge|none|pasta|slirp4netns|(service|container):[A-Za-z0-9_.-]+)$'
 
-# A projects entry's repo is a Git repository when it matches this (cloned),
-# else a sample shipped with this playbook, by its path (samples/<name>,
-# copied: project_repos.yml).
+# A projects entry's repo: a Git repository's URL, cloned on the host
+# (project_repos.yml).
 projects_repo_url_re: '^(https://|ssh://|git@|file:///)'
 
-# A sample's repository files that are not part of the sample, kept off
-# the host when it is copied (tasks/project_repos.yml): the submodule's
-# .git pointer file, and the repository's LICENSE, CHANGELOG.md and
-# .gitignore (which keeps the secrets you create beside a standalone copy
-# out of its commits).
-projects_sample_repo_files: ['.git', '.gitignore', 'LICENSE', 'CHANGELOG.md']
+# Where the WordPress sample's Compose file mounts its installer
+# (install.php). A project whose Compose file mounts a file there, the
+# sample or a fork of it, gets its installer completed on every run
+# (samples.yml).
+projects_wordpress_installer: /usr/local/share/wordpress-sample/install.php
 
 projects_volumes_subdir:
   podman: .local/share/containers/storage/volumes

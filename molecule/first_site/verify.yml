@@ -20,7 +20,9 @@
         that:
           - _saved.projects | length == 1
           - _saved.projects[0].name == 'blog'
-          - _saved.projects[0].repo == 'samples/wordpress'
+          # The sample by its repository's URL, following its default branch.
+          - _saved.projects[0].repo == 'https://codefloe.com/TeamHardened/wordpress.git'
+          - "'branch' not in _saved.projects[0]"
           - _saved.projects[0].secrets == ['db_password', 'admin_password']
           - _saved.projects[0].waf.server_names == ['blog.molecule.test']
           - _saved.projects[0].waf.upstream_port == 20001
@@ -80,20 +82,20 @@
         # Docker bind-mounts /etc/hosts into the container: it can only be
         # written in place, not replaced.
         unsafe_writes: true
-    # The sample is a git submodule: its repository's own files stay on the
-    # control node (projects_sample_repo_files), the sample's go to the host.
-    - name: Read the sample's files on the host
-      ansible.builtin.stat:
-        path: "/srv/projects/blog/{{ item }}"
-      loop: [.git, .gitignore, LICENSE, CHANGELOG.md, docker-compose.yml, template.json]
-      register: _sample_files
+    # The host cloned the sample's repository (its default branch, here the
+    # pinned commit: sample-repos.yml), its git data kept root-only.
+    - name: Read the commit the site runs
+      ansible.builtin.command:
+        argv: [git, -C, /srv/projects/blog, rev-parse, HEAD, --absolute-git-dir]
+      register: _site_head
+      changed_when: false
 
-    - name: Check the repository's files stayed behind
+    - name: Check it is the sample's pinned commit, cloned
       ansible.builtin.assert:
         that:
-          - _sample_files.results | selectattr('stat.exists') | map(attribute='item') | list
-            == ['docker-compose.yml', 'template.json']
-        fail_msg: "{{ _sample_files.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+          - _site_head.stdout_lines[0] == lookup('ansible.builtin.pipe', 'git -C ' ~ (playbook_dir ~ '/../../samples/wordpress') | quote ~ ' rev-parse HEAD')
+          - _site_head.stdout_lines[1] == '/var/lib/projects-git/blog'
+        fail_msg: "{{ _site_head.stdout_lines }}"
 
     # The vault's SMTP login reached the mail relay: the file the prompts
     # wrote is one the real roles can use.

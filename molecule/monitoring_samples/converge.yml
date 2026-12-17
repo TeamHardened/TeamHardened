@@ -58,7 +58,8 @@
         monitoring: "{{ molecule_web_password | password_hash('bcrypt', salt='moleculemonitoringwebe', rounds=10) }}"
     _prometheus:
       name: prometheus
-      repo: samples/monitoring/prometheus
+      repo: https://codefloe.com/TeamHardened/monitoring.git
+      compose_file: prometheus/docker-compose.yml
       secrets: [{ name: web_password, var: molecule_web_password }, scrape_password]
       configs:
         - service: prometheus
@@ -83,7 +84,8 @@
       egress_dns: false
     _alertmanager:
       name: alertmanager
-      repo: samples/monitoring/alertmanager
+      repo: https://codefloe.com/TeamHardened/monitoring.git
+      compose_file: alertmanager/docker-compose.yml
       secrets: [{ name: web_password, var: molecule_web_password }]
       configs:
         - service: alertmanager
@@ -99,7 +101,8 @@
       egress_dns: false
     _grafana:
       name: grafana
-      repo: samples/monitoring/grafana
+      repo: https://codefloe.com/TeamHardened/monitoring.git
+      compose_file: grafana/docker-compose.yml
       secrets: [admin_password, { name: web_password, var: molecule_web_password }]
       connects_to:
         - { project: prometheus, port: 9090 }

@@ -63,6 +63,19 @@ monitoring_excluded_services:
 # Learn: roles/monitoring_server/README.md#placement
 monitoring_services: [prometheus, alertmanager, grafana]
 
+# §doc mon.repo-setting — Where the three services' files come from
+# The monitoring sample's Git repository, cloned on the host into each of
+# the three projects (each runs the Compose file in its service's
+# directory). The role writes the services' configuration from the
+# playbook's own copy of the sample (samples/monitoring/, a git submodule),
+# so by default (branch empty) the host stays on the release this playbook
+# pins (samples_pinned, roles/common/vars/main.yml), and moves with the
+# playbook. A fork works if its files still fit the role's: name its URL
+# and, to follow it, its branch.
+# Learn: roles/monitoring_server/README.md#the-projects
+monitoring_server_repo: "{{ samples_repo_base }}/monitoring.git"
+monitoring_server_repo_branch: ""
+
 # §doc mon.sites-setting — Services at an outside site
 # Machines the playbook does not provision that run some of the services,
 # such as a home NAS with its own container app (set it in the deployment's

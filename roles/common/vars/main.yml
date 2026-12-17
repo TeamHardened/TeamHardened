@@ -127,8 +127,9 @@ monitoring_server_connects_to: >-
   {{ out }}
 
 # §doc mon.projects — The monitoring server's three projects
-# Prometheus, Alertmanager and Grafana, each a project of its own from its
-# sample (samples/monitoring/), those in this host's monitoring_services, on
+# Prometheus, Alertmanager and Grafana, each a project of its own from the
+# monitoring sample's repository (monitoring_server_repo, each its own
+# directory's Compose file), those in this host's monitoring_services, on
 # an active monitoring server with a rootless engine (derived; do not set it). Each role sees the three (the
 # backup role backs up their volumes); what the monitoring_server role works
 # out on each run (the files from the host, Prometheus' targets) it puts in
@@ -155,7 +156,9 @@ monitoring_server_projects: >-
 # stay lists and mappings). Read only through monitoring_server_projects.
 monitoring_server_project_entries:
   - name: monitoring-prometheus
-    repo: samples/monitoring/prometheus
+    repo: "{{ monitoring_server_repo }}"
+    branch: "{{ monitoring_server_repo_branch | default('', true) or samples_pinned.monitoring }}"
+    compose_file: prometheus/docker-compose.yml
     secrets:
       - {name: web_password, var: monitoring_server_web_password}
       - name: scrape_password
@@ -174,7 +177,9 @@ monitoring_server_project_entries:
     egress_dns: false
     keep_data_on_removal: true
   - name: monitoring-alertmanager
-    repo: samples/monitoring/alertmanager
+    repo: "{{ monitoring_server_repo }}"
+    branch: "{{ monitoring_server_repo_branch | default('', true) or samples_pinned.monitoring }}"
+    compose_file: alertmanager/docker-compose.yml
     secrets:
       - {name: web_password, var: monitoring_server_web_password}
     configs:
@@ -188,7 +193,9 @@ monitoring_server_project_entries:
     egress_dns: false
     keep_data_on_removal: true
   - name: monitoring-grafana
-    repo: samples/monitoring/grafana
+    repo: "{{ monitoring_server_repo }}"
+    branch: "{{ monitoring_server_repo_branch | default('', true) or samples_pinned.monitoring }}"
+    compose_file: grafana/docker-compose.yml
     secrets:
       - {name: admin_password, var: vault_monitoring_grafana_admin_password}
       - {name: web_password, var: monitoring_server_web_password}
@@ -555,3 +562,19 @@ projects_start_timeout_effective_minutes: >-
     {%- endif -%}
     {{ [[60, est | round(0, 'ceil') | int] | max, 720] | min }}
   {%- endif -%}
+
+# §doc samples.pinned — The sample releases this playbook was tested with
+# Each sample's repository release that samples/<name> (a git submodule)
+# is pinned to; ci/check-samples.py checks the two agree. The monitoring
+# server stays on its pin (monitoring_server_repo_branch), and every run
+# warns about a projects entry that names an older release of a sample.
+samples_pinned:
+  honeypot: v1.0.1
+  infisical: v1.0.1
+  mattermost: v1.0.1
+  monitoring: v1.0.1
+  rest-server-backup: v1.0.0
+  sftp-backup: v1.0.0
+  syslog-collector: v1.0.2
+  wazuh-server: v1.0.1
+  wordpress: v1.0.1

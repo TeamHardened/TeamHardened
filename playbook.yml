@@ -1305,8 +1305,8 @@
         # §doc playbook.website-prompts — A first website, from the prompts
         # A first website: while this Compose host has no projects (and the
         # question was not declined), ask for one site served through the
-        # BunkerWeb WAF. Its source is the hardened WordPress sample
-        # (samples/wordpress/) unless a Git repository is given. The answers
+        # BunkerWeb WAF. Its source is the hardened WordPress sample's
+        # repository (samples/wordpress/) unless another is given. The answers
         # become one projects entry, saved to prompted.yml like the others;
         # the entry's secrets are generated on the host (projects role), the
         # WAF's database password too, and Let's Encrypt's contact is the
@@ -1323,8 +1323,8 @@
 
               This host runs no projects yet. It can serve a website now, through
               the BunkerWeb web application firewall (WAF), with a free Let's
-              Encrypt certificate: the hardened WordPress sample (samples/wordpress/),
-              or any Compose project in a Git repository of yours.
+              Encrypt certificate: the hardened WordPress sample, a fork of it, or
+              any Compose project in a Git repository of yours.
 
               Before you answer, point the site's DNS name (an A record) at this
               server's public address: Let's Encrypt checks it.
@@ -1357,21 +1357,26 @@
 
               The site's Compose project: Enter for the hardened WordPress sample,
               which the playbook installs for you (samples/wordpress/README.md), or
-              the https:// URL of a Git repository of yours with a Compose file
-              (docker-compose.yml at its top) that this host can clone.
+              the https:// URL of a Git repository this host can clone: a fork of
+              the sample, or a project of yours with a Compose file
+              (docker-compose.yml at its top). Its default branch is followed.
 
-              Repository URL [the WordPress sample]
+              Repository URL [{{ samples_repo_base }}/wordpress.git]
           register: _website_repo_input
           when: _website_offer | bool and _website_host | length > 0
 
         - name: Set the first website's source
           ansible.builtin.set_fact:
-            _website_repo: "{{ _website_repo_input.user_input | default('') | trim }}"
+            _website_repo: "{{ _website_repo_input.user_input | default('') | trim or (samples_repo_base ~ '/wordpress.git') }}"
+            # The sample, or a fork of it (a repository named wordpress).
+            _website_wordpress: >-
+              {{ (_website_repo_input.user_input | default('') | trim or (samples_repo_base ~ '/wordpress.git'))
+                 | regex_replace('/+$', '') | basename | regex_replace('[.]git$', '') == 'wordpress' }}
           when: _website_offer | bool and _website_host | length > 0
 
-        # The sample fixes its own port and secrets, and needs HTTPS out for
-        # WordPress's updates: only its name is asked. A repository of yours
-        # is asked all four.
+        # The sample (or a fork of it, by its name) fixes its own port and
+        # secrets, and needs HTTPS out for WordPress's updates: only its name
+        # is asked. A repository of yours is asked all four.
         - name: Prompt for the first website's project name, port and secrets
           ansible.builtin.pause:
             prompt: |2
@@ -1380,7 +1385,7 @@
 
               {{ item.ask }} [{{ item.default }}]
           register: _website_more_input
-          loop: "{{ _website_questions[:1] if _website_repo | default('') | length == 0 else _website_questions }}"
+          loop: "{{ _website_questions[:1] if _website_wordpress | bool else _website_questions }}"
           loop_control:
             label: "{{ item.ask }}"
           vars:
@@ -1419,11 +1424,11 @@
               {%- set v = [] -%}
               {%- for i in range(a | length) -%}{%- set _ = v.append(a[i] if a[i] | length > 0 else d[i]) -%}{%- endfor -%}
               {%- set https = [{'port': 443, 'proto': 'tcp', 'dest': 'any', 'comment': 'HTTPS: updates, plugins, themes'}] -%}
-              {%- if _website_repo | length == 0 -%}
-              {{ {'name': v[0], 'repo': 'samples/wordpress', 'secrets': ['db_password', 'admin_password'],
+              {%- if _website_wordpress | bool -%}
+              {{ {'name': v[0], 'repo': _website_repo, 'secrets': ['db_password', 'admin_password'],
                   'egress_ports': https, 'waf': {'server_names': [_website_host], 'upstream_port': 20001}} }}
               {%- else -%}
-              {{ {'name': v[0], 'repo': _website_repo, 'branch': 'main',
+              {{ {'name': v[0], 'repo': _website_repo,
                   'secrets': [] if v[2] | lower == 'none' else v[2].split(),
                   'egress_ports': https if v[3] | lower in ['y', 'yes'] else [],
                   'waf': {'server_names': [_website_host], 'upstream_port': v[1] | int}} }}
@@ -1433,7 +1438,7 @@
         - name: Validate the first website's answers
           ansible.builtin.assert:
             that:
-              - _website_project.repo is match('^(https://|ssh://|git@|file:///)\S+$') or _website_project.repo == 'samples/wordpress'
+              - _website_project.repo is match('^(https://|ssh://|git@|file:///)\S+$')
               - _website_project.name is match('^[a-z][a-z0-9-]{0,22}$')
               - _website_project.waf.upstream_port | int > 1023 and _website_project.waf.upstream_port | int < 65536
               - _website_project.secrets | reject('match', '^[a-z][a-z0-9_]{0,62}$') | list | length == 0
@@ -1757,40 +1762,56 @@
       ansible.builtin.import_tasks: tasks/host-resources.yml
       tags: [always]
 
-    # §doc playbook.samples-checked-out — The samples a host runs, checked out
-    # Each sample under samples/ is a git submodule (a repository of its own,
-    # pinned to a tagged version), copied to the host from this checkout. A
-    # clone made without --recurse-submodules has those directories empty,
-    # and a sample copied from an empty directory would run nothing. So the
-    # run stops, before it changes anything, when a sample this host uses
-    # (a projects entry's repo: samples/<name>, or the monitoring samples on
-    # a monitoring host) is not checked out.
-    - name: Require the samples this host runs to be checked out
+    # §doc playbook.samples-checked-out — The monitoring sample, checked out
+    # Hosts clone their projects, the samples included, from the projects'
+    # repositories. The monitoring server's role also writes the services'
+    # configuration from the playbook's own copy of the monitoring sample,
+    # samples/monitoring (a git submodule, pinned to the release the hosts
+    # run), which a clone made without --recurse-submodules leaves empty.
+    # So on a monitoring host the run stops, before it changes anything,
+    # when that copy is missing.
+    - name: Require the monitoring sample to be checked out
       ansible.builtin.assert:
-        that: _missing | length == 0
+        that: (playbook_dir ~ '/samples/monitoring/README.md') is file
         fail_msg: >-
-          The sample {{ _missing | join(', ') }} is not checked out on this
-          computer: its directory is a git submodule, empty in a clone made
-          without --recurse-submodules. Fetch it with
-          `git submodule update --init {{ _missing | join(' ') }}` in the
+          samples/monitoring is not checked out on this computer: it is a git
+          submodule, empty in a clone made without --recurse-submodules. Fetch
+          it with `git submodule update --init samples/monitoring` in the
           playbook's directory, then run again.
         quiet: true
+      when:
+        - monitoring_enabled | default(false) | bool
+        - inventory_hostname in (groups['monitoring_server'] | default([]))
+      tags: [always]
+
+    # §doc playbook.samples-older — A sample held at an older release
+    # A projects entry may hold a sample at a release (branch: v1.0.0). Each
+    # newer release of a sample carries fixes (its CHANGELOG.md), and this
+    # playbook pins the one it was tested with (samples_pinned). So every
+    # run warns while an entry holds a sample's repository at an older one;
+    # a fork's own tags are its own, and not compared.
+    - name: Warn about samples held at an older release than this playbook's
+      ansible.builtin.debug:
+        msg: >-
+          WARNING: projects entry '{{ item.name }}' holds the {{ item.sample }}
+          sample at {{ item.branch }}, older than {{ samples_pinned[item.sample] }},
+          the release this playbook was tested with. Read its CHANGELOG.md
+          ({{ item.repo }}), then set branch: {{ samples_pinned[item.sample] }}
+          (or remove branch to follow its default branch).
+      loop: "{{ _older }}"
+      loop_control:
+        label: "{{ item.name }}"
       vars:
-        _samples: >-
+        _older: >-
           {%- set out = [] -%}
-          {%- for p in projects | default([]) if p is mapping and (p.repo | default('')) is string
-                and (p.repo | default('')) is match('^samples/') -%}
-            {%- set _ = out.append((p.repo.split('/'))[:2] | join('/')) -%}
-          {%- endfor -%}
-          {%- if monitoring_enabled | default(false) | bool
-                and inventory_hostname in (groups['monitoring_server'] | default([])) -%}
-            {%- set _ = out.append('samples/monitoring') -%}
-          {%- endif -%}
-          {{ out | unique }}
-        _missing: >-
-          {%- set out = [] -%}
-          {%- for sm in _samples if not (playbook_dir ~ '/' ~ sm ~ '/README.md') is file -%}
-            {%- set _ = out.append(sm) -%}
+          {%- for p in projects | default([])
+                if p is mapping and (p.repo | default('')) is string and (p.branch | default('')) is string
+                and (p.repo | default('')) is match('^' ~ (samples_repo_base | regex_escape) ~ '/[a-z0-9-]+([.]git)?/?$')
+                and (p.branch | default('')) is match('^v[0-9]+[.][0-9]+[.][0-9]+$') -%}
+            {%- set name = p.repo | regex_replace('/+$', '') | basename | regex_replace('[.]git$', '') -%}
+            {%- if name in samples_pinned and (p.branch[1:]) is version(samples_pinned[name][1:], '<') -%}
+              {%- set _ = out.append({'name': p.name | default(''), 'repo': p.repo, 'branch': p.branch, 'sample': name}) -%}
+            {%- endif -%}
           {%- endfor -%}
           {{ out }}
       tags: [always]

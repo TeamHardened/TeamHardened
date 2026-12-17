@@ -1,8 +1,7 @@
 ---
 # =============================================================================
 # molecule/monitoring_samples/prepare.yml — test-only container
-# adjustments (the samples come from the playbook itself: repo:
-# samples/monitoring/<service>)
+# adjustments, and the monitoring sample's repository, served offline
 # =============================================================================
 
 - name: Prepare — container adjustments
@@ -30,6 +29,13 @@
       ansible.builtin.package:
         name: [git, curl, python3, acl, sudo, "{{ 'openssh-client' if ansible_facts.os_family == 'Debian' else 'openssh-clients' }}"]
         state: present
+
+    # The monitoring sample's repository, at the commit this playbook pins,
+    # for the three projects (each runs its own directory's Compose file).
+    - name: Serve the monitoring sample's repository
+      ansible.builtin.include_tasks: ../first_site/sample-repos.yml
+      vars:
+        _sample_repos: [samples/monitoring]
 
     # Test-only: systemd makes / a shared mount at boot on a real host. A
     # container's / is private, and rootless Podman then warns and cannot

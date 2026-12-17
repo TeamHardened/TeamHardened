@@ -1,19 +1,21 @@
 ---
 # =============================================================================
 # projects role — finish what a sample project cannot do by itself
-# (samples/<sample>/; projects entries with sample:)
+# (the WordPress sample, and forks of it: projects whose Compose file mounts
+# its installer, projects_wordpress_installer)
 # =============================================================================
 
 # §doc projects.wordpress-install — WordPress's installer, completed at once
 # A new WordPress site lets whoever opens it first create its admin
 # account, and bots look for fresh installs to take them over within
 # minutes. So the playbook completes the installer as soon as the site
-# runs, before the first run ends: samples/wordpress/install.php, run
-# inside the wordpress container as the project's own account (projectctl
-# exec), calls WordPress's own wp_install(). The admin account is the first
-# superuser's name and email; its password is the project's generated
-# secret admin_password, readable by root only (the message below says
-# where). The script does nothing on a site already installed, so it runs
+# runs, before the first run ends: the sample's install.php, run inside
+# its WordPress container as the project's own account (projectctl exec),
+# calls WordPress's own wp_install(). It runs for every project whose
+# Compose file mounts it (inspect.yml), so a fork of the sample keeps it.
+# The admin account is the first superuser's name and email; its password
+# is the project's generated secret admin_password, readable by root only
+# (the message below says where). The script does nothing on a site already installed, so it runs
 # on every playbook run, and it waits (exit 3) while the entrypoint is
 # still copying WordPress into its volume.
 # A loop, not rejectattr('role', ...): role and suspended are optional, and
@@ -47,9 +49,9 @@
       - "{{ projects_helper }}"
       - exec
       - "{{ item.name }}"
-      - wordpress
+      - "{{ item.wordpress_service }}"
       - php
-      - /usr/local/share/wordpress-sample/install.php
+      - "{{ projects_wordpress_installer }}"
       - "{{ item.waf.server_names | first }}"
       - "{{ _projects_wp_admin.name }}"
       - "{{ _projects_wp_admin.email }}"
@@ -58,7 +60,7 @@
   retries: 30
   delay: 10
   changed_when: _projects_wp_install.stdout is match('installed')
-  loop: "{{ projects_running | selectattr('sample', 'equalto', 'wordpress') | list }}"
+  loop: "{{ projects_running | rejectattr('wordpress_service', 'equalto', '') | list }}"
   loop_control:
     label: "{{ item.name }}"
 

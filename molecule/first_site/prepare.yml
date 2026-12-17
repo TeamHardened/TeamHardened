@@ -24,6 +24,13 @@
         name: [git, curl, python3, acl, sudo]
         state: present
 
+    # The WordPress sample's repository, at the commit this playbook pins:
+    # the prompts' default writes its real URL, which git fetches from here.
+    - name: Serve the WordPress sample's repository
+      ansible.builtin.include_tasks: sample-repos.yml
+      vars:
+        _sample_repos: [samples/wordpress]
+
     # Test-only: systemd makes / shared at boot on a real host
     # (molecule/projects_podman/prepare.yml).
     - name: Make / a shared mount (test container only)

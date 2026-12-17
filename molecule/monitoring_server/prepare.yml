@@ -51,6 +51,14 @@
         name: "{{ ['curl', 'python3', 'acl', 'git', 'sudo'] + (['iproute2', 'procps'] if ansible_facts.os_family == 'Debian' else ['iproute', 'procps-ng']) }}"
         state: present
 
+    # The monitoring sample's repository, at the release this playbook pins
+    # (the role's default), cloned by the three projects.
+    - name: Serve the monitoring sample's repository (monitoring server)
+      ansible.builtin.include_tasks: ../first_site/sample-repos.yml
+      vars:
+        _sample_repos: [samples/monitoring]
+      when: "'monitoring_server' in group_names"
+
     # Test-only: the scenario pulls the same images on every run, and Docker
     # Hub's anonymous limit is easily reached (molecule/monitoring_samples/
     # prepare.yml). mirror.gcr.io serves the same content.

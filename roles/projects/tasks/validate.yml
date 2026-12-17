@@ -155,45 +155,24 @@
       {{ projects | default([]) | select('mapping') | map(attribute='name', default='')
          | select('in', ['monitoring-prometheus', 'monitoring-alertmanager', 'monitoring-grafana']) | list }}
 
-# repo: a Git URL (cloned), or a sample shipped with this playbook, by its
-# path (copied, project_repos.yml): samples/<name>, or one of a group of
-# samples (samples/monitoring/prometheus), nothing else.
-- name: Validate each project's repository
-  ansible.builtin.assert:
-    that: >-
-      item.repo is match(projects_repo_url_re)
-      or (item.repo is match('^samples/[a-z][a-z0-9-]{0,40}(/[a-z][a-z0-9-]{0,40})?$')
-          and (role_path ~ '/../../' ~ item.repo ~ '/docker-compose.yml') is file)
-    fail_msg: >-
-      projects entry '{{ item.name }}': repo is a Git URL (https://, ssh://,
-      git@ or file:///) or a sample of this playbook by its path, e.g.
-      samples/wordpress or samples/monitoring/grafana (a directory of
-      samples/, or of one of its directories, with a docker-compose.yml).
-      Got repo: {{ item.repo | to_json }}.
-    quiet: true
-  loop: "{{ host_projects | selectattr('repo', 'defined') | list }}"
-  loop_control:
-    label: "{{ item.name }}"
-
-# The WordPress sample's entry has what its files use: a waf section, whose
-# first server name the installer gives the site as its address (the WAF is
-# the only way in: the sample publishes on 127.0.0.1 only), and the two
-# secrets its Compose file names. A secret left out would make Compose look
-# for a password file beside the Compose file, and stop the project.
-- name: Require the WordPress sample's waf section and secrets
+# repo: the URL of a Git repository, cloned on the host (project_repos.yml);
+# a sample too, by its repository's URL (samples/README.md). branch: a
+# branch or tag, or none for the repository's default branch. It is passed
+# to git as an argument, so it may not start with "-" (an option).
+- name: Validate each project's repository and branch
   ansible.builtin.assert:
     that:
-      - item.waf.server_names | default([]) | length > 0
-      - (['db_password', 'admin_password'] | difference(item.secrets | default([]))) | length == 0
+      - item.repo is string and item.repo is match(projects_repo_url_re ~ '\S+$')
+      - (item.branch | default('', true)) is string
+      - (item.branch | default('', true)) is match('^((?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,100})?$')
     fail_msg: >-
-      projects entry '{{ item.name }}': the WordPress sample needs
-      secrets: [db_password, admin_password] and a waf:
-      section with server_names, the site's host name (such as
-      [blog.example.com]), and upstream_port: 20001. The installer gives the
-      site that address, and the WAF is how visitors reach it
-      (samples/wordpress/README.md).
+      projects entry '{{ item.name }}': repo is the URL of a Git repository
+      (https://, ssh://, git@ or file:///), for a sample its repository's,
+      such as {{ samples_repo_base }}/wordpress.git (samples/README.md); and
+      branch, if given, a branch or tag name (such as main or v1.0.1).
+      Got repo: {{ item.repo | to_json }}, branch: {{ item.branch | default('') | to_json }}.
     quiet: true
-  loop: "{{ host_projects | selectattr('repo', 'defined') | selectattr('repo', 'equalto', 'samples/wordpress') | list }}"
+  loop: "{{ host_projects | selectattr('repo', 'defined') | list }}"
   loop_control:
     label: "{{ item.name }}"
 

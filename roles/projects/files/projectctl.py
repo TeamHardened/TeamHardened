@@ -657,16 +657,20 @@ def fetch(name):
     Only this program moves a checkout after its first clone (the playbook
     clones, and leaves it), so every commit takes the same path: checked,
     backed up, applied, rolled back. The repository and branch come from
-    projects.json, so changing them in `projects` takes effect here."""
+    projects.json, so changing them in `projects` takes effect here.
+    With no branch, the repository's default branch (HEAD: main or master,
+    whichever it uses); a tag (v1.0.1) stays on that release. ^{commit}:
+    an annotated tag names a tag object, not the commit it marks, which
+    would never equal HEAD and look like a new commit on every run."""
     p = project(name)
     if p.get("repo"):
         git(name, "remote", "set-url", "origin", p["repo"])
-    res = git(name, "fetch", "--quiet", "origin", p.get("branch") or "main")
+    res = git(name, "fetch", "--quiet", "origin", p.get("branch") or "HEAD")
     if res.returncode != 0:
         log("  WARN: git fetch failed for %s (continuing with the commit it has): %s"
             % (name, res.stderr.strip()[-200:]))
         return None
-    return git(name, "rev-parse", "FETCH_HEAD").stdout.strip() or None
+    return git(name, "rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}").stdout.strip() or None
 
 
 # §doc projects.unlock — Locked files, unlocked only while git moves them

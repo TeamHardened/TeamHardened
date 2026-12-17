@@ -58,7 +58,7 @@ The VM is a server like your cloud ones, so everything is settings.
      monitoring_enabled: true
      projects:
        - name: rest-server-backup
-         repo: samples/rest-server-backup
+         repo: https://codefloe.com/TeamHardened/rest-server-backup.git
          secrets: [prune_password]
          peer_ports:
            - { port: 8000, proto: tcp, comment: "restic REST from backup clients" }
