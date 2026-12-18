@@ -254,6 +254,29 @@
         _rocky_ip: "{{ hostvars[_rocky].ansible_facts.default_ipv4.address }}"
         _loopback: "169.254.1.3"
 
+    # ---- a public port range -----------------------------------------------
+    # second's public_ports holds a UDP range (30000:30003, as a phone
+    # system's audio takes), which its Compose file publishes as
+    # 30000-30003. One UFW rule opens the span; the engine listens on every
+    # port of it; and each project account may reach it on the host's own
+    # addresses (the per-account rules take the range as it is).
+    - name: Look at the public range's rule, listeners and account rule
+      ansible.builtin.shell: |
+        printf 'ufw: %s\n' "$(ufw status | grep -c '^30000:30003/udp  *ALLOW')"
+        printf 'listening: %s\n' "$(ss -Hlun | awk '{print $4}' | grep -cE ':3000[0-3]$')"
+        printf 'account-rule: %s\n' "$(iptables -S | grep -c -- '--ctorigdstport 30000:30003')"
+      register: port_range
+      changed_when: false
+
+    - name: Assert the range has one rule, its listeners, and its account rule
+      ansible.builtin.assert:
+        that:
+          - "'ufw: 1' in port_range.stdout"
+          # each port, on IPv4 (and IPv6)
+          - "port_range.stdout is search('listening: ([4-9]|[1-9][0-9])')"
+          - "'account-rule: 0' not in port_range.stdout"
+        fail_msg: "{{ port_range.stdout }}"
+
     - name: Show how the links behaved
       ansible.builtin.debug:
         msg: "{{ f1f2.stdout_lines }}"

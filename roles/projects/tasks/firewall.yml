@@ -45,7 +45,9 @@
     projects_fw_redirects: >-
       {%- set out = [] -%}
       {%- for p in projects_running -%}
-        {%- for pp in p.public_ports if pp.port | int < 1024 -%}
+        {#- A single port below 1024 only: a range lies at 1024 or above
+            (validate.yml) and is published as it is. -#}
+        {%- for pp in p.public_ports if not (pp.port | is_port_range) and pp.port | int < 1024 -%}
           {%- set _ = out.append({'port': pp.port | int, 'proto': pp.proto | default('tcp'),
                                   'target': pp.port | int + projects_low_port_offset | int,
                                   'interfaces': pp.interfaces | default([])}) -%}
@@ -136,7 +138,8 @@
       {%- set out = [] -%}
       {%- for pp in projects_running | map(attribute='public_ports') | flatten
             if pp.interfaces | default([]) | length == 0 -%}
-        {%- set _ = out.append({'port': pp.port | int, 'proto': pp.proto | default('tcp') | lower}) -%}
+        {#- A range stays "low:high", which the rule's conntrack match takes as is. -#}
+        {%- set _ = out.append({'port': pp.port | string, 'proto': pp.proto | default('tcp') | lower}) -%}
       {%- endfor -%}
       {{ out | unique }}
 

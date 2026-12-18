@@ -13,9 +13,15 @@
 #   ssh -L 8080:localhost:8080 admin1@server.example.com
 # Learn: roles/firewall/README.md#public-port-allowlist
 # -----------------------------------------------------------------------------
+# A port is one port or a range "low:high" with proto tcp or udp (UFW takes
+# a range for one protocol only), for a service that takes a whole span;
+# keep a range as small as the service needs. A range may not contain the
+# SSH port. Every entry is checked before any rule changes
+# (roles/firewall/tasks/main.yml, "Ports and ranges in the firewall lists").
 firewall_public_ports: []
   # - { port: 80,  proto: tcp, comment: "HTTP  — add only if running a web server" }
   # - { port: 443, proto: tcp, comment: "HTTPS — add only if running a web server" }
+  # - { port: "10000:10999", proto: udp, comment: "RTP audio — a phone system's range" }
 
 # §doc firewall.ssh-public-setting — SSH from the internet, or only over the VPN
 # false closes the public SSH port: admins reach SSH only through Tailscale
@@ -95,6 +101,8 @@ firewall_egress_allowlist: []
 # auto-injected rule suppresses that rule entirely in favour of this entry.
 # dest must be an IP address or network (or "any"): UFW rejects hostnames.
 # - { process: my_service, proto: tcp, port: 8443, dest: 203.0.113.10, comment: "Custom API" }
+# - { process: sip_trunk, proto: udp, port: "10000:20000", dest: 198.51.100.0/24, comment: "RTP to the SIP provider" }
+# port: a port, a range "low:high" (with proto tcp or udp), or "any".
 
 # §doc firewall.prune-setting — Rule pruning on or off
 # Learn: roles/firewall/README.md#rules-that-follow-the-configuration

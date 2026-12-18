@@ -241,13 +241,17 @@
     label: "{{ item.name }}"
 
 # The WAF reaches a protected project on 127.0.0.1:<upstream_port>. Bound
-# to any other address, the project would be reachable around the WAF.
+# to any other address, the project would be reachable around the WAF. A
+# published range counts for every port in it (published_covering,
+# roles/common/filter_plugins/ports.py): "0.0.0.0:20000-20010" would expose
+# an upstream on 20001 as surely as "0.0.0.0:20001" would. The same goes for
+# the linked and admin ports below.
 - name: Require WAF-protected projects to publish their upstream on loopback only
   ansible.builtin.assert:
     that:
-      - (item.waf.upstream_port | string ~ '/tcp') in item.loopback_published
-      - (item.published | select('equalto', item.waf.upstream_port | string ~ '/tcp') | list | length)
-        == (item.loopback_published | select('equalto', item.waf.upstream_port | string ~ '/tcp') | list | length)
+      - item.loopback_published | published_covering(item.waf.upstream_port) > 0
+      - (item.published | published_covering(item.waf.upstream_port))
+        == (item.loopback_published | published_covering(item.waf.upstream_port))
     fail_msg: >-
       Project '{{ item.name }}' has waf.upstream_port {{ item.waf.upstream_port }},
       so its Compose file must publish it on loopback only, e.g.
@@ -266,9 +270,9 @@
   ansible.builtin.assert:
     that:
       - _provider | length > 0
-      - (item.1.port | string ~ '/tcp') in _provider.loopback_published
-      - (_provider.published | select('equalto', item.1.port | string ~ '/tcp') | list | length)
-        == (_provider.loopback_published | select('equalto', item.1.port | string ~ '/tcp') | list | length)
+      - _provider.loopback_published | published_covering(item.1.port) > 0
+      - (_provider.published | published_covering(item.1.port))
+        == (_provider.loopback_published | published_covering(item.1.port))
     fail_msg: >-
       Project '{{ item.0.name }}' connects to port {{ item.1.port }} of
       project '{{ item.1.project }}', so that project's Compose file must
@@ -288,9 +292,9 @@
 - name: Require each port linked from another host to be published on loopback only
   ansible.builtin.assert:
     that:
-      - (item.1.port | string ~ '/tcp') in item.0.loopback_published
-      - (item.0.published | select('equalto', item.1.port | string ~ '/tcp') | list | length)
-        == (item.0.loopback_published | select('equalto', item.1.port | string ~ '/tcp') | list | length)
+      - item.0.loopback_published | published_covering(item.1.port) > 0
+      - (item.0.published | published_covering(item.1.port))
+        == (item.0.loopback_published | published_covering(item.1.port))
     fail_msg: >-
       Project '{{ item.1.consumer }}' on {{ item.1.host }} links to port
       {{ item.1.port }} of project '{{ item.0.name }}', so its Compose file
@@ -306,9 +310,9 @@
 - name: Require each admin port to be published on loopback only
   ansible.builtin.assert:
     that:
-      - (item.1 | string ~ '/tcp') in item.0.loopback_published
-      - (item.0.published | select('equalto', item.1 | string ~ '/tcp') | list | length)
-        == (item.0.loopback_published | select('equalto', item.1 | string ~ '/tcp') | list | length)
+      - item.0.loopback_published | published_covering(item.1) > 0
+      - (item.0.published | published_covering(item.1))
+        == (item.0.loopback_published | published_covering(item.1))
     fail_msg: >-
       Project '{{ item.0.name }}' lists admin port {{ item.1 }}, so its
       Compose file must publish it on loopback only, e.g. "127.0.0.1:{{ item.1 }}:<container
@@ -341,9 +345,9 @@
   loop_control:
     label: "{{ item.0.name }}: {{ item.1.port }}"
   when:
+    - not (item.1.port | is_port_range)
     - item.1.port | int < 1024
-    - ((item.1.port | int + projects_low_port_offset | int) | string ~ '/' ~ (item.1.proto | default('tcp')))
-      not in item.0.published
+    - item.0.published | published_covering(item.1.port | int + projects_low_port_offset | int, item.1.proto | default('tcp')) == 0
 
 # §doc projects.exposed — A honeypot next to other projects
 # A project that invites attackers (exposed_to_attackers: true, a honeypot)

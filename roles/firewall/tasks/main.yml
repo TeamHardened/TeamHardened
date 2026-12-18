@@ -72,6 +72,60 @@
       {{ _entries | selectattr('comment', 'defined') | map(attribute='comment') | map('string')
          | select('search', "['\"]") | list }}
 
+# §doc firewall.port-lists-check — Ports and ranges in the firewall lists
+# Every port in firewall_public_ports, firewall_blocked_ports,
+# firewall_peer_rules and firewall_egress_allowlist is one port (5060) or a
+# range "low:high" (such as "10000:20000"), checked here, before any rule
+# changes: UFW refuses a range without one protocol ("tcp" or "udp", not
+# "any") or with its ends reversed, and would fail halfway through the
+# firewall. An egress entry may also say port "any" (any destination port).
+# A public or peer range may not contain the SSH port, for the reason the
+# next check gives.
+- name: Refuse malformed ports and ranges in the firewall lists
+  ansible.builtin.assert:
+    that: _bad | length == 0
+    fail_msg: >-
+      These firewall entries have a port that is not 1–65535 or a range
+      "low:high" (low first) with proto tcp or udp: {{ _bad | join('; ') }}.
+    quiet: true
+  vars:
+    _lists:
+      firewall_public_ports: "{{ firewall_public_ports | default([]) }}"
+      firewall_blocked_ports: "{{ firewall_blocked_ports | default([]) }}"
+      firewall_peer_rules: "{{ firewall_peer_rules | default([]) }}"
+      firewall_egress_allowlist: "{{ firewall_egress_allowlist | default([]) }}"
+    _bad: >-
+      {%- set out = [] -%}
+      {%- for name, entries in _lists.items() -%}
+        {%- for e in entries if e.port is defined -%}
+          {%- set any_ok = name == 'firewall_egress_allowlist' and e.port | string == 'any' -%}
+          {%- if not any_ok and (e.port | port_bounds | length != 2
+                or ((e.port | is_port_range) and e.proto | default('tcp') | string | lower not in ['tcp', 'udp'])) -%}
+            {%- set _ = out.append(name ~ ': ' ~ (e | to_json)) -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Refuse a public or peer range that contains the SSH port
+  ansible.builtin.assert:
+    that: _ssh_ranges | length == 0
+    fail_msg: >-
+      These ranges contain the SSH port ({{ ssh_port }}): {{ _ssh_ranges | join('; ') }}.
+      Their rule would let SSH through without its rate limit, or open it
+      under port knocking or VPN-only SSH. Leave the SSH port out of the
+      range (two ranges around it), or move SSH first (change-ssh-port.yml).
+    quiet: true
+  vars:
+    _ssh_ranges: >-
+      {%- set out = [] -%}
+      {%- for e in (firewall_public_ports | default([])) + (firewall_peer_rules | default([]))
+            if e.port | default('') | is_port_range and e.port | port_covers(ssh_port | int)
+            and e.proto | default('tcp') | string | lower in ['tcp', 'any'] -%}
+        {%- set _ = out.append(e.port | string ~ '/' ~ (e.proto | default('tcp'))) -%}
+      {%- endfor -%}
+      {{ out }}
+
 # §doc firewall.ssh-port-projects — No project on the SSH port
 # A project's public or peer port equal to ssh_port would take SSH away
 # from sshd. UFW identifies a rule by port and protocol, so the project's
@@ -80,7 +134,10 @@
 # redirect would send every SSH connection, the admins' included, to the
 # project: a lockout. The same goes for a low public port whose redirect
 # target (port + projects_low_port_offset) is the SSH port, which would
-# expose sshd on that public port. Move SSH first (change-ssh-port.yml).
+# expose sshd on that public port. A range that contains the SSH port
+# counts too: its rule would let SSH through without the rate limit
+# wherever it came first, and open SSH under port knocking or VPN-only SSH.
+# Move SSH first (change-ssh-port.yml).
 - name: Refuse project ports that take over the SSH port
   ansible.builtin.assert:
     that: _clashes | length == 0
@@ -96,10 +153,10 @@
       {%- for p in host_projects | default([]) -%}
         {%- for kind in ['public_ports', 'peer_ports'] -%}
           {%- for e in p[kind] | default([]) if e.proto | default('tcp') in ['tcp', 'any'] -%}
-            {%- if e.port | int == _ssh | int -%}
+            {%- if e.port | port_covers(_ssh) -%}
               {%- set _ = out.append(p.name ~ ' ' ~ kind ~ ' ' ~ e.port) -%}
             {%- elif kind == 'public_ports' and container_platform | default('podman') in ['podman', 'docker']
-                  and e.port | int < 1024
+                  and not (e.port | is_port_range) and e.port | int < 1024
                   and e.port | int + projects_low_port_offset | default(8000) | int == _ssh | int -%}
               {%- set _ = out.append(p.name ~ ' public_ports ' ~ e.port ~ ' (redirected to ' ~ _ssh ~ ')') -%}
             {%- endif -%}

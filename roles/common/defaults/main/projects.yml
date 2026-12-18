@@ -13,8 +13,8 @@
 # its entry, not rewriting it under another name. Each host runs the
 # entries meant for its container_platform (host.yml; host_projects,
 # below):
-#   podman, docker — entries with a repo (a Git repository, cloned, or a
-#                 hardened sample shipped with this playbook, copied), run
+#   podman, docker — entries with a repo (a Git repository, cloned: a
+#                 sample's too), run
 #                 as the systemd service project-<name>, on rootless
 #                 Podman or Docker, with auto-update and health-check
 #                 rollback
@@ -29,13 +29,23 @@
 # A published port is an ordinary socket of the project's account, never
 # reachable by itself: list it here.
 #
+# A port is one port (5060) or a range "low:high" (such as "10000:20000"),
+# for a service that takes a whole span: a phone system (Asterisk) sends
+# each call's audio (RTP) on a UDP port of its own from the range in its
+# rtp.conf. A range needs proto tcp or udp, and is published with Compose's
+# own notation ("10000-20000:10000-20000/udp"). Keep it as small as the
+# service needs: every port in it is open to whoever may reach it.
+#
 #   public_ports     — opened to the internet. Ports below 1024 are redirected
 #                      to port + 8000 (projects_low_port_offset): publish
 #                      "8443:443" in the Compose file and list 443 here.
 #                      interfaces: [wg0, tailscale0] (or a LAN interface)
 #                      opens it there alone: invisible from the internet.
-#                      Never ssh_port, and never a port another project or
-#                      firewall_public_ports already claims (both refused).
+#                      A range is never redirected, so it lies at 1024 or
+#                      above. Never ssh_port (nor a range containing it),
+#                      and never a port another project or
+#                      firewall_public_ports already claims, in part or
+#                      whole (refused).
 #                      Each entry: {port, proto (default: tcp), interfaces,
 #                      comment}
 #
@@ -51,7 +61,9 @@
 #                      may make, enforced by its UID, always (whatever
 #                      firewall_egress_enabled says). DNS is allowed on top,
 #                      unless egress_dns: false. Image pulls never need an
-#                      entry (a separate account pulls). port: any lifts the
+#                      entry (a separate account pulls). A range such as
+#                      "10000:20000" allows that span (a phone system's
+#                      audio to its SIP trunk). port: any lifts the
 #                      restriction for that one project.
 #                      Each entry: {port, proto (tcp|udp|any), dest (default:
 #                      any; an IP or CIDR, never a host name), comment}

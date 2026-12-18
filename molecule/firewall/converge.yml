@@ -29,6 +29,9 @@
       # Removed again by side_effect.yml, which then checks the prune step
       # deleted its rule.
       - { port: "8443", proto: tcp, comment: "test: removed by side_effect" }
+      # Port ranges: one kept, one removed by side_effect.yml (pruned).
+      - { port: "40000:40100", proto: udp, comment: "test: a range (RTP)" }
+      - { port: "41000:41010", proto: tcp, comment: "test: a range removed by side_effect" }
     firewall_blocked_ports: []
 
     # --- Egress filtering off — allows package installs in containers ---

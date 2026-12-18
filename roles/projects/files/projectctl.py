@@ -743,6 +743,17 @@ def move_checkout(name, commit):
     return True
 
 
+def published_covers(published, port):
+    """True when a Compose published port ("20001", or a range "20000-20010")
+    includes `port`. A range published beyond loopback that contains the
+    WAF's upstream exposes it as surely as the port alone would."""
+    m = re.fullmatch(r"(\d+)(?:-(\d+))?", str(published or ""))
+    if not m or not str(port).isdigit():
+        return False
+    low, high = int(m.group(1)), int(m.group(2) or m.group(1))
+    return low <= int(port) <= high
+
+
 # A network_mode a project may use: none of them with options.
 NETWORK_MODE_RE = re.compile(r"^(bridge|none|pasta|slirp4netns|(service|container):[A-Za-z0-9_.-]+)$")
 
@@ -779,7 +790,7 @@ def compose_problems(name, cfg):
             if low.isdigit() and int(low) < 1024:
                 problems.append("%s: publishes port %s (below 1024: list it in the project's "
                                 "public_ports and publish the redirect target instead)" % (svc, pub))
-            if waf_port and pub == waf_port and port.get("host_ip") not in ("127.0.0.1", "::1"):
+            if waf_port and published_covers(pub, waf_port) and port.get("host_ip") not in ("127.0.0.1", "::1"):
                 problems.append("%s: publishes the WAF's upstream port %s beyond loopback "
                                 "(it would be reachable around the WAF)" % (svc, pub))
     return problems
@@ -1016,7 +1027,7 @@ def waf_settings(name, cfg):
         labels = {k[10:]: str(v) for k, v in (scfg.get("labels") or {}).items() if k.startswith("bunkerweb.")}
         if not labels:
             continue
-        site = any(str(pt.get("published")) == port and pt.get("host_ip") in ("127.0.0.1", "::1")
+        site = any(published_covers(pt.get("published"), port) and pt.get("host_ip") in ("127.0.0.1", "::1")
                    for pt in scfg.get("ports") or [] if isinstance(pt, dict))
         if not site:
             notes.append("labels of service %s ignored: only the service publishing the site's "

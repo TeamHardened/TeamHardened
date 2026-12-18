@@ -187,6 +187,10 @@
               peer:
                 image: docker.io/library/busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
                 command: ["httpd", "-f", "-p", "8080", "-h", "/etc"]
+                # The public range (converge.yml's public_ports), published
+                # with Compose's own range notation.
+                ports:
+                  - "30000-30003:30000-30003/udp"
             secrets:
               token:
                 file: ./token.txt

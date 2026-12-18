@@ -172,6 +172,10 @@
       connects_to:
         - { project: webtest, port: 20003 }
         - { project: linked, port: 20005, host: "{{ _rocky }}" }
+      # A public range, as a phone system's audio (RTP) takes: one rule for
+      # the span, published as it is (no redirect at 1024 and above).
+      public_ports:
+        - { port: "30000:30003", proto: udp, comment: "test: a range (RTP)" }
     _rocky: "{{ groups['all'] | select('search', 'rockylinux') | first }}"
     _linked:
       name: linked

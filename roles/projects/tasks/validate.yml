@@ -54,7 +54,9 @@
 # to one project only (the WAF counts too: it holds 80 and 443, and 8080 and
 # 8443): two projects claiming one would see only the first redirect rule
 # win, or fail to publish. firewall_public_ports count as claims of the host's
-# own services.
+# own services. A range claims every port in it, so two claims conflict
+# when their spans overlap on a shared protocol, not only when they are
+# written the same (port_conflicts, roles/common/filter_plugins/ports.py).
 - name: Refuse a public port claimed twice
   ansible.builtin.assert:
     that: _dupes | length == 0
@@ -70,23 +72,18 @@
       {%- for p in host_projects + waf -%}
         {%- for pp in p.public_ports | default([]) -%}
           {%- set proto = pp.proto | default('tcp') -%}
-          {%- set _ = out.append({'key': pp.port | string ~ '/' ~ proto, 'who': p.name}) -%}
-          {%- if pp.port | int < 1024 -%}
-            {%- set _ = out.append({'key': (pp.port | int + projects_low_port_offset | int) | string ~ '/' ~ proto,
+          {%- set _ = out.append({'port': pp.port | string, 'proto': proto, 'who': p.name}) -%}
+          {%- if not (pp.port | is_port_range) and (pp.port | port_bounds | first | default(65535)) < 1024 -%}
+            {%- set _ = out.append({'port': (pp.port | int + projects_low_port_offset | int) | string, 'proto': proto,
                                     'who': p.name ~ ' (redirect target)'}) -%}
           {%- endif -%}
         {%- endfor -%}
       {%- endfor -%}
       {%- for u in firewall_public_ports | default([]) if u.port | string != ssh_port | string -%}
-        {%- set _ = out.append({'key': u.port | string ~ '/' ~ (u.proto | default('tcp')), 'who': 'firewall_public_ports'}) -%}
+        {%- set _ = out.append({'port': u.port | string, 'proto': u.proto | default('tcp'), 'who': 'firewall_public_ports'}) -%}
       {%- endfor -%}
       {{ out }}
-    _dupes: >-
-      {%- set out = [] -%}
-      {%- for key, group in _claims | groupby('key') if group | length > 1 -%}
-        {%- set _ = out.append(key ~ ' (' ~ (group | map(attribute='who') | join(', ')) ~ ')') -%}
-      {%- endfor -%}
-      {{ out }}
+    _dupes: "{{ _claims | port_conflicts }}"
 
 # log_alerts (log_alerts.yml): `mode` immediate or digest, and the JSON field
 # that holds an event's source address.
@@ -495,47 +492,70 @@
       {{ [item.compose_file | default('docker-compose.yml')] if (item.compose_file | default('docker-compose.yml')) is string
          else item.compose_file }}
 
-# Public ports below 1024 cannot be bound by an unprivileged account. They
-# are redirected by the firewall to port + projects_low_port_offset, which the
-# project publishes instead (firewall.yml).
+# §doc projects.public-ports-check — Public ports and ranges
+# A public port is one port (5060) or a range ("10000:20000": a phone
+# system's audio, which takes a port per call), each with proto tcp or udp.
+# Ports below 1024 cannot be bound by an unprivileged account: they are
+# redirected by the firewall to port + projects_low_port_offset, which the
+# project publishes instead (firewall.yml). A range is never redirected, so
+# it must lie at 1024 or above, where the project publishes it as it is.
 - name: Validate public ports and their redirect targets
   ansible.builtin.assert:
     that:
-      - item.1.port | string is match('^[0-9]{1,5}$')
-      - item.1.port | int >= 1
-      - item.1.port | int <= 65535
+      - item.1.port | port_bounds | length == 2
       - item.1.proto | default('tcp') in ['tcp', 'udp']
-      - item.1.port | int >= 1024 or (item.1.port | int + projects_low_port_offset | int) <= 65535
+      - not (item.1.port | is_port_range) or (item.1.port | port_bounds | first) >= 1024
+      - (item.1.port | port_bounds | first | default(0)) >= 1024
+        or (item.1.port | port_bounds | first | default(0)) + (projects_low_port_offset | int) <= 65535
       - item.1.interfaces | default([]) is sequence and item.1.interfaces | default([]) is not string
       - item.1.interfaces | default([]) | reject('match', '^[A-Za-z0-9_.-]{1,15}$') | list | length == 0
     fail_msg: >-
       projects '{{ item.0.name }}' public_ports entry {{ item.1 }}: port
-      must be 1–65535 and proto tcp or udp; interfaces, if given, a list of
-      interface names (wg0, tailscale0, eth1). Ports below 1024 are redirected to
-      port + projects_low_port_offset ({{ projects_low_port_offset }}), which must
-      stay at or below 65535.
+      must be 1–65535, or a range "low:high" (such as "10000:20000") at 1024
+      or above, and proto tcp or udp; interfaces, if given, a list of
+      interface names (wg0, tailscale0, eth1). Single ports below 1024 are
+      redirected to port + projects_low_port_offset ({{ projects_low_port_offset }}),
+      which must stay at or below 65535.
     quiet: true
   loop: "{{ host_projects | selectattr('public_ports', 'defined') | subelements('public_ports') }}"
   loop_control:
     label: "{{ item.0.name }}: {{ item.1.port }}/{{ item.1.proto | default('tcp') }}"
 
+# peer_ports: ports other hosts of the play reach (firewall role,
+# cross_host_rules.yml), one port or a range, tcp or udp (UFW takes a range
+# only with one protocol).
+- name: Validate peer ports
+  ansible.builtin.assert:
+    that:
+      - item.1.port | port_bounds | length == 2
+      - item.1.proto | default('tcp') in ['tcp', 'udp']
+    fail_msg: >-
+      projects '{{ item.0.name }}' peer_ports entry {{ item.1 }}: port must be
+      1–65535 or a range "low:high" (such as "7000:7100"), and proto tcp or udp.
+    quiet: true
+  loop: "{{ host_projects | selectattr('peer_ports', 'defined') | subelements('peer_ports') }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1.port }}/{{ item.1.proto | default('tcp') }}"
+
 # The rules are loaded by UFW at boot, before the network (and DNS) is up,
 # so a host NAME as dest would stop UFW from starting. Same rules as the
-# docker role's container egress allow-list.
+# docker role's container egress allow-list. A range is "low:high", low
+# first (iptables refuses the other order).
 - name: Validate per-project egress ports
   ansible.builtin.assert:
     that:
       - item.1.proto | default('tcp') | string | lower in ['tcp', 'udp', 'any']
       - item.1.port | string == 'any' or item.1.port | string is match('^[0-9]{1,5}(:[0-9]{1,5})?$')
+      - item.1.port | string == 'any' or item.1.port | port_bounds | length == 2
       - >-
         item.1.dest | default('any') | string == 'any'
         or item.1.dest | string is match('^[0-9.]+(/[0-9]{1,2})?$')
         or item.1.dest | string is match('^[0-9A-Fa-f:]+(/[0-9]{1,3})?$')
     fail_msg: >-
       projects '{{ item.0.name }}' egress_ports entry {{ item.1 }}:
-      proto must be tcp, udp or any; port a number, a range like 8000:8100, or
-      "any" (no egress restriction for this project); dest "any" or an IP
-      address / CIDR — never a host name.
+      proto must be tcp, udp or any; port a number (1–65535), a range like
+      8000:8100 (low first), or "any" (no egress restriction for this
+      project); dest "any" or an IP address / CIDR — never a host name.
     quiet: true
   loop: "{{ host_projects | selectattr('egress_ports', 'defined') | subelements('egress_ports') }}"
   loop_control:

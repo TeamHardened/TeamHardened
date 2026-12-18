@@ -136,13 +136,17 @@
       ansible.builtin.assert:
         that:
           - "'8443/tcp' not in ufw_numbered.stdout"
+          - "'41000:41010/tcp' not in ufw_numbered.stdout"
+          - "ufw_status.stdout is regex('40000:40100/udp\\s+ALLOW IN')"
           - "'2222/tcp' in ufw_numbered.stdout"
           - "'9999/tcp' in ufw_numbered.stdout"
           - "ufw_status.stdout is regex('22/tcp\\s+LIMIT')"
         fail_msg: >-
-          After 8443 was removed from firewall_public_ports, the prune step should
-          have deleted its [managed] rule and kept the hand-made 2222 rule, the
-          9999 rule another role recorded, and the SSH rule. A removed port
+          After 8443 and the range 41000:41010 were removed from
+          firewall_public_ports, the prune step should have deleted their
+          [managed] rules and kept the range 40000:40100 still listed, the
+          hand-made 2222 rule, the 9999 rule another role recorded, and the
+          SSH rule. A removed port
           that stays open is an opening nobody knows about; a pruned rule that
           was still wanted (or a deleted SSH rule) breaks access.
           {{ ufw_numbered.stdout }}

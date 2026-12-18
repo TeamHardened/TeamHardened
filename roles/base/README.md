@@ -379,7 +379,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A SYN flood attack sends millions of half-open TCP connection requests to fill the server's backlog queue, preventing legitimate clients from connecting. SYN cookies (`net.ipv4.tcp_syncookies=1`) encode the connection state in the SYN-ACK reply itself so no backlog entry is needed until the client completes the handshake. A real client completing the handshake is able to connect; a spoofed SYN flood never completes and never consumes resources.
 >
-> UFW applies kernel settings of its own each time it starts, and the file its packages ship turns SYN cookies off (and martian logging with them); the firewall role [stops it doing so](../firewall/tasks/main.yml#L166 "§doc firewall.sysctl"), so these settings have one owner.
+> UFW applies kernel settings of its own each time it starts, and the file its packages ship turns SYN cookies off (and martian logging with them); the firewall role [stops it doing so](../firewall/tasks/main.yml#L223 "§doc firewall.sysctl"), so these settings have one owner.
 >
 > [Read more 🡽](https://docs.kernel.org/admin-guide/sysctl/net.html)
 

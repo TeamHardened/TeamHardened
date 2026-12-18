@@ -25,7 +25,7 @@ On the monitoring server, Prometheus, Alertmanager and Grafana run as three root
 
 ### Three projects, written for you
 
-The three are the [monitoring samples](../../samples/monitoring/README.md), run as the projects `monitoring-prometheus`, `monitoring-alertmanager` and `monitoring-grafana`. You don't list them in `projects`: [the common role derives them](../common/vars/main.yml#L129 "§doc mon.projects") on the monitoring server, and the projects role runs them like any other, with the same isolation, updates, backups and checks. This role adds what only it knows: the scrape targets from the exporters' records, Prometheus' and Alertmanager's configuration, and the alert bridge. Their names, and the alert bridge's port, are [kept for it](../projects/tasks/validate.yml#L136 "§doc projects.reserved").
+The three are the [monitoring samples](../../samples/monitoring/README.md), run as the projects `monitoring-prometheus`, `monitoring-alertmanager` and `monitoring-grafana`. You don't list them in `projects`: [the common role derives them](../common/vars/main.yml#L129 "§doc mon.projects") on the monitoring server, and the projects role runs them like any other, with the same isolation, updates, backups and checks. This role adds what only it knows: the scrape targets from the exporters' records, Prometheus' and Alertmanager's configuration, and the alert bridge. Their names, and the alert bridge's port, are [kept for it](../projects/tasks/validate.yml#L133 "§doc projects.reserved").
 
 ### One host or several
 
@@ -64,7 +64,7 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 | Web interfaces reached by another local account, or alerts silenced | `127.0.0.1` only, guarded per account by the firewall, and [a password on every request](tasks/password.yml#L15 "§doc mon.secrets") |
 | A compromised service moving sideways or exfiltrating | links to the other two only; no egress and no DNS but Prometheus' to the exporters |
 | A broken configuration silently stopping alerting | [every file checked before it is used](tasks/render.yml#L13 "§doc mon.validated"); [rules that watch the stack itself](templates/rules/stack.yml.j2#L16 "§doc mon.rules-stack") |
-| A fake or flooding alert source | [the bridge listens for Alertmanager only](templates/monitoring-alert-bridge.socket.j2#L27 "§doc mon.bridge-socket"), [with a token, in a sandbox](templates/monitoring-alert-bridge@.service.j2#L18 "§doc mon.bridge-sandbox"), [and a firewall guard](../projects/tasks/firewall.yml#L74 "§doc projects.host-service-guards") |
+| A fake or flooding alert source | [the bridge listens for Alertmanager only](templates/monitoring-alert-bridge.socket.j2#L27 "§doc mon.bridge-socket"), [with a token, in a sandbox](templates/monitoring-alert-bridge@.service.j2#L18 "§doc mon.bridge-sandbox"), [and a firewall guard](../projects/tasks/firewall.yml#L76 "§doc projects.host-service-guards") |
 | Alert mail sent anywhere else | [every alert to the bridge](templates/alertmanager.yml.j2#L22 "§doc mon.routing"), which [raises it with host-alert](tasks/bridge.yml#L36 "§doc mon.bridge") |
 | A Grafana admin password that no longer matches the vault | [set back to the vault's on every run](tasks/grafana_admin.yml#L17 "§doc mon.grafana-admin") |
 | Metrics and the shared password crossing the internet between monitoring hosts | [services on different hosts linked over the VPN only](tasks/validate.yml#L71 "§doc mon.placement-check") |
@@ -151,7 +151,7 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 >
 > The exporter is a host service for one project: Prometheus asks for `host-loopback`, its engine's network helper connects to `127.0.0.1` as the project's account, and the firewall's owner guard refuses every other account but root. In the VPN modes the monitoring server's exporter also listens on `127.0.0.1` for this. In TLS mode the certificate is checked for the host's recorded address.
 >
-> **In the code:** [the exporter side](../monitoring_exporter/tasks/transport.yml#L189 "§doc mexp.loopback"), [the guard](../projects/tasks/firewall.yml#L74 "§doc projects.host-service-guards").
+> **In the code:** [the exporter side](../monitoring_exporter/tasks/transport.yml#L189 "§doc mexp.loopback"), [the guard](../projects/tasks/firewall.yml#L76 "§doc projects.host-service-guards").
 
 </details>
 

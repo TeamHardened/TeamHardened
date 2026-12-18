@@ -5,6 +5,8 @@
 # Simulates an operator who removes a port from firewall_public_ports, plus two
 # rules the prune step must leave alone:
 #   8443/tcp — opened by converge, now gone from firewall_public_ports → deleted
+#   41000:41010/tcp — a range, gone the same way                      → deleted
+#   40000:40100/udp — a range still listed                            → kept
 #   2222/tcp — added by hand, no [managed] marker               → kept
 #   9999/tcp — carries [managed] and is recorded by "another role" in a
 #              <role>_ufw_managed_rules fact, as tailscale/docker/gui do → kept
@@ -22,9 +24,11 @@
     container_platform: docker_root
     server_hostname: molecule-test
     server_timezone: UTC
-    # 8443 is gone from the list (converge.yml opened it).
+    # 8443 and the range 41000:41010 are gone from the list (converge.yml
+    # opened them); the range 40000:40100 stays.
     firewall_public_ports:
       - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
+      - { port: "40000:40100", proto: udp, comment: "test: a range (RTP)" }
     firewall_blocked_ports: []
     firewall_egress_enabled: false
     tailscale_enabled: false
@@ -56,13 +60,14 @@
         name: firewall
         tasks_from: prune
 
-    - name: Assert the prune step selected only the removed port
+    - name: Assert the prune step selected only the removed port and range
       ansible.builtin.assert:
         that:
-          - firewall_prune_stale_rules | map(attribute='spec') | list == ['allow 8443/tcp']
+          - firewall_prune_stale_rules | map(attribute='spec') | sort == ['allow 41000:41010/tcp', 'allow 8443/tcp']
         fail_msg: >-
           The prune step chose {{ firewall_prune_stale_rules }} for deletion;
-          expected only the 8443/tcp rule removed from firewall_public_ports.
+          expected only the 8443/tcp rule and the 41000:41010/tcp range removed
+          from firewall_public_ports.
 
     - name: Prune again (must find nothing)
       ansible.builtin.include_role:
