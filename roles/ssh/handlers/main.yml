@@ -37,3 +37,19 @@
     name: "{{ ssh_sshd_service }}"
     state: restarted
   listen: Restart sshd
+
+# After either of the two above (handlers run in the order they are written
+# here): record that sshd now runs what is on disk. The role's check at the
+# start of each run ("Check that sshd runs the configuration on disk")
+# compares the files with this time, so a run that wrote them but failed
+# before its handlers ran is caught by the next one.
+- name: Record that sshd applied its configuration
+  ansible.builtin.file:
+    path: "{{ ssh_applied_marker }}"
+    state: touch
+    owner: root
+    group: root
+    mode: "0600"
+  listen:
+    - Reload sshd
+    - Restart sshd

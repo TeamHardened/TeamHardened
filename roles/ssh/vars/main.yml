@@ -65,6 +65,23 @@ ssh_sshd_weakening_keys:
     ⚠️ the pre-login warning changes (none: no warning); in some
     jurisdictions it is part of prosecuting unauthorized access.
 
+# When sshd last applied its configuration: the handlers and
+# totp-enroll-sync touch this file after each reload or restart. A reload
+# (SIGHUP) keeps sshd's process and start time, so the start time alone
+# cannot tell; /run is emptied at boot, when sshd starts afresh anyway.
+ssh_applied_marker: /run/teamhardened-sshd-applied
+
+# The files sshd reads only when it starts or reloads: a change to any of
+# them after the marker (or after sshd started) is not in effect yet.
+ssh_applied_watch:
+  - "{{ ssh_sshd_config_path }}"
+  - "{{ ssh_sshd_config_dir }}"
+  - /etc/ssh/sshd_totp_pending.conf
+  - "{{ ssh_pam_sshd_path }}"
+  - /etc/ssh/ssh_host_ed25519_key
+  - /etc/ssh/ssh_host_ecdsa_key
+  - /etc/ssh/ssh_host_rsa_key
+
 # The values written to sshd_config: the playbook's defaults with the
 # deployment's sshd_config over them.
 ssh_sshd_config_effective: "{{ sshd_config_defaults | combine(sshd_config | default({})) }}"

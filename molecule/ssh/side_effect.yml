@@ -1,0 +1,94 @@
+---
+# =============================================================================
+# molecule/ssh/side_effect.yml — a run that wrote sshd_config but never
+# applied it
+#
+# A field report: the first run wrote the hardened sshd_config, then failed
+# in a later role, so its handlers never ran and sshd kept the installer's
+# settings (passwords, no TOTP). The next run found the file already as
+# templated, notified nothing, and reported success. This plays it out:
+#   1. sshd runs a permissive configuration (passwords on), as the
+#      installer's did;
+#   2. the hardened file goes back in place with no reload, as the failed
+#      run left it, and sshd, asked from the host itself, offers password;
+#   3. the role runs again (converge.yml): it must notice the file is newer
+#      than what sshd applied, restart sshd, and its own check must find
+#      publickey alone;
+#   4. checked here again, from outside the role.
+# =============================================================================
+
+- name: Side effect — sshd running older settings than its file
+  hosts: all
+  become: true
+  tasks:
+    - name: Keep the hardened sshd_config aside
+      ansible.builtin.copy:
+        src: /etc/ssh/sshd_config
+        dest: /root/sshd_config.hardened
+        remote_src: true
+        mode: "0600"
+
+    - name: Write a permissive sshd_config, as an installer leaves it
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config
+        mode: "0600"
+        content: |
+          Port 22
+          PasswordAuthentication yes
+          KbdInteractiveAuthentication no
+          UsePAM yes
+          Subsystem sftp internal-sftp
+
+    - name: Restart sshd with it
+      ansible.builtin.systemd:
+        name: "{{ 'sshd' if ansible_facts.os_family == 'RedHat' else 'ssh' }}"
+        state: restarted
+
+    # A second later, so the file is unmistakably newer than sshd's start.
+    - name: Put the hardened file back without reloading sshd (what the failed run left)
+      ansible.builtin.shell: |
+        sleep 1
+        cp /root/sshd_config.hardened /etc/ssh/sshd_config
+      changed_when: true
+
+    - name: Ask sshd which login methods it offers
+      ansible.builtin.command: >-
+        ssh -F /dev/null -o PreferredAuthentications=none -o BatchMode=yes
+        -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+        -o LogLevel=ERROR -p 22 -l testadmin 127.0.0.1 true
+      register: _before
+      changed_when: false
+      failed_when: false
+
+    - name: Assert sshd still offers passwords, as the deployment's hosts did
+      ansible.builtin.assert:
+        that: _before.stderr is search('Permission denied [(][^)]*password')
+        fail_msg: "The test's starting point is wrong: {{ _before.stderr }}"
+        quiet: true
+
+- name: Run the role again
+  ansible.builtin.import_playbook: converge.yml
+
+- name: Side effect — check sshd now runs the hardened settings
+  hosts: all
+  become: true
+  tasks:
+    - name: Ask sshd which login methods it offers
+      ansible.builtin.command: >-
+        ssh -F /dev/null -o PreferredAuthentications=none -o BatchMode=yes
+        -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+        -o LogLevel=ERROR -p 22 -l testadmin 127.0.0.1 true
+      register: _after
+      changed_when: false
+      failed_when: false
+
+    - name: Assert sshd offers a key first and never a password
+      ansible.builtin.assert:
+        that: _after.stderr is search('Permission denied [(]publickey[)]')
+        fail_msg: "sshd was not restarted with the hardened settings: {{ _after.stderr }}"
+        quiet: true
+
+    - name: Remove the copy
+      ansible.builtin.file:
+        path: /root/sshd_config.hardened
+        state: absent

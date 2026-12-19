@@ -284,6 +284,9 @@ if install_if_changed "$block" "$SSHD_INCLUDE" 0644; then
   fi
   if systemctl is-active --quiet "$SSHD_SERVICE"; then
     systemctl reload "$SSHD_SERVICE"
+    # The ssh role compares sshd's files with this time on each run, and
+    # restarts sshd when one is newer (roles/ssh/tasks/main.yml).
+    touch {{ ssh_applied_marker }}
   fi
 fi
 

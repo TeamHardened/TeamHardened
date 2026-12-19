@@ -17,6 +17,10 @@
 #   9. Keeps a TOTP enrollment window for each admin without a secret, and
 #      deploys setup-totp.sh and totp-enroll (before steps 6 and 7, whose
 #      files read the windows)
+#  10. Applies the changes before the role ends (a later role's failure
+#      cannot hold them back) and checks what sshd offers; and, before
+#      writing anything, restarts sshd if it runs older settings than its
+#      files (a run that failed before applying them)
 #
 # Every measure below defaults to the hardened posture (defaults/main.yml).
 # sshd's own settings are changed through sshd_config, in sshd's keywords,
@@ -124,6 +128,43 @@
   ansible.builtin.package:
     name: "{{ ssh_package }}"
     state: present
+
+# §doc ssh.applied-check — sshd runs what is on disk
+# sshd reads its configuration, its PAM stack and its host keys when it
+# starts or reloads, never in between. A run that wrote them and then failed
+# in a later role ended before its handlers ran: sshd kept the old settings
+# (the installer's: passwords, no TOTP) while every later run found the
+# files already as templated and notified nothing. So before anything is
+# written, compare each file with the last time sshd applied its settings
+# (the marker the handlers touch, or sshd's start, whichever is later), and
+# restart sshd when one is newer. Read-only, so it also runs in check mode.
+- name: Check that sshd runs the configuration on disk
+  ansible.builtin.shell: |
+    set -o pipefail
+    started=$(systemctl show --timestamp=unix -p ExecMainStartTimestamp --value {{ ssh_sshd_service }} | tr -d '@')
+    [ -n "$started" ] || exit 0  # not running: the start below applies the files
+    # The marker when it is later than the start of sshd (find -newer
+    # compares to the nanosecond), else that start itself.
+    if [ -e {{ ssh_applied_marker }} ] && [ "$(stat -c %Y {{ ssh_applied_marker }})" -ge "$started" ]; then
+      since=(-newer {{ ssh_applied_marker }})
+    else
+      since=(-newermt "@$started")
+    fi
+    find {{ ssh_applied_watch | map('quote') | join(' ') }} -maxdepth 1 -type f "${since[@]}" 2>/dev/null || true
+  args:
+    executable: /bin/bash
+  register: _ssh_stale
+  changed_when: _ssh_stale.stdout | length > 0
+  check_mode: false
+  notify: Restart sshd
+
+- name: Say which files sshd had not applied
+  ansible.builtin.debug:
+    msg: >-
+      sshd was still running settings older than {{ _ssh_stale.stdout_lines | join(', ') }}
+      (an earlier run probably failed before restarting it); it is restarted
+      at the end of this role.
+  when: _ssh_stale is changed
 
 # The Google Authenticator PAM module provides pam_google_authenticator.so,
 # which is referenced in the PAM config deployed by this role. On SUSE the
@@ -638,3 +679,66 @@
     name: "{{ ssh_sshd_service }}"
     state: started
     enabled: true
+
+# §doc ssh.apply-now — Applied before the role ends, then checked
+# Handlers normally wait for the end of the play, and a host that fails in
+# any later role loses them: sshd would keep its old settings. Apply them
+# here instead (this also runs the earlier roles' waiting handlers), so
+# whatever happens later, the host's sshd is the hardened one. The run's
+# own connection survives: a reload or restart keeps open sessions.
+- name: Apply the new sshd settings now
+  ansible.builtin.meta: flush_handlers
+
+# And check what sshd actually offers, not what its file says: asked to log
+# in with no credentials, sshd lists the methods it accepts first. With this
+# role's settings that is publickey alone (TOTP comes after the key, and
+# passwords never); the installer's sshd also lists password, and
+# keyboard-interactive. Asked from the host itself (127.0.0.1, which
+# fail2ban ignores), so it never counts toward a ban. No key is sent, and
+# the host key is not checked: nothing is trusted to this connection.
+- name: Ask sshd which login methods it offers
+  ansible.builtin.command:
+    argv:
+      - ssh
+      - -F
+      - /dev/null
+      - -o
+      - PreferredAuthentications=none
+      - -o
+      - BatchMode=yes
+      - -o
+      - StrictHostKeyChecking=no
+      - -o
+      - UserKnownHostsFile=/dev/null
+      - -o
+      - GlobalKnownHostsFile=/dev/null
+      - -o
+      - LogLevel=ERROR
+      - -p
+      - "{{ ssh_port }}"
+      - -l
+      - "{{ ansible_facts.user_id | default('root') }}"
+      - 127.0.0.1
+      - "true"
+  register: _ssh_offered
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Check that sshd asks for a key first, and never offers passwords
+  ansible.builtin.assert:
+    that: _ssh_methods == ['publickey']
+    fail_msg: >-
+      sshd on this host offers {{ _ssh_methods | join(', ') if _ssh_methods else 'no login methods we could read' }}
+      ({{ _ssh_offered.stderr | trim }}), where the hardened settings offer
+      publickey alone. sshd is not running the configuration this role wrote
+      ({{ ssh_sshd_config_path }}). Look at
+      `sudo systemctl status {{ ssh_sshd_service }}` and `sudo sshd -t`; from
+      a session you keep open, `sudo systemctl restart {{ ssh_sshd_service }}`,
+      then log in again from a new terminal before closing it.
+    quiet: true
+  vars:
+    _ssh_methods: >-
+      {{ (_ssh_offered.stderr | regex_findall('Permission denied [(]([^)]*)[)]') | first | default('')).split(',')
+         | reject('equalto', '') | list }}
+  when: not ansible_check_mode
