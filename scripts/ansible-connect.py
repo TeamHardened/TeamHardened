@@ -26,9 +26,11 @@
 #
 #   --persist 60m   how long an idle master stays open (default 60m; a run
 #                   can leave one host idle while others work for a while)
-#   --ask-vault-pass, --vault-password-file  for the deployment's encrypted
-#                   vault, which Ansible decrypts when it reads the
-#                   inventory; without either, the script asks when needed
+#   --ask-vault-pass, --vault-password-file  only if a connection setting
+#                   reads a vaulted value: the script reads the inventory
+#                   without files encrypted whole (the deployment's
+#                   secrets.yml), and asks for the password only if a
+#                   setting turns out to need it
 #   --status        show which hosts have an open master
 #
 #   It connects to each host exactly as Ansible would: ansible_host,
@@ -85,24 +87,38 @@ def resolve(inventory, limit, password_args):
     # become password ansible.cfg asks for on real runs.
     env = dict(os.environ, ANSIBLE_LOAD_CALLBACK_PLUGINS='1', ANSIBLE_STDOUT_CALLBACK='json',
                ANSIBLE_BECOME_ASK_PASS='False')
-    out = run_ansible(cmd + password_args, env, '--ask-vault-pass' in password_args)
-    # An encrypted vault (the deployment's secrets.yml, once the first run
-    # has created it) is decrypted when Ansible reads the inventory, even
-    # for this lookup: ask for its password, as ansible-playbook would.
-    if 'no vault secrets found' in out.stderr and not password_args:
-        print('ansible-connect: the inventory has an encrypted vault; Ansible asks for its password', file=sys.stderr)
-        out = run_ansible(cmd + ['--ask-vault-pass'], env, True)
+    if not password_args:
+        # First without the vault: the connection settings are never secret,
+        # so read group_vars and host_vars with Ansible's own loader minus the
+        # files encrypted whole (scripts/vars_plugins/), and no password is
+        # asked for, here or by --close.
+        found = parse(run_ansible(cmd, dict(env, ANSIBLE_VARS_PLUGINS=os.path.join(REPO, 'scripts', 'vars_plugins'),
+                                            ANSIBLE_VARS_ENABLED='group_vars_without_vault'), False))
+        if isinstance(found, dict):
+            return found
+        # A connection setting that reads a vaulted value (a password in
+        # ansible_ssh_common_args, say) needs the vault after all.
+        print('ansible-connect: a connection setting reads the vault; Ansible asks for its password', file=sys.stderr)
+        password_args = ['--ask-vault-pass']
+    found = parse(run_ansible(cmd + password_args, env, '--ask-vault-pass' in password_args))
+    if not isinstance(found, dict):
+        sys.exit(f'ansible-connect: {found}')
+    return found
+
+
+def parse(out):
+    """Each host's connection settings, or the reason they could not be read."""
     # Other callbacks enabled in ansible.cfg (task timers) may print around
     # the JSON document: read the first one.
     text = out.stdout[out.stdout.find('{'):] if '{' in out.stdout else ''
     try:
         hosts = json.JSONDecoder().raw_decode(text)[0]['plays'][0]['tasks'][0]['hosts']
     except (ValueError, KeyError, IndexError):
-        sys.exit(f'ansible-connect: could not read the inventory:\n{out.stderr or out.stdout}')
+        return f'could not read the inventory:\n{out.stderr or out.stdout}'
     found = {}
     for name, result in sorted(hosts.items()):
-        if 'msg' not in result:
-            sys.exit(f'ansible-connect: {name}: {result}')
+        if result.get('failed') or result.get('unreachable') or 'msg' not in result:
+            return f'{name}: {result.get("msg") or result}'
         found[name] = json.loads(result['msg'])
     return found
 
