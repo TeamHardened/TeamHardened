@@ -125,7 +125,7 @@ auth    required    pam_deny.so
 # account stack (common-account, password-auth) also answers "new password
 # required" for a password past its maximum age (password_max_age_days),
 # and sshd then asks for the change during the login itself: after key and
-# TOTP code, within LoginGraceTime ({{ ssh_sshd_config_effective.LoginGraceTime | default(30) }} seconds),
+# TOTP code, within LoginGraceTime ({{ ssh_sshd_config_effective.LoginGraceTime | default(60) }} seconds),
 # which is too short to choose a new password and store it in a password
 # manager, and which Ansible (no terminal) cannot answer at all. Here that
 # one answer is ignored: an SSH login never uses the password, and the

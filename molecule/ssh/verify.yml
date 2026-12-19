@@ -1247,7 +1247,7 @@
 
     # passwd needs a terminal: ssh -tt on a pseudo-terminal, the code from
     # the askpass helper. The pause before the current password is longer
-    # than LoginGraceTime (30 s): the renewal runs after the login.
+    # than LoginGraceTime (60 s): the renewal runs after the login.
     - name: Install an SSH renewal driver
       ansible.builtin.copy:
         dest: /root/molecule_ssh_renew.py
@@ -1264,10 +1264,10 @@
                                  "-o", "LogLevel=ERROR", "testadmin@127.0.0.1"],
                          dict(os.environ, SSH_ASKPASS="/root/molecule_totp_askpass",
                               SSH_ASKPASS_REQUIRE="force", DISPLAY=":0"))
-          answers = [("current password:", b"quiet lantern orbit 7\n", 35),
+          answers = [("current password:", b"quiet lantern orbit 7\n", 65),
                      ("new password:", b"brighter harbour signal 58\n", 0),
                      ("retype new password:", b"brighter harbour signal 58\n", 0)]
-          out, end = b"", time.time() + 150
+          out, end = b"", time.time() + 180
           while time.time() < end:
               r, _, _ = select.select([fd], [], [], 1)
               if not r:

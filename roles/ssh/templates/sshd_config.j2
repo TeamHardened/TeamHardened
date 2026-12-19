@@ -181,9 +181,15 @@ UsePAM yes
 # use (terminal multiplexers, port forwards) without being infinite.
 {{ line('MaxSessions') }}
 
-# Time (seconds) to complete authentication before sshd closes the connection.
-# 30 seconds is enough for a human with a TOTP code ready but short enough to
-# limit the resource impact of half-open connections from scanners.
+# Time (seconds) to complete authentication before sshd closes the connection,
+# counted from when the connection opens. 60 seconds: an admin may first
+# confirm a host key, then find this host's entry in an authenticator or
+# password manager, unlock it, and wait for a fresh code; 30 was often too
+# short, and the timeout comes AFTER the code was accepted, so the client
+# shows only "Connection closed" and the used code is refused on a quick
+# retry ("Invalid verification code"). Still half OpenSSH's 120: a
+# half-open connection holds a slot at most a minute, and MaxStartups below
+# and OpenSSH's own PerSourcePenalties limit floods of them.
 {{ line('LoginGraceTime') }}
 
 # Rate-limit unauthenticated connections. "10:30:60" means:

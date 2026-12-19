@@ -97,7 +97,7 @@ sshd_config_defaults:
   MaxAuthTries: 3 # ⚠️ per connection; every key an agent offers counts
   MaxStartups: "10:30:60" # ⚠️ unauthenticated connections: start dropping at 10, all at 60
   MaxSessions: 10
-  LoginGraceTime: 30 # seconds to finish logging in
+  LoginGraceTime: 60 # seconds to finish logging in: a key, then a code from a phone
   # --- Forwarding ---
   AllowTcpForwarding: true # SSH tunnels to admin tools on loopback
   GatewayPorts: false # ⚠️ forwarded ports stay on loopback

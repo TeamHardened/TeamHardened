@@ -112,7 +112,7 @@ security_scanning_devsec_waivers_project:
   sshd-14: >-
     The host keys are Ed25519 and ECDSA; RSA only with
     ssh_rsa_host_key_enabled (ssh role).
-  sshd-18: "30 seconds, written as 30; the baseline compares the text with 30s."
+  sshd-18: "60 seconds, not 30: a key, then a code from a phone, often took longer, and sshd then closed the login after accepting the code."
   sshd-29: >-
     The TOTP code is asked through keyboard-interactive authentication,
     which this setting enables (ssh role); a key is still required first.

@@ -102,7 +102,7 @@ Most waivers fall in four groups:
 | ssh-22 | The SSH client follows the system crypto policy | It uses sshd's algorithms instead (ssh role): post-quantum key exchange first and encrypt-then-MAC only, which the baseline's fixed lists predate. |
 | sshd-08 | `AddressFamily` written | sshd's default, any address family, is what the playbook wants. |
 | sshd-14 | An RSA host key | The host keys are Ed25519 and ECDSA; RSA only with `ssh_rsa_host_key_enabled`. |
-| sshd-18 | `LoginGraceTime 30s` | 30 seconds, written as `30`; the check compares the text. |
+| sshd-18 | `LoginGraceTime 30s` | 60 seconds: a login with a key and then a code from a phone often took longer than 30, and sshd closed the connection after the code was accepted, which looked like a wrong code. |
 | sshd-29 | Challenge-response authentication off | The TOTP code is asked through keyboard-interactive authentication, which this setting enables; a key is still required first. |
 | sshd-30, 31, 32, 33, 34, 43 | Kerberos and GSSAPI settings, `X11UseLocalhost`, written out | sshd's default is the value the check wants, and the playbook's `sshd_config` reads no drop-in that could change it (Rocky's own `50-redhat.conf`, which turns GSSAPI on, is not read). |
 | sshd-37 | At most 3 keepalives | 6 keepalives 300 seconds apart: a connection that stops answering ends after 30 minutes, not 15. |
