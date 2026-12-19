@@ -143,6 +143,8 @@ A deployment is one directory, `inventories/production/` unless you name another
 | `group_vars/all/prompted.yml` | The first run's answers (host name, admin accounts and SSH keys, the alert email and its relay), written by the playbook |
 | `group_vars/all/secrets.yml` | Encrypted secrets: the SMTP password, API tokens, VPN keys (the first run creates it) |
 
+Ansible reads every other file in the directory as inventory too, except names starting with `.` and the kinds `ansible.cfg` [tells it to skip](ansible.cfg#L3) (notes, scripts, keys, JSON): keep anything else of yours in a folder whose name starts with `.`.
+
 Every setting, its default and why it is set that way are in the roles: each role's `defaults/main.yml`, and for settings several roles share, [roles/common/defaults/main/](roles/common/defaults/main/). A value in your `settings.yml` wins over all of them.
 
 
