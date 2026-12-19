@@ -12,6 +12,10 @@ Every run of the playbook checks the server against these figures and warns when
 | **RAM** | 3 GB; 2 GB with no website, 1 GB also with `clamav_enabled: false` | 4 GB, plus what your other projects need |
 | **Disk** | 15 GB; 10 GB with no website | 20 GB, plus your projects' images and data |
 
+**To install,** give the server more memory than it needs to run: at least 2 GB, and 4 GB is safe. Lower it afterwards if you like. Ubuntu Server's installer finished without an error at 1.5 GB, but each server then failed at its first boot ("Unable to mount root fs"). The installer was probably short of memory as it wrote the start-up image (initramfs). The golden image builds ([packer/](packer/README.md)) install with 2 GB, and 4 GB on Hyper-V.
+
+**Disk, installed by hand:** with the default `storage_layout: volumes`, leave at least 19 GB of the disk unallocated in the installer ([Installing by hand](roles/base/README.md#separate-volumes-for-what-can-fill-the-disk)).
+
 These cover the defaults: rootless Podman, the security tools that are on out of the box (AIDE, rkhunter, chkrootkit, Lynis, Logwatch, ClamAV, fail2ban, Samhain, auditd, syslog-ng, Postfix), and the WordPress sample the profiles start with, with its WAF (~0.6–0.7 GB of memory, ~4–6 GB of images, estimates from the WAF's figures below). Add [what each project costs](#what-each-project-costs) and the [optional features](#options-that-significantly-increase-requirements) you turn on.
 
 **Operating system:** one of the [supported releases](README.md#requirements)
