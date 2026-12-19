@@ -563,6 +563,73 @@ projects_start_timeout_effective_minutes: >-
     {{ [[60, est | round(0, 'ceil') | int] | max, 720] | min }}
   {%- endif -%}
 
+# §doc common.required-secrets — The secrets each enabled feature needs
+# The playbook's opening checks (playbook.yml, "Check that the vault has the
+# secrets this host needs") stop a run before it changes anything when a
+# feature this host has turned on needs a vault_ secret that is not there.
+# Without it the run changed every host for minutes, then stopped in the
+# feature's role with "'vault_…' is undefined", a message hidden by no_log.
+# One entry per feature: needed (this host uses it), vars (the secrets),
+# what (what to put in them) and until (the way out until you have them).
+# Where to get each value: vault/secrets.yml.example. A secret needed only
+# for a while (Tailscale's auth key, until the host has joined) is checked
+# by its role, and project secrets by roles/projects/tasks/secret_vars.yml.
+required_secrets:
+  - feature: alert emails ({{ mail_relay_provider }})
+    needed: true
+    vars: >-
+      {{ ['vault_protonmail_email', 'vault_protonmail_bridge_password'] if mail_relay_provider == 'protonmail'
+         else ['vault_mail_relay_smtp_user', 'vault_mail_relay_smtp_password'] }}
+    what: the login your alert emails are sent with, which every host needs
+    until: "" # none: every host sends its alerts by email
+  - feature: remote syslog (syslog_remote_host)
+    needed: "{{ (logging_enabled | bool) and (syslog_remote_host | default('') | length > 0) }}"
+    vars: [vault_syslog_ca_cert]
+    what: >-
+      the certificate, in PEM form, of the CA that signed the collector's
+      certificate (or the collector's own, if it signed it itself); the name
+      on the collector's certificate must be syslog_remote_host
+    until: leave syslog_remote_host empty
+  - feature: remote syslog with client certificates (syslog_mtls_enabled)
+    needed: >-
+      {{ (logging_enabled | bool) and (syslog_remote_host | default('') | length > 0)
+         and (syslog_mtls_enabled | default(false) | bool) }}
+    vars: [vault_syslog_client_cert, vault_syslog_client_key]
+    what: this host's certificate and private key, in PEM form, from the CA the collector trusts
+    until: syslog_mtls_enabled false
+  - feature: Cloudflare Tunnel (cloudflared_enabled)
+    needed: "{{ cloudflared_enabled | default(false) | bool }}"
+    vars: [vault_cloudflared_tunnel_token]
+    what: the tunnel's token, from the Cloudflare dashboard
+    until: cloudflared_enabled false
+  - feature: the Wazuh agent (wazuh_agent_enabled)
+    needed: "{{ wazuh_agent_enabled | default(false) | bool }}"
+    vars: [vault_wazuh_agent_enrollment_password]
+    what: the Wazuh manager's enrollment password
+    until: wazuh_agent_enabled false
+  - feature: CrowdSec console enrollment (crowdsec_enroll_enabled)
+    needed: "{{ (crowdsec_enabled | default(false) | bool) and (crowdsec_enroll_enabled | default(false) | bool) }}"
+    vars: [vault_crowdsec_enroll_key]
+    what: the enrollment key from app.crowdsec.net
+    until: crowdsec_enroll_enabled false
+  - feature: the GRUB password (grub_password_enabled)
+    needed: "{{ grub_password_enabled | default(false) | bool }}"
+    vars: [vault_grub_password_hash]
+    what: the hash grub-mkpasswd-pbkdf2 prints (grub.pbkdf2.sha512.…)
+    until: grub_password_enabled false
+  - feature: backups (backup_enabled)
+    needed: "{{ backup_enabled | default(false) | bool }}"
+    vars: [vault_backup_restic_password]
+    what: the passphrase that encrypts the backups, the only key to them (keep a copy outside the server)
+    until: backup_enabled false
+  - feature: remote desktop (gui_remote_access xrdp, Rocky and AlmaLinux)
+    needed: >-
+      {{ (gui_enabled | default(false) | bool) and gui_remote_access | default('none') == 'xrdp'
+         and ansible_facts.os_family == 'RedHat' }}
+    vars: [vault_gui_rdp_username, vault_gui_rdp_password]
+    what: the name and password GNOME's remote login asks for before any desktop is shown
+    until: gui_remote_access none
+
 # §doc samples.pinned — The sample releases this playbook was tested with
 # Each sample's repository release that samples/<name> (a git submodule)
 # is pinned to; ci/check-samples.py checks the two agree. The monitoring

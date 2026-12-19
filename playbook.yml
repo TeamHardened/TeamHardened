@@ -1737,28 +1737,44 @@
           run_once: true
           when: not _vault_file.stat.exists
 
+        # §doc playbook.required-secrets — Every secret checked before anything changes
         # A secrets.yml made by hand (as for launch.yml, which needs only the
-        # platform's token) skips the prompts above, so it may lack the SMTP
-        # login. Without this check the run would change the host for minutes
-        # and stop at the mail_relay role.
-        - name: Check that the vault has the SMTP login
+        # platform's token) skips the prompts above, which ask only for the
+        # SMTP login anyway; and a feature turned on later needs its own
+        # secret. Without this check the run would change the hosts for
+        # minutes and stop in that feature's role. The list, with what each
+        # secret is: required_secrets (roles/common/vars/main.yml).
+        - name: Check that the vault has the secrets this host needs
           ansible.builtin.assert:
             that: _missing | length == 0
-            fail_msg: >-
-              {{ inventory_dir }}/group_vars/all/secrets.yml has no
-              {{ _missing | join(' or ') }}: the login your alert emails are
-              sent with ({{ mail_relay_provider }}), which every host needs.
-              Add {{ 'it' if _missing | length == 1 else 'them' }} with
+            fail_msg: |-
+              {{ inventory_dir }}/group_vars/all/secrets.yml lacks secrets this host's settings need. Nothing has been changed yet.
+              {% for m in _missing %}
+
+              - {{ m.vars | join(' and ') }}, for {{ m.feature }}:
+                {{ m.what }}.
+              {% if m.until %}
+                Or, until you have {{ 'it' if m.vars | length == 1 else 'them' }}: {{ m.until }}.
+              {% endif %}
+              {% endfor %}
+
+              Add {{ 'it' if _missing | map(attribute='vars') | flatten | length == 1 else 'them' }} with
               ansible-vault edit {{ inventory_dir }}/group_vars/all/secrets.yml
-              (the names and where to get the values: vault/secrets.yml.example),
-              then run this again.
+              (the names and where to get the values: vault/secrets.yml.example), then run this again.
             quiet: true
           vars:
+            # Which vault_ variables exist, read without Ansible's internal
+            # vars dictionary (deprecated, gone in ansible-core 2.24).
+            _have: "{{ query('ansible.builtin.varnames', '^vault_') }}"
             _missing: >-
-              {{ (['vault_protonmail_email', 'vault_protonmail_bridge_password'] if mail_relay_provider == 'protonmail'
-                  else ['vault_mail_relay_smtp_user', 'vault_mail_relay_smtp_password'])
-                 | reject('in', vars) | list }}
-          when: _vault_file.stat.exists
+              {%- set out = [] -%}
+              {%- for r in required_secrets if r.needed | bool -%}
+                {%- set lacking = r.vars | reject('in', _have) | list -%}
+                {%- if lacking -%}
+                  {%- set _ = out.append(r | combine({'vars': lacking})) -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ out }}
 
         # §doc playbook.prompted — The answers, saved in the deployment
         # Write the collected answers to the deployment's prompted.yml, so
