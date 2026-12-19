@@ -62,6 +62,9 @@ RESOLVE = (
     '"unlaunched": launch_platform is defined and hostvars[inventory_hostname].ansible_host is not defined, '
     '"port": ansible_port | default(lookup("config", "port", plugin_type="connection", plugin_name="ssh")), '
     '"user": ansible_user | default(lookup("config", "remote_user", plugin_type="connection", plugin_name="ssh")), '
+    # The name the server gave itself (base role), which names the admin's
+    # entry in the authenticator app (<admin>@<name>).
+    '"server_hostname": server_hostname | default(""), '
     '"key": ansible_ssh_private_key_file | default(ansible_private_key_file'
     ' | default(lookup("config", "private_key_file", plugin_type="connection", plugin_name="ssh"))), '
     '"common": ansible_ssh_common_args | default(lookup("config", "ssh_common_args", plugin_type="connection", plugin_name="ssh")), '
@@ -131,6 +134,23 @@ def ssh_base(h):
     return cmd
 
 
+def login_name(base, h):
+    """The account ssh logs in as: ansible_user, else what ssh itself would
+    use (~/.ssh/config's User, or the local account), as ssh -G reports it."""
+    if h['user']:
+        return h['user']
+    out = subprocess.run(base + ['-G', h['host']], capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        if line.startswith('user '):
+            return line.split(' ', 1)[1]
+    return os.environ.get('USER', '?')
+
+
+def heading(text):
+    """A line that stands out before each code prompt (bold on a terminal)."""
+    return f'\033[1m{text}\033[0m' if sys.stdout.isatty() else text
+
+
 def is_open(base, h):
     return subprocess.run(base + ['-O', 'check', h['host']], capture_output=True).returncode == 0
 
@@ -161,7 +181,11 @@ def main():
             unlaunched.append(name)
             continue
         base = ssh_base(h)
-        who = f"{h['user']}@{h['host']}:{h['port'] or 22}"
+        user = login_name(base, h)
+        who = f"{user}@{h['host']}:{h['port'] or 22}"
+        # The admin's entry in the authenticator app, as setup-totp.sh named
+        # it: <admin>@<the server's host name>.
+        entry = f"{user}@{h['server_hostname'] or name}"
         if args.status:
             print(f"{name} ({who}): {'open' if is_open(base, h) else 'closed'}")
         elif args.close:
@@ -171,13 +195,20 @@ def main():
         elif is_open(base, h):
             print(f'{name}: already open')
         else:
-            print(f'{name} ({who}): log in with your SSH key and the TOTP code for this host', flush=True)
+            # ssh's own code prompt names only the address: say which host,
+            # and which entry in the app, before it.
+            print(f'\n{heading(f"━━ {name} ━━ the code from your authenticator entry {entry}")}'
+                  f'\n   (SSH key and login {who})', flush=True)
             # -f: background after authentication (after the code prompt);
             # -N: no remote command, the connection only carries Ansible's.
             rc = subprocess.run(base + ['-o', 'ControlMaster=yes', '-o', f'ControlPersist={args.persist}',
                                         '-f', '-N', h['host']]).returncode
-            print(f'{name}: open' if rc == 0 else f'{name}: FAILED (ssh exit {rc})', flush=True)
-            if rc != 0:
+            if rc == 0:
+                print(f'{name}: open', flush=True)
+            else:
+                print(f'{name}: FAILED (ssh exit {rc}). If the code was refused: was it from the entry'
+                      f' {entry}? Wait for the next code before trying again: a code is accepted once.',
+                      flush=True)
                 failed.append(name)
     if unlaunched and not failed:
         sys.exit(f"ansible-connect: {', '.join(unlaunched)} not launched; ansible-playbook will fail there")
@@ -186,6 +217,8 @@ def main():
         # usually means here, each with what to do.
         print("""
 What ssh said above usually means:
+  - "Connection closed" right after a correct code: the login took longer than the
+    server allows (60 seconds from connecting). Wait for the next code and try again.
   - The verification code was rejected: TOTP codes follow the clock, so check that
     your phone's time is right, and the server's (a server resumed from hibernation
     or a snapshot keeps its old time until it syncs; at its console:
