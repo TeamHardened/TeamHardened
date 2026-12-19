@@ -109,10 +109,13 @@
         - launch_platform is defined
         - hostvars[inventory_hostname].ansible_host is not defined
 
+    # A login refused for a known reason is explained below. (Ansible reports
+    # an unknown host key with a password as a failure, not as unreachable.)
     - name: Log in to the host
       ansible.builtin.raw: "true"
       changed_when: false
       ignore_unreachable: true
+      ignore_errors: true
       register: _login_check
 
     - name: Explain what to do when the login failed
@@ -142,7 +145,53 @@
         # The last line of Ansible's message: the reason, after the server's
         # login banner.
         _why: "{{ (_login_check.msg | default('') | trim).splitlines() | last | default('') | trim | regex_replace('\\.$', '') }}"
-      when: _login_check.unreachable | default(false)
+      when:
+        - _login_check.unreachable | default(false) or _login_check is failed
+        - "'Host Key checking is enabled' not in _login_check.msg | default('')"
+
+    # A first run with a password (-k) on a host whose key this workstation
+    # has never seen: ssh would ask whether to trust the key, but through
+    # sshpass nobody can answer, so Ansible refuses at once (host_key_checking,
+    # ansible.cfg). Trusting the key is a decision for a person, who can
+    # compare it with the one the provider's console shows.
+    - name: Explain how to trust a new host's key
+      ansible.builtin.fail:
+        msg: |-
+          {{ inventory_hostname }}: this workstation has never seen the host's SSH key,
+          and with a password (-k) Ansible cannot ask whether to trust it. Log in
+          once by hand, compare the key's fingerprint with the one your provider's
+          console (or the installer's last screen) shows, answer yes, and log out:
+
+            ssh -p {{ ansible_port | default(22) }} {{ _who }}@{{ ansible_host | default(inventory_hostname) }}
+
+          Then run this again.
+      vars:
+        _who: "{{ ansible_user | default('<the account you give with -u>') }}"
+      when: "'Host Key checking is enabled' in _login_check.msg | default('')"
+
+    # §doc playbook.sudo-rs — Classic sudo for Ansible where sudo-rs is the default
+    # Ubuntu 26.04's sudo is sudo-rs, which wraps the password prompt Ansible
+    # gives it ("[sudo: PROMPT: ] Password:"): Ansible never recognises it and
+    # every task with become waits, then fails ("Timeout waiting for privilege
+    # escalation prompt"), the moment it needs a sudo password, which is a
+    # first run as the installer's account and every run as your admin
+    # account. The users role makes classic sudo, installed beside it as
+    # /usr/bin/sudo.ws, the host's sudo (roles/users/tasks/main.yml), but only
+    # after Ansible already needed sudo: so where it exists, Ansible uses it
+    # from the start. A deployment that chose its own (ansible_become_exe)
+    # keeps it.
+    - name: Look for classic sudo beside sudo-rs
+      ansible.builtin.raw: test -x /usr/bin/sudo.ws && echo present || true
+      changed_when: false
+      register: _sudo_ws
+      when: ansible_become_exe is not defined
+
+    - name: Use classic sudo for Ansible's become
+      ansible.builtin.set_fact:
+        ansible_become_exe: /usr/bin/sudo.ws
+      when:
+        - ansible_become_exe is not defined
+        - "'present' in _sudo_ws.stdout | default('')"
 
 - name: Provision Linux host server with Docker
   hosts: all

@@ -160,6 +160,13 @@ Every setting, its default and why it is set that way are in the roles: each rol
 # yet). At the end the run prints your next steps
 ansible-playbook playbook.yml -i inventories/production -u root -k
 
+# A server you installed yourself (Ubuntu, or Debian without a root password)
+# has no root login over SSH: give the account the installer created, and its
+# password at both prompts. Log in to it once by hand first, to check and trust
+# the host's key (with a password Ansible cannot ask)
+ssh <installer-account>@<server>
+ansible-playbook playbook.yml -i inventories/production -u <installer-account> -k
+
 # Then each admin logs in once, to set up TOTP and (superusers) a sudo password
 ssh -t <your-admin-name>@<server>
 
