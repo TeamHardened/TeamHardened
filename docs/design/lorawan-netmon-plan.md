@@ -1,6 +1,6 @@
 # Plan: ChirpStack, Node-RED and TimescaleDB as sample projects
 
-**Status:** proposed (2026-12-20). D1, D2, D3 and D5 decided as recommended (section 7); D4 (the TimescaleDB edition) defaults to the recommendation. Phase 0 (section 6) settles what rootless networking allows before anything is built.
+**Status:** proposed (2026-12-20). D1, D2, D3 and D5 decided as recommended, D4 defaults to the recommendation, D6 (SNMP traps) is open (section 7). Phase 0 is done: rootless Node-RED can ping, traceroute (UDP), poll SNMP and receive traps, on Ubuntu and on Rocky with SELinux (section 6).
 
 ## 1. Why
 
@@ -87,6 +87,18 @@ Its account needs almost no egress: none for LoRaWAN itself; 443 only for an int
     - { port: 162, proto: udp, interfaces: [eth1], comment: "SNMP traps" } # redirected to 8162
 ```
 
+With traceroute, add `{port: "33434:33534", proto: udp, dest: <targets>}`. The service in the sample's Compose file:
+
+```yaml
+services:
+  node-red:
+    network_mode: pasta          # traps keep their sender's address (S3)
+    sysctls:
+      net.ipv4.ping_group_range: "1000 1000"   # ping as node-red, nothing more (S1)
+    cap_add: [NET_RAW]           # UDP traceroute only; inside its own namespace (S2)
+    cap_drop: [ALL]              # everything else
+```
+
 Each adapter's segments are reached through the host's routes. A multi-homed host already has `sysctl_rp_filter_loose_interfaces` (the base role's strict reverse-path filter drops replies that arrive on another adapter). Ingress stays per interface, as `public_ports.interfaces` does today.
 
 ## 5. The TimescaleDB sample, and Grafana
@@ -99,28 +111,32 @@ Each adapter's segments are reached through the host's routes. A multi-homed hos
   - On the same host: Node-RED links on loopback.
   - On the monitoring server: Node-RED's `connects_to` names `host: mon1`. That travels over the WireGuard or Tailscale VPN the links already require (roles/projects/README.md, "Links to another host, over the VPN"). Postgres also requires `scram-sha-256` there; TLS stays optional, since the VPN encrypts.
 - **Passwords across hosts:** generated secrets live on one host only, so a client on another host can't know them. A writer's or reader's password then comes from the vault on both sides (`{name: db_password, var: vault_timescaledb_nodered_password}`).
-- **Backups:** a consistent dump before the backup role copies the volume. Phase 0 checks what the backup role does for a project's database today.
+- **Backups:** the backup role copies files as they are (S6), so a dump service writes `pg_dump` output to a volume on a schedule ahead of the backup, and the README says to time them together.
 
 **Grafana** (monitoring_server role, playbook change P2): its data sources are fixed today (Prometheus, Alertmanager). A new setting lists extra PostgreSQL sources, `monitoring_grafana_postgres_sources: [{name, project, port, database, user, password_var}]`. The role then adds a link from the Grafana project to that project and provisions the source read-only, with `timescaledb: true`, and the password read from Grafana's secrets with `$__file{}`, like the two it has.
 
 ## 6. Phases
 
-**Phase 0: lab spikes, on one Ubuntu VM** (then Rocky, for the SELinux side), before any design is fixed:
+**Phase 0: lab spikes**, done 2026-12-20 on Ubuntu, then Rocky for the SELinux side:
 
-| # | Question | Why it matters |
+| # | Question | Result (2026-12-20) |
 |---|---|---|
-| S1 | Does `ping` in a rootless container reach the LAN through pasta? That needs `sysctls: net.ipv4.ping_group_range` in Compose for the container's user, the host's `ping_group_range` covering the account's GID on each family, and an ICMP allowance in the account's egress chain. | The minimum requirement |
-| S2 | Does traceroute work through pasta, in UDP or ICMP mode? pasta's documentation does not say whether it returns TTL-exceeded errors or keeps the container's TTL. | If not: traceroute is left out, or runs in a small host-side helper (a decision then) |
-| S3 | Does a container reach segments on a second adapter, and does an SNMP trap redirected from 162 reach it with its source address? | Multi-adapter monitoring and traps |
-| S4 | node-red-node-snmp: SNMPv3 authPriv, and trap receiving? | Whether the minimum needs BRDC or another SNMP node |
-| S5 | ChirpStack's image: a shell for the entrypoint, the default login, and Postgres versions it supports | Section 3's secrets and claim |
-| S6 | The backup role and a project's Postgres volume | Section 5 |
+| S1 | Does `ping` in a rootless container reach the LAN through pasta? | **Yes**, on Podman's own mode (`pasta`) and on a Compose bridge network, once the container's `net.ipv4.ping_group_range` names the user's group (`"1000 1000"` for Node-RED). The default (`0 0`) refuses UID 1000, and a range wider than the container's mapped groups (`0 2147483647`) is refused by the kernel. pasta then pings from the host's ping socket as the account, which the host's default range (`0 2147483647` on Ubuntu 26.04 and Rocky 10) already allows. A per-account chain with `-p icmp --icmp-type echo-request -d <dest> -j ACCEPT` before the REJECT let exactly the listed destinations through; the others were logged and refused. |
+| S2 | Does traceroute work through pasta? | **UDP mode, with `cap_add: [NET_RAW]`:** every hop, on both network modes; the replies come back as related traffic with no rule of their own. The egress entry is udp `33434:33534` to the destinations. **ICMP mode (`-I`) does not** (pasta answers it from a ping socket: one hop, the target), and neither does unprivileged `tracepath` (no hops). `NET_RAW` in a rootless container holds only in the container's own network namespace: what leaves goes through pasta's ordinary sockets as the account, so it cannot put forged packets on the LAN. |
+| S3 | A segment on a second adapter, and SNMP traps through the low-port redirect | **Yes.** A segment behind another host interface (a veth pair into a namespace with `snmpd`) answered pings and SNMP gets through the host's routes; a port not allowed stayed blocked. A trap to the host's 162, redirected to 8162, arrived on both modes, **but only `network_mode: pasta` keeps the sender's address**; a bridge network shows an internal one. SNMPv2c traps carry no agent address of their own, so the receiving service uses `network_mode: pasta`, as the honeypot's Podman file already does (links still work there). |
+| S4 | node-red-node-snmp | 2.2.0 (Apache-2.0, net-snmp 3.29): v1, v2c and v3 with noAuthNoPriv, authNoPriv and authPriv (MD5, SHA-1, SHA-224 to SHA-512; DES or AES-128). Get, set, table, subtree, walker. **No trap receiver** in it or in BRDC: D6. |
+| S5 | ChirpStack's image | 4.20.2 (26 November), on Alpine 3.24, `USER nobody:nogroup`, so a shell entrypoint is possible. The TOML takes environment variables (`$VAR`) for any value. The Docker guide's login is `admin` / `admin`; since 4.18 an upgrade requires it changed. Supported Postgres versions are not documented: settled when the fork runs. |
+| S6 | The backup role and a project's Postgres | It copies files as they are; a database must be dumped to a volume first or the projects stopped (`backup_stop_projects_enabled`). The TimescaleDB sample gets a dump service. |
+
+Tested on lab-node1 (Ubuntu 26.04, Podman 5.7.0, passt 2026-01-20) and lab-rocky1 (Rocky 10.3, SELinux enforcing, Podman 6.1.4, passt 2026-07-28), with a throwaway account set up like a project's and the Node-RED 5.0.12 image or an Alpine one running as UID 1000. No SELinux denials. Both VMs were cleaned and stopped afterwards.
+
+Found on the way, unrelated to this plan: Ubuntu 26.04's own AppArmor profile for pasta (package `passt`) refuses signals from Podman, so when the last container on a project's bridge network goes, Podman cannot stop that network's pasta and logs "rootless netns: kill network process: permission denied" (the monitoring projects hit it too). It comes from Ubuntu's packaging, not this playbook.
 
 **Phase 1: playbook features** (one commit each, with tests):
 
-- **P1:** `proto: icmp` in `egress_ports`, with `dest`, for IPv4 and IPv6 (ICMPv6 echo, plus what neighbour discovery needs, which never passes the owner match). Plus `port: "33434:33534"` udp for traceroute if S2 passes. Validated like the other entries, in the firewall role's owner rules and the projects role's checks.
+- **P1:** `proto: icmp` in `egress_ports`, with `dest` and no `port`: echo requests only (`--icmp-type echo-request`, ICMPv6 type 128), the rule S1 tested. Traceroute needs nothing new: a udp range entry (`"33434:33534"`) already exists. Validated like the other entries, in the firewall role's owner rules and the projects role's checks; the README's "Writing Compose files for a rootless host" gains the two Compose lines ping and traceroute need (S1, S2).
 - **P2:** Grafana's extra PostgreSQL sources (section 5).
-- Anything S1–S3 show the projects role must refuse or allow (a `sysctls:` the inspect step must accept, for one).
+- Nothing to refuse or allow in the projects role's checks: `sysctls`, `cap_add` and `network_mode: pasta` already pass them (S1–S3).
 
 **Phase 2: the TimescaleDB sample.** **Phase 3: the ChirpStack fork.** **Phase 4: the Node-RED sample.** For each:
 
@@ -147,3 +163,4 @@ Then a full run on a lab VM, with a real gateway if you have one on the lab LAN.
 | D3 | Network nodes: the Node-RED project's own (ping, SNMP) in the image, BRDC optional; or BRDC as the base | **Official nodes in the image; BRDC behind a build argument**, off by default. BRDC has one maintainer and SNMP v1/v2c only. |
 | D4 | TimescaleDB edition: Community (TSL: retention, compression) or Apache 2 | **Community.** Retention policies are what keep a monitoring database from filling the disk; TSL allows self-hosting. |
 | D5 | Multi-WAN probing: probe targets routed per WAN by the gateway (static routes there), plus SNMP of its interfaces; or source-bound probes from the host | **Gateway-routed targets.** It is how multi-WAN gateways monitor themselves, and a rootless container cannot choose the host's outbound interface per probe (pasta binds one per container). |
+| D6 | SNMP traps: no Node-RED node from the Node-RED project receives them (S4) | **Open.** (a) `snmptrapd` from net-snmp in a small service of the sample, mature and SNMPv3-capable, handing each trap to Node-RED (MQTT or an HTTP endpoint on a link); or (b) a small node in the sample built on net-snmp's receiver, the library node-red-node-snmp already uses; or (c) no traps in the first release, polling only. |
