@@ -24,6 +24,9 @@ With no `branch`, the host follows the sample's default branch: each fix the sam
 | [wazuh-server](wazuh-server/README.md) | The Wazuh manager, indexer and dashboard that the `wazuh_agent` role reports to, for correlation across hosts | a dedicated server | no |
 | [mattermost](mattermost/README.md) | A self-hosted chat for the webhook alerts, instead of a third-party service | the hardened host | no |
 | [infisical](infisical/README.md) | A self-hosted secrets manager, instead of sharing the vault password among admins | a host of your choice | no |
+| [timescaledb](timescaledb/README.md) | TimescaleDB (PostgreSQL) for measurements, with a writer that may only insert, a read-only reader for Grafana, retention and daily dumps | the hardened host, or the monitoring host beside Grafana | no |
+| [node-red](node-red/README.md) | Node-RED as a network monitor: pings LAN segments and each WAN, polls and receives SNMPv3, stores LoRaWAN readings in TimescaleDB; the editor locked down | the hardened host | no |
+| [chirpstack](chirpstack/README.md) | A fork of chirpstack-docker: a LoRaWAN network server whose broker needs a login per client, with no default web login and no database superuser | the hardened host, near the gateways | no |
 
 A separate server can itself be a host this playbook provisions, running the sample as one of its projects; each README says how. The samples not yet tested as projects are written for Docker: on such a host, set `container_platform: docker` for it, or check the stack against [Writing Compose files for a rootless host](../roles/projects/README.md#writing-compose-files-for-a-rootless-host) first.
 
