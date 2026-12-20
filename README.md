@@ -169,6 +169,12 @@ ansible-playbook playbook.yml -i inventories/production -u root -k
 ssh <installer-account>@<server>
 ansible-playbook playbook.yml -i inventories/production -u <installer-account> -k
 
+# A cloud server made from the provider's stock image with scripts/servers/first-boot.sh
+# (docs/servers-by-hand.md) has your admin account with your key, and no root or
+# password logins: log in as it, without -k, and press Enter at BECOME password
+ssh <your-admin-name>@<server>
+ansible-playbook playbook.yml -i inventories/production -u <your-admin-name>
+
 # Then each admin logs in once, to set up TOTP and (superusers) a sudo password
 ssh -t <your-admin-name>@<server>
 
@@ -196,7 +202,7 @@ ansible-playbook emergency-patch.yml -i inventories/production --ask-vault-pass
 ansible-vault edit inventories/production/group_vars/all/secrets.yml
 ```
 
-**Or create the servers from golden images:** [packer/](packer/README.md) builds an image with the bootstrap roles already applied, and [launch.yml](roles/launch/README.md) creates the servers you list in `hosts.yml` from it, on Linode, Hetzner Cloud, Proxmox VE or vSphere. Each new server is hardened from its first boot, so the first run above becomes each admin's first login and the full run. This is optional: servers you already have need neither Packer nor `launch.yml`.
+**Or create the servers from golden images:** [packer/](packer/README.md) builds an image with the bootstrap roles already applied, and [launch.yml](roles/launch/README.md) creates the servers you list in `hosts.yml` from it, on Linode, Hetzner Cloud, Proxmox VE or vSphere. Each new server is hardened from its first boot, so the first run above becomes each admin's first login and the full run. This is optional: servers you already have need neither Packer nor `launch.yml`. **Making the servers by hand** (Hyper-V, Proxmox VE, vSphere, or a Linode or Hetzner server from the provider's image): [scripts that create or check them](docs/servers-by-hand.md) set what the playbook cannot reach from inside, such as Secure Boot, the hypervisor's network guards, and the provider account's two-factor login.
 
 ```bash
 ansible-playbook launch.yml -i inventories/production --ask-vault-pass

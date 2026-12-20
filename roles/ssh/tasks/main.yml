@@ -259,6 +259,17 @@
     state: absent
   notify: Reload sshd
 
+# scripts/servers/first-boot.sh (a Linode StackScript, Hetzner user-data)
+# turns off root and password logins with this file until the first run.
+# It also turns off keyboard-interactive logins, which TOTP needs: harmless
+# while the sshd_config below includes no drop-ins, but removed so that it
+# never comes back into force.
+- name: Remove the first-boot script's drop-in
+  ansible.builtin.file:
+    path: "{{ ssh_sshd_config_dir }}/00-teamhardened-first-boot.conf"
+    state: absent
+  notify: Reload sshd
+
 # =============================================================================
 # Host key hardening
 # =============================================================================

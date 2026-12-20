@@ -4,7 +4,7 @@
 
 `launch.yml` creates the deployment's servers on Linode, Hetzner Cloud, Proxmox VE or vSphere from the golden images Packer built, so each new server starts with the bootstrap hardening already in place and needs only its admins' first login and the full playbook run.
 
-**Optional.** Servers you already have need neither this role nor Packer: list them in `hosts.yml` with their `ansible_host`, and `playbook.yml` hardens them on its first run. Use this role only for servers that don't exist yet.
+**Optional.** Servers you already have need neither this role nor Packer: list them in `hosts.yml` with their `ansible_host`, and `playbook.yml` hardens them on its first run. Use this role only for servers that don't exist yet. Servers you make by hand have [scripts of their own](../../docs/servers-by-hand.md) for the hypervisor's or provider's settings.
 
 **Assumes:** a golden image built with [packer/](../../packer/README.md) for the platform, and the platform's account. **Not run by playbook.yml:** [launch.yml](../../launch.yml) runs this role on your own machine, before the servers exist. Hosts without `launch_platform` are left alone.
 
@@ -31,7 +31,7 @@ A server that already exists is never changed, not even when a newer image exist
 
 On Proxmox and vSphere the server takes its address from DHCP, and the hypervisor learns it from the guest agent the Packer builds install. A server on these platforms therefore needs a network with DHCP; give it a DHCP reservation if its address should never change.
 
-VirtualBox and Hyper-V images are files on your own machine; import a copy of the export for each server (`VBoxManage import`, `Import-VM -Copy -GenerateNewId`).
+VirtualBox and Hyper-V images are files on your own machine; import a copy of the export for each server (`VBoxManage import`, `Import-VM -Copy -GenerateNewId`). On Hyper-V, run [Set-TeamHardenedVM.ps1](../../scripts/servers/hyperv/Set-TeamHardenedVM.ps1) on each imported VM before its first start: the export keeps Hyper-V's defaults for the settings the playbook cannot reach, such as the network guards ([Servers made by hand](../../docs/servers-by-hand.md)).
 
 ### The inventory says what should exist
 

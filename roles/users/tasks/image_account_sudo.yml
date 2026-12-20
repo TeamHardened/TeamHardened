@@ -12,29 +12,37 @@
 # A cloud image's first boot runs cloud-init, which creates the image's own
 # account (debian, ubuntu, rocky, or the one the provider named) and lets
 # it use sudo without a password, in /etc/sudoers.d/90-cloud-init-users;
-# the first run logs in as it. After that run nobody needs it: each admin
-# has their own account, and the ssh role's AllowGroups keeps that account
-# out of SSH. Its grant would stay, though: anything that ever runs as that
-# account (a way in other than SSH, a process started as it) would be root
-# with no password and, outside the sudo group, no session record. So this
-# removes cloud-init's whole file, which holds nothing but cloud-init's
-# grants: afterwards sudo is the admins' own, with their passwords
-# (10-admins). On every run, not only the first, because cloud-init may
-# write it again when a server first boots from a golden image (Packer
-# clears cloud-init's state, so each server gets its own keys and name).
+# the first run logs in as it. A server made from a provider's stock image
+# with scripts/servers/first-boot.sh (a Linode StackScript, Hetzner
+# user-data) has the same kind of grant for the first admin, in
+# /etc/sudoers.d/90-teamhardened-first-boot. After that run nobody needs
+# either: each admin has their own account and sudo with their own
+# password (10-admins), and the ssh role's AllowGroups keeps an image
+# account out of SSH. A grant would stay, though: anything that ever runs
+# as that account (a way in other than SSH, a process started as it) would
+# be root with no password and, outside the sudo group, no session record.
+# So this removes each whole file, which holds nothing but those grants. On
+# every run, not only the first, because cloud-init may write its file
+# again when a server first boots from a golden image (Packer clears
+# cloud-init's state, so each server gets its own keys and name).
 #
 # The run that logs in as that account needs the grant until its last
 # task, so its removal waits until after the password renewal, which never
-# touches that account. A run as an admin (or root) removes it before the
-# renewal, after which sudo may refuse that admin anything else.
-- name: Read cloud-init's sudo rules
+# touches an account without a password. A run as an admin (or root)
+# removes the others' grants before the renewal, after which sudo may
+# refuse that admin anything else.
+- name: Read the passwordless sudo rules of first boot
   ansible.builtin.slurp:
-    src: /etc/sudoers.d/90-cloud-init-users
+    src: "/etc/sudoers.d/{{ item }}"
+  loop: "{{ _users_image_sudo_files }}"
   register: _users_image_sudo
   failed_when: false
+  vars:
+    # cloud-init's, and scripts/servers/first-boot.sh's.
+    _users_image_sudo_files: [90-cloud-init-users, 90-teamhardened-first-boot]
 
-- name: Remove the image account's passwordless sudo
-  when: _users_image_sudo.content is defined
+- name: Remove the passwordless sudo of first boot
+  when: _users_image_sudo.results | selectattr('content', 'defined') | list | length > 0
   block:
     # Without become: the account this run logged in as, not root.
     - name: Read which account this run logs in as
@@ -44,15 +52,18 @@
       changed_when: false
       check_mode: false
 
-    - name: Remove cloud-init's sudo rules
+    - name: Remove the first boot's sudo rules
       ansible.builtin.file:
-        path: /etc/sudoers.d/90-cloud-init-users
+        path: "/etc/sudoers.d/{{ item.item }}"
         state: absent
-      # The run's own account has its grant here (a rule line starts with
-      # its name): only in the last pass. Any other run: in the first.
+      loop: "{{ _users_image_sudo.results | selectattr('content', 'defined') | list }}"
+      loop_control:
+        label: "{{ item.item }}"
+      # The run's own account has its grant in this file (a rule line starts
+      # with its name): only in the last pass. Any other file: in the first.
       when: (_users_login_granted | bool) == (users_image_sudo_last | default(false) | bool)
       vars:
         _users_login_granted: >-
-          {{ (_users_image_sudo.content | b64decode).splitlines()
+          {{ (item.content | b64decode).splitlines()
              | select('match', '^\s*' ~ (_users_login.stdout | regex_escape) ~ '\s')
              | list | length > 0 }}
