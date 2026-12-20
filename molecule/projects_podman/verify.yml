@@ -340,6 +340,18 @@
         if molecule-as ct-pull curl -s -m 8 -o /dev/null https://registry-1.docker.io/v2/; then echo pull-registry=open; else echo pull-registry=blocked; fi
         if molecule-as ct-pull curl -s -m 5 -o /dev/null http://{{ peer_ip }}:4443/; then echo pull-4443=open; else echo pull-4443=blocked; fi
         if curl -s -m 5 -o /dev/null http://{{ peer_ip }}:4444/; then echo root-4444=open; else echo root-4444=blocked; fi
+        # A ping from the account's own ping socket, as pasta sends a
+        # container's: webtest lists proto icmp, second does not.
+        p() { if molecule-as "$1" python3 -c '
+        import socket, struct, sys
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP)
+        s.settimeout(3)
+        s.sendto(struct.pack("!BBHHH", 8, 0, 0, 0, 1) + b"molecule", (sys.argv[1], 0))
+        sys.exit(0 if s.recv(64)[0] == 0 else 1)' {{ peer_ip }} 2>/dev/null; then echo "$1-ping=open"; else echo "$1-ping=blocked"; fi; }
+        p ct-webtest
+        p ct-second
+        # IPv6: the same entry (dest any) allows ICMPv6 echo requests only.
+        if grep -q -- '-p ipv6-icmp --icmpv6-type echo-request .*webtest - test: pings' /etc/ufw/before6.rules; then echo v6-ping-rule=present; else echo v6-ping-rule=missing; fi
       register: egress
       changed_when: false
 
@@ -353,6 +365,9 @@
           - "'pull-registry=open' in egress.stdout"      # ct-pull: 443 only
           - "'pull-4443=blocked' in egress.stdout"
           - "'root-4444=open' in egress.stdout"          # the host itself: unrestricted here
+          - "'ct-webtest-ping=open' in egress.stdout"    # proto icmp
+          - "'ct-second-ping=blocked' in egress.stdout"  # no icmp entry
+          - "'v6-ping-rule=present' in egress.stdout"
         fail_msg: "{{ egress.stdout }}"
 
     # ---- inbound: public 80 -> WAF (8080) -> webtest on 127.0.0.1:20001 ------

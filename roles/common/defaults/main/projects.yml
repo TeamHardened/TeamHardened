@@ -64,9 +64,13 @@
 #                      entry (a separate account pulls). A range such as
 #                      "10000:20000" allows that span (a phone system's
 #                      audio to its SIP trunk). port: any lifts the
-#                      restriction for that one project.
-#                      Each entry: {port, proto (tcp|udp|any), dest (default:
-#                      any; an IP or CIDR, never a host name), comment}
+#                      restriction for that one project. proto: icmp,
+#                      with no port, allows pings (echo requests) to dest:
+#                      a monitoring project's reachability checks. A
+#                      traceroute is udp "33434:33534" to the same dest.
+#                      Each entry: {port, proto (tcp|udp|any|icmp), dest
+#                      (default: any; an IP or CIDR, never a host name),
+#                      comment}
 #
 #   egress_dns       — false: the account may not resolve names either (DNS
 #                      can carry data out). With no egress_ports, it then

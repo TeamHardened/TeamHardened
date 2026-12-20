@@ -164,7 +164,15 @@ COMMIT
 {%   else %}
 {%     for e in a.egress %}
 {%       set dest = e.dest | default('any') | string %}
-{%       if dest == 'any' or (firewall_owner_rules_family == '6') == (':' in dest) %}
+{%       if (dest == 'any' or (firewall_owner_rules_family == '6') == (':' in dest)) and e.proto == 'icmp' %}
+{# §doc firewall.egress-icmp — Pings to the listed destinations #}
+{# proto icmp: echo requests (pings) alone, nothing else an account could
+   send by ICMP (redirects, timestamps). The replies, and the errors a
+   traceroute reads, come back as related traffic through UFW's own rules.
+   Rootless containers ping through pasta, which sends from the host with a
+   ping socket owned by the account, so the owner match holds for them. #}
+-A {{ p }}-uid-{{ a.uid }} {{ '-p ipv6-icmp --icmpv6-type echo-request' if firewall_owner_rules_family == '6' else '-p icmp --icmp-type echo-request' }}{{ (' -d ' ~ dest) if dest != 'any' else '' }} -m comment --comment "{{ e.comment | regex_replace('[^A-Za-z0-9 ._:/+()-]', '') | truncate(200, true, '') }}" -j ACCEPT
+{%       elif dest == 'any' or (firewall_owner_rules_family == '6') == (':' in dest) %}
 {%         for proto in (['tcp', 'udp'] if e.proto == 'any' else [e.proto]) %}
 -A {{ p }}-uid-{{ a.uid }} -p {{ proto }}{{ (' -d ' ~ dest) if dest != 'any' else '' }} --dport {{ e.port }} -m comment --comment "{{ e.comment | regex_replace('[^A-Za-z0-9 ._:/+()-]', '') | truncate(200, true, '') }}" -j ACCEPT
 {%         endfor %}

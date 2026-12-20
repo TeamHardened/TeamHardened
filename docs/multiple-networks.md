@@ -178,7 +178,7 @@ Two exceptions:
 
 ### 3. Name the exact destination of every outbound connection
 
-`dest:` on each `egress_ports` entry should be the one address (or the smallest network) the project needs: `{port: 5432, proto: tcp, dest: 10.0.1.20}` reaches the database and nothing else on the backend network. `dest: any` with a port lets the project reach that port on every network, the backend included; `port: any` lifts the restriction entirely. On a host with several networks, avoid both.
+`dest:` on each `egress_ports` entry should be the one address (or the smallest network) the project needs: `{port: 5432, proto: tcp, dest: 10.0.1.20}` reaches the database and nothing else on the backend network. `dest: any` with a port lets the project reach that port on every network, the backend included; `port: any` lifts the restriction entirely. On a host with several networks, avoid both. Pings follow the same rule: `{proto: icmp, dest: 10.0.1.0/24}` lets a monitoring project ping that one network.
 
 ### 4. Split a project when only part of it needs the backend
 

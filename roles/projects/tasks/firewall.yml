@@ -22,9 +22,10 @@
         {%- set p = projects_running | selectattr('name', 'equalto', a.project) | first | default({}) -%}
         {%- set eg = [] -%}
         {%- for e in (p.egress_ports | default([]) if a.kind == 'project' else []) -%}
-          {%- set _ = eg.append({'port': e.port | string, 'proto': e.proto | default('tcp') | string | lower,
+          {#- proto icmp has no port (validate.yml). -#}
+          {%- set _ = eg.append({'port': e.port | default('') | string, 'proto': e.proto | default('tcp') | string | lower,
                                  'dest': e.dest | default('any') | string,
-                                 'comment': p.name ~ ' - ' ~ (e.comment | default(e.port | string))}) -%}
+                                 'comment': p.name ~ ' - ' ~ (e.comment | default(e.port | default('ping') | string))}) -%}
         {%- endfor -%}
         {#- A link to a project on another host (F6): that host's VPN
             address, on the linked port alone. -#}

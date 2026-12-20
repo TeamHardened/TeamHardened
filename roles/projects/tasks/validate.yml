@@ -540,26 +540,31 @@
 # The rules are loaded by UFW at boot, before the network (and DNS) is up,
 # so a host NAME as dest would stop UFW from starting. Same rules as the
 # docker role's container egress allow-list. A range is "low:high", low
-# first (iptables refuses the other order).
+# first (iptables refuses the other order). proto icmp allows pings (echo
+# requests) and takes no port, since ICMP has none.
 - name: Validate per-project egress ports
   ansible.builtin.assert:
     that:
-      - item.1.proto | default('tcp') | string | lower in ['tcp', 'udp', 'any']
-      - item.1.port | string == 'any' or item.1.port | string is match('^[0-9]{1,5}(:[0-9]{1,5})?$')
-      - item.1.port | string == 'any' or item.1.port | port_bounds | length == 2
+      - item.1.proto | default('tcp') | string | lower in ['tcp', 'udp', 'any', 'icmp']
+      - (item.1.proto | default('tcp') | string | lower == 'icmp') == (item.1.port is not defined)
+      - >-
+        item.1.port is not defined or item.1.port | string == 'any'
+        or item.1.port | string is match('^[0-9]{1,5}(:[0-9]{1,5})?$')
+      - item.1.port is not defined or item.1.port | string == 'any' or item.1.port | port_bounds | length == 2
       - >-
         item.1.dest | default('any') | string == 'any'
         or item.1.dest | string is match('^[0-9.]+(/[0-9]{1,2})?$')
         or item.1.dest | string is match('^[0-9A-Fa-f:]+(/[0-9]{1,3})?$')
     fail_msg: >-
       projects '{{ item.0.name }}' egress_ports entry {{ item.1 }}:
-      proto must be tcp, udp or any; port a number (1–65535), a range like
-      8000:8100 (low first), or "any" (no egress restriction for this
-      project); dest "any" or an IP address / CIDR — never a host name.
+      proto must be tcp, udp, any or icmp; port a number (1–65535), a range
+      like 8000:8100 (low first), or "any" (no egress restriction for this
+      project), and no port with proto icmp (pings); dest "any" or an IP
+      address / CIDR — never a host name.
     quiet: true
   loop: "{{ host_projects | selectattr('egress_ports', 'defined') | subelements('egress_ports') }}"
   loop_control:
-    label: "{{ item.0.name }}: {{ item.1.port }}"
+    label: "{{ item.0.name }}: {{ item.1.port | default(item.1.proto | default('')) }}"
 
 # A root dockerd next to the rootless projects is a root-equivalent socket
 # they were meant to do without. (The Docker engine's own packages start one; install.yml
