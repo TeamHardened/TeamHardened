@@ -1,0 +1,149 @@
+# Plan: ChirpStack, Node-RED and TimescaleDB as sample projects
+
+**Status:** proposed (2026-12-20). D1, D2, D3 and D5 decided as recommended (section 7); D4 (the TimescaleDB edition) defaults to the recommendation. Phase 0 (section 6) settles what rootless networking allows before anything is built.
+
+## 1. Why
+
+A LoRaWAN network server, a flow engine that turns its sensor readings and the network's own health into rows, and a time-series database that Grafana reads. Together they make an IoT and network-monitoring stack that is often run with every default left open: anonymous MQTT, a database password in the Compose file, an editor that runs arbitrary JavaScript reachable by anyone on the LAN. As samples, they show how the projects role contains each part, and they give a deployment a monitored LAN and multi-WAN gateway without a third-party service.
+
+What it must do, at a minimum:
+
+- Receive LoRaWAN uplinks from gateways on the LAN and store their decoded readings.
+- Ping hosts on each LAN segment and probe each WAN of a multi-WAN gateway (ICMP).
+- Poll devices' status by SNMP.
+- Store all of it in TimescaleDB, on the same host or on a separate server such as the monitoring server, where Grafana reads it.
+- Optional: discovery, DNS checks, TCP port checks, traceroute, SNMP traps.
+
+## 2. The parts
+
+| Part | Upstream | What we found (2026-12-20) | Fit |
+|---|---|---|---|
+| **ChirpStack** | [chirpstack-docker 🡽](https://github.com/chirpstack/chirpstack-docker) (MIT) | No tags or releases. Services: chirpstack, gateway-bridge (Semtech UDP, 1700/udp), gateway-bridge-basicstation (3001/tcp), chirpstack-rest-api (`--insecure`), postgres 14, redis 7, mosquitto 2. Images float on major tags (`:4`). Mosquitto is `allow_anonymous true` on 1883 with no TLS; Postgres's password is `chirpstack` in the Compose file; the API secret is a placeholder in `chirpstack.toml`; 15 regions enabled. Basic Station has `tls_cert`/`tls_key`/`ca_cert` keys, empty by default. | **Fork** (as you suggested), and harden: section 3. |
+| **Node-RED** | [nodered/node-red 🡽](https://hub.docker.com/r/nodered/node-red) | The editor runs any JavaScript a user types (function nodes, the exec node), as the container's user. | A **sample of its own**, built from a pinned image with pinned nodes: section 4. |
+| ChirpStack nodes | [@chirpstack/node-red-contrib-chirpstack 🡽](https://github.com/chirpstack/node-red-contrib-chirpstack) (MIT, 4.1.1) | `device-event` decodes the MQTT integration's JSON events (`application/+/device/+/event/+`); `device-downlink` enqueues over gRPC with an API token. No native modules. | In the image. |
+| Network nodes | [node-red-contrib-network-tools (BRDC) 🡽](https://github.com/CervezaStallone/node-red-contrib-brdc-network-tools) (GPL-3.0-only, 3.0.0 published, 3.1.1 in the repository) | Nine nodes: ping, enhanced ping, discovery (ping, TCP connect, reverse DNS, mDNS; no ARP), performance, DNS lookup, TCP port check, traceroute, bandwidth, SNMP poll. Ping and traceroute run the system binaries. SNMP: v1 and v2c only (community strings in plain text), no trap receiver. 2 stars, about 56 downloads a week, one maintainer. | **Optional** (D3): useful breadth, but a thin maintenance base for a package that runs in the image. |
+| | [node-red-node-ping 🡽](https://flows.nodered.org/node/node-red-node-ping) (Apache-2.0, Node-RED project) | Runs the system `ping`. About 3,000 downloads a week; last release several years ago (it is small). | The minimum's ping. |
+| | node-red-node-snmp (Node-RED project) | Not yet read: its version, SNMPv3 support and trap receiving are phase 0 questions. | The minimum's SNMP, if it does SNMPv3. |
+| | [node-red-contrib-postgresql 🡽](https://flows.nodered.org/node/node-red-contrib-postgresql) (Apache-2.0, 0.16.2) | node-postgres; parameterised queries (`$1` with `msg.params`); TLS; credentials encrypted in `flows_cred.json`. Its query template's `{{{ }}}` is unescaped, so the example flows use parameters only. | Writes to TimescaleDB. |
+| **TimescaleDB** | [timescale/timescaledb 🡽](https://hub.docker.com/r/timescale/timescaledb) | Two editions: Apache 2 and Community (the Tiger Data License, TSL, the extension's default). Retention policies, compression (columnstore) and continuous aggregates are TSL-only. TSL allows self-hosting, not offering it as a database service. | A **sample of its own**, so it runs beside Node-RED or on the monitoring server: section 5. |
+
+## 3. The ChirpStack fork
+
+`codefloe.com/TeamHardened/chirpstack`, forked with history, with an `upstream` remote; our own `v*` tags (upstream has none), and each merge from upstream recorded in its CHANGELOG.
+
+| Upstream | Here | Why |
+|---|---|---|
+| Images on major tags (`:4`, `:14-alpine`) | Exact versions, moved by a sample release | A host runs what was tested; the checked update rolls back a bad one |
+| Postgres password `chirpstack` in Compose; API secret placeholder | Generated secrets (`secrets: [db_password, api_secret, mqtt_*]`), read from `/run/secrets` by a small entrypoint that exports what the TOML's `$VARIABLE` substitution expects | Nothing secret in the repository or typed by hand |
+| Mosquitto anonymous, 1883 plain | A user per client (chirpstack, gateway bridge, node-red) from generated secrets, with an ACL each (the bridge `gateway/#`; Node-RED reads `application/+/device/+/event/#` and writes `.../command/down` only); 1883 on loopback for links; an 8883 TLS listener only when gateways outside the host speak MQTT | An unauthenticated broker lets anyone on the LAN inject uplinks or send downlinks to devices |
+| REST API with `--insecure` | Dropped (Node-RED uses gRPC); an opt-in Compose profile without `--insecure` for those who need REST | One less listener |
+| 15 regions | One, chosen in `.env` (`CHIRPSTACK_REGION`, default `eu868`), with the matching bridge topics | Less configuration to read and check |
+| UI and gRPC on 0.0.0.0:8080 | `127.0.0.1:8080`: an admin port by default (SSH tunnel), optionally through the WAF; linked for Node-RED's gRPC | The UI manages devices' keys |
+| Semtech UDP 1700 to anyone | `public_ports` with `interfaces:` the gateways' LAN only; the README says the protocol has no authentication and recommends Basic Station | A forged UDP packet forwarder can inject traffic |
+| Basic Station 3001, no TLS | TLS with the host's certificate, client certificates optional (`tls_cert`, `tls_key`, `ca_cert`) | Gateways across untrusted networks |
+| Default web login | Replaced on first start, like the WordPress sample's claim, detected from the project's files, never its name (CLAUDE.md) | A known password on a UI that holds device keys |
+
+Its account needs almost no egress: none for LoRaWAN itself; 443 only for an integration that calls out.
+
+## 4. The Node-RED sample
+
+`codefloe.com/TeamHardened/node-red`, useful alone for network monitoring, with ChirpStack or without.
+
+**Image.** A `build:` service: `FROM nodered/node-red:<exact version>`, the system `ping`, `traceroute` and (for checks) `dig`, and the nodes from a committed `package.json` and `package-lock.json` (`npm ci --omit=dev`, integrity-checked). It is built by the project's build account, so the running account needs no route to the npm registry. The palette manager is off (`editorTheme.palette.editable: false`) and `functionExternalModules: false`: a new node comes through a commit, checked and rolled back like any change.
+
+**Editor and access.**
+
+- `adminAuth` from a generated secret, hashed at start.
+- `credentialSecret` from another, so `flows_cred.json` stays encrypted.
+- The exec node is excluded (`nodesExcludes`).
+- The editor listens on `127.0.0.1:1880` as an admin port. It is code execution in the container, so it is never public.
+- `httpNodeAuth` covers any HTTP endpoint the flows publish, through the WAF if public.
+
+**Example flows,** each writing to TimescaleDB with parameterised queries:
+
+1. LAN segments: ping a list of hosts per segment; latency, loss and up/down per target.
+2. Multi-WAN: one probe target per WAN (D5), and the gateway's interfaces by SNMP (`ifOperStatus`, `ifHCInOctets`).
+3. SNMP status: poll a list of devices (SNMPv3 authPriv in the example, v2c as a fallback).
+4. ChirpStack: `device-event` uplinks into a readings table, decoded by the device profile's codec.
+5. Optional, with the BRDC nodes (D3): discovery, DNS, TCP port checks, traceroute.
+
+**Its network, chosen by the admin in the `projects` entry:**
+
+```yaml
+- name: node-red
+  repo: https://codefloe.com/TeamHardened/node-red.git
+  secrets: [admin_password, credential_secret, db_password]
+  admin_ports: [1880]
+  connects_to:
+    - { project: chirpstack, port: 1883 }              # MQTT events
+    - { project: chirpstack, port: 8080 }              # gRPC, downlinks
+    - { project: timescaledb, port: 5432, host: mon1 } # or the same host, without host:
+  egress_ports:
+    - { proto: icmp, dest: 192.168.10.0/24, comment: "LAN pings" }        # new: section 6, P1
+    - { proto: icmp, dest: 9.9.9.9, comment: "WAN1 probe" }
+    - { port: 161, proto: udp, dest: 192.168.10.0/24, comment: SNMP }
+    - { port: 53, proto: udp, dest: 192.168.10.1, comment: "DNS check" }
+  public_ports:
+    - { port: 162, proto: udp, interfaces: [eth1], comment: "SNMP traps" } # redirected to 8162
+```
+
+Each adapter's segments are reached through the host's routes. A multi-homed host already has `sysctl_rp_filter_loose_interfaces` (the base role's strict reverse-path filter drops replies that arrive on another adapter). Ingress stays per interface, as `public_ports.interfaces` does today.
+
+## 5. The TimescaleDB sample, and Grafana
+
+`codefloe.com/TeamHardened/timescaledb`: one Postgres with the extension, an exact image tag (`<version>-pg17`), the Community edition (D4).
+
+- **Roles:** an owner for the schema; a writer per client (Node-RED, and ChirpStack's PostgreSQL integration if D2 keeps it) with `INSERT` only on its tables; `grafana_reader` with `SELECT` only (Grafana runs whatever SQL a dashboard holds).
+- **Schema** from init scripts: hypertables for probes, SNMP polls and LoRaWAN readings, with retention and compression policies set in `.env`.
+- **Placement:**
+  - On the same host: Node-RED links on loopback.
+  - On the monitoring server: Node-RED's `connects_to` names `host: mon1`. That travels over the WireGuard or Tailscale VPN the links already require (roles/projects/README.md, "Links to another host, over the VPN"). Postgres also requires `scram-sha-256` there; TLS stays optional, since the VPN encrypts.
+- **Passwords across hosts:** generated secrets live on one host only, so a client on another host can't know them. A writer's or reader's password then comes from the vault on both sides (`{name: db_password, var: vault_timescaledb_nodered_password}`).
+- **Backups:** a consistent dump before the backup role copies the volume. Phase 0 checks what the backup role does for a project's database today.
+
+**Grafana** (monitoring_server role, playbook change P2): its data sources are fixed today (Prometheus, Alertmanager). A new setting lists extra PostgreSQL sources, `monitoring_grafana_postgres_sources: [{name, project, port, database, user, password_var}]`. The role then adds a link from the Grafana project to that project and provisions the source read-only, with `timescaledb: true`, and the password read from Grafana's secrets with `$__file{}`, like the two it has.
+
+## 6. Phases
+
+**Phase 0: lab spikes, on one Ubuntu VM** (then Rocky, for the SELinux side), before any design is fixed:
+
+| # | Question | Why it matters |
+|---|---|---|
+| S1 | Does `ping` in a rootless container reach the LAN through pasta? That needs `sysctls: net.ipv4.ping_group_range` in Compose for the container's user, the host's `ping_group_range` covering the account's GID on each family, and an ICMP allowance in the account's egress chain. | The minimum requirement |
+| S2 | Does traceroute work through pasta, in UDP or ICMP mode? pasta's documentation does not say whether it returns TTL-exceeded errors or keeps the container's TTL. | If not: traceroute is left out, or runs in a small host-side helper (a decision then) |
+| S3 | Does a container reach segments on a second adapter, and does an SNMP trap redirected from 162 reach it with its source address? | Multi-adapter monitoring and traps |
+| S4 | node-red-node-snmp: SNMPv3 authPriv, and trap receiving? | Whether the minimum needs BRDC or another SNMP node |
+| S5 | ChirpStack's image: a shell for the entrypoint, the default login, and Postgres versions it supports | Section 3's secrets and claim |
+| S6 | The backup role and a project's Postgres volume | Section 5 |
+
+**Phase 1: playbook features** (one commit each, with tests):
+
+- **P1:** `proto: icmp` in `egress_ports`, with `dest`, for IPv4 and IPv6 (ICMPv6 echo, plus what neighbour discovery needs, which never passes the owner match). Plus `port: "33434:33534"` udp for traceroute if S2 passes. Validated like the other entries, in the firewall role's owner rules and the projects role's checks.
+- **P2:** Grafana's extra PostgreSQL sources (section 5).
+- Anything S1–S3 show the projects role must refuse or allow (a `sysctls:` the inspect step must accept, for one).
+
+**Phase 2: the TimescaleDB sample.** **Phase 3: the ChirpStack fork.** **Phase 4: the Node-RED sample.** For each:
+
+- its repository with README, LICENSE and CHANGELOG, tagged `v1.0.0`;
+- a submodule here, with `samples_pinned`;
+- a row in samples/README.md;
+- an entry in CHANGELOG.md.
+
+**Phase 5: a Molecule scenario** (`molecule/iot_samples`, like `monitoring_samples`):
+
+- the three projects on Podman;
+- a simulated uplink published to MQTT arrives as a row;
+- a ping and an SNMP poll of a container on a test network arrive as rows;
+- Grafana's source answers a query.
+
+Then a full run on a lab VM, with a real gateway if you have one on the lab LAN.
+
+## 7. Decisions
+
+| # | Question | Decision |
+|---|---|---|
+| D1 | Repositories: three samples (chirpstack fork, node-red, timescaledb), or one combined fork | **Three.** Each runs as its own project and account, so Node-RED's wide egress (ICMP, SNMP to whole segments) never belongs to the account that holds the LoRaWAN keys, and TimescaleDB can move to the monitoring server alone. Node-RED is also useful without LoRaWAN. |
+| D2 | What writes LoRaWAN data: Node-RED alone, or also ChirpStack's PostgreSQL integration | **Node-RED alone.** One writer, one schema we define as hypertables. The integration's tables are ChirpStack's own design, need a database of their own, and add a second writer across hosts. |
+| D3 | Network nodes: the Node-RED project's own (ping, SNMP) in the image, BRDC optional; or BRDC as the base | **Official nodes in the image; BRDC behind a build argument**, off by default. BRDC has one maintainer and SNMP v1/v2c only. |
+| D4 | TimescaleDB edition: Community (TSL: retention, compression) or Apache 2 | **Community.** Retention policies are what keep a monitoring database from filling the disk; TSL allows self-hosting. |
+| D5 | Multi-WAN probing: probe targets routed per WAN by the gateway (static routes there), plus SNMP of its interfaces; or source-bound probes from the host | **Gateway-routed targets.** It is how multi-WAN gateways monitor themselves, and a rootless container cannot choose the host's outbound interface per probe (pasta binds one per container). |
