@@ -1,6 +1,6 @@
 # Plan: ChirpStack, Node-RED and TimescaleDB as sample projects
 
-**Status:** proposed (2026-12-20). D1, D2, D3 and D5 decided as recommended, D4 defaults to the recommendation, D6 (SNMP traps) is snmptrapd beside Node-RED (section 7). Phase 0 is done: rootless Node-RED can ping, traceroute (UDP), poll SNMP and receive traps, on Ubuntu and on Rocky with SELinux (section 6).
+**Status:** proposed (2026-12-20). D1, D2, D3 and D5 decided as recommended, D4 defaults to the recommendation, D6 (SNMP traps) is snmptrapd beside Node-RED (section 7). Phase 0 is done: rootless Node-RED can ping, traceroute (UDP), poll SNMP and receive traps, on Ubuntu and on Rocky with SELinux (section 6). Phases 2 to 4 are built, tested with Docker on a workstation, and published on Codefloe (v1.0.0; Node-RED v1.0.1 local), not yet submodules here (section 6).
 
 ## 1. Why
 
@@ -88,7 +88,7 @@ Its account needs almost no egress: none for LoRaWAN itself; 443 only for an int
     - { port: 162, proto: udp, interfaces: [eth1], comment: "SNMP traps" } # redirected to 8162
 ```
 
-With traceroute, add `{port: "33434:33534", proto: udp, dest: <targets>}`. The service in the sample's Compose file:
+The service in the sample's Compose file:
 
 ```yaml
 services:
@@ -96,9 +96,10 @@ services:
     network_mode: pasta          # traps keep their sender's address (S3)
     sysctls:
       net.ipv4.ping_group_range: "1000 1000"   # ping as node-red, nothing more (S1)
-    cap_add: [NET_RAW]           # UDP traceroute only; inside its own namespace (S2)
-    cap_drop: [ALL]              # everything else
+    cap_drop: [ALL]              # no capabilities: ping needs none
 ```
+
+**Traceroute is out.** BRDC's traceroute node passed its target to `child_process.exec` unchecked up to 3.0.0 (a payload of `10.0.0.1; id > /tmp/x` ran `id` as node-red in the test stack, 2026-12-20); 3.1.0 (2026-12-08) already uses `execFile`, and the sample pins 3.1.1, where the same payload is refused. The node still cannot trace in the sample: BusyBox traceroute opens a raw socket, which Node-RED's user (UID 1000) is refused even with `cap_add: [NET_RAW]` (capabilities reach root only, and no-new-privileges ignores file capabilities). Nothing in the sample needs `NET_RAW`; the official ping node and BRDC's others were tested with no capabilities.
 
 Each adapter's segments are reached through the host's routes. A multi-homed host already has `sysctl_rp_filter_loose_interfaces` (the base role's strict reverse-path filter drops replies that arrive on another adapter). Ingress stays per interface, as `public_ports.interfaces` does today.
 
@@ -154,6 +155,14 @@ Found on the way, unrelated to this plan: Ubuntu 26.04's own AppArmor profile fo
 - Grafana's source answers a query.
 
 Then a full run on a lab VM, with a real gateway if you have one on the lab LAN.
+
+**Built so far** (2026-12-20, each a repository under `samples/`, pushed to Codefloe, not yet a submodule): what each was tested with, on Docker on a workstation, end to end:
+
+- **TimescaleDB:** the writer may only insert and the reader only select (and is refused an insert); the superuser and other databases are refused over TCP; retention and compression policies; a dump and a restore; a stop in 2 seconds.
+- **Node-RED:** pings of a reachable and an unreachable target, SNMP polls, a v2c trap, an SNMPv3 inform and an SNMPv3 trap from a listed engine ID become rows; a wrong community, a wrong pass phrase and an unlisted engine ID are dropped; a ChirpStack-shaped uplink on MQTT becomes a row; the network-tools build loads every node but traceroute. No capabilities at all.
+- **ChirpStack:** the admin's password hash matches the secret and not `admin` on the first start; ChirpStack's role is not a superuser; the broker refuses anonymous clients and each forbidden topic (Node-RED reading gateway traffic or forging an uplink, the bridge reading applications); a Semtech UDP packet reaches ChirpStack under the region's prefix, and another region set in `.env` is the one configured; Basic Station answers TLS 1.3 only; 1,114 device profiles import into the read-only container; a dump restores.
+
+Changes from section 3: the REST proxy is dropped outright (no profile), and the default login is replaced by `set-password` on every start, which also applies the schema, so nothing listens before it (the secret is where the password lives). Basic Station is a second Compose file in the projects entry's `compose_file`, not a profile.
 
 ## 7. Decisions
 
