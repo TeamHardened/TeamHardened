@@ -254,8 +254,17 @@
       changed_when: false
       failed_when: false
 
+    # §doc dns.link-servers — No server on a link but the chosen ones
     # The network's servers must not be asked: no link may list one, but
-    # tailscale0, which answers tailnet names only.
+    # tailscale0, which answers tailnet names only. resolvectl revert and the
+    # managers' settings above take away what DHCP hands out; a server set
+    # by hand in the network's own configuration (netplan's nameservers:,
+    # NetworkManager's ipv4.dns, a .network file's DNS=) stays, and only its
+    # owner should remove it. One that IS a chosen server is accepted with
+    # dns_over_tls: opportunistic, the setting for a network's own resolvers
+    # (an Active Directory's domain controllers): the lookups reach the same
+    # machine either way. Under strict it is not: listed on a link without
+    # its TLS name, it would be asked without the certificate check.
     - name: Check that only the provider's servers are left
       ansible.builtin.shell: |
         set -o pipefail
@@ -264,7 +273,16 @@
         executable: /bin/bash
       register: _dns_link_servers
       changed_when: false
-      failed_when: _dns_link_servers.stdout | length > 0
+      failed_when: _dns_link_foreign | length > 0
+      vars:
+        # Each server on those lines, without a #name or %interface.
+        _dns_link_foreign: >-
+          {{ _dns_link_servers.stdout_lines
+             | map('regex_replace', '^Link [0-9]+ [(][^)]*[)]: *', '') | map('split') | flatten
+             | map('regex_replace', '[#%].*$', '')
+             | reject('in', dns_servers_effective | map(attribute='address') | list
+                            if dns_over_tls == 'opportunistic' else [])
+             | list }}
 
     # §doc dns.check — A lookup must work afterwards
     # Not from the cache, through the same path every program uses. With
@@ -322,6 +340,20 @@
           in place and DNS works as before.
           It said: {{ (ansible_failed_result.stderr | default('') or ansible_failed_result.stdout | default('')
                        or ansible_failed_result.msg | default('')) | trim }}
+          {% if ansible_failed_task.name is search('only the provider') %}
+
+          A network interface still lists DNS servers of its own, which systemd-resolved
+          would ask besides {{ dns_provider }}'s. They were set by hand in the network's
+          configuration, where only you should change them: netplan's nameservers:
+          (/etc/netplan/*.yaml, then netplan apply), NetworkManager's ipv4.dns and
+          ipv6.dns (nmcli connection modify), or DNS= in /etc/systemd/network/.
+          Remove them there, then run this again.
+          {% if dns_provider == 'custom' and dns_over_tls == 'strict' %}
+          If they are the servers in dns_custom_servers (a network's own resolvers),
+          dns_over_tls: opportunistic accepts them there: see roles/dns/README.md,
+          "A network with its own DNS servers".
+          {% endif %}
+          {% endif %}
           {% if ansible_failed_task.name is search('lookup|programs reach') %}
 
           No lookup worked through the new resolver. The usual causes:
@@ -330,8 +362,11 @@
             blocked), or dns_provider: dhcp.
           - A mistyped account: dns_nextdns_profile or dns_controld_resolver (the
             provider refuses the TLS name of an account it does not know).
-          - custom: the server does not answer DNS over TLS, or its certificate is
-            not for the name after #.
+          - custom: the server does not offer DNS over TLS at all, as Windows'
+            DNS server (Active Directory) and most routers do not. Keep them
+            with dns_over_tls: opportunistic: see roles/dns/README.md, "A
+            network with its own DNS servers". Or the certificate is not for the
+            name after #.
           {% endif %}
 
 # Once the host's own lookups work: the same resolver for its containers.

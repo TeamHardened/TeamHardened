@@ -16,7 +16,13 @@
 #     3. with all outgoing port 53 blocked, a new name still resolves: the
 #        lookups go over TLS (853);
 #     4. with only 853 blocked, plain DNS open, a lookup fails: neither the
-#        network's DNS server nor a plain fallback answers (strict).
+#        network's DNS server nor a plain fallback answers (strict);
+#     5. where systemd-networkd runs (netplan): with the network's own DNS
+#        server set statically on the link, as Ubuntu's installer writes
+#        netplan's nameservers:, and named in dns_custom_servers, the role
+#        succeeds with dns_over_tls: opportunistic (an Active Directory's
+#        domain controllers) and refuses it under strict, saying where the
+#        static server is set.
 #   ansible-playbook tests/kernel/dns.yml -i <inventory of test VMs>
 # =============================================================================
 
@@ -47,6 +53,27 @@
     - name: Read how /etc/resolv.conf is set before the role
       ansible.builtin.command: readlink /etc/resolv.conf
       register: _before
+      changed_when: false
+      failed_when: false
+
+    # For case 5: the server the network hands out, and the .network file
+    # systemd-networkd uses for the default link (netplan's, on Ubuntu).
+    - name: Read the network's DNS server and the default link's .network file
+      ansible.builtin.shell: |
+        set -o pipefail
+        iface={{ ansible_facts.default_ipv4.interface }}
+        # The link's servers, or on a host the dns role already ran on (which
+        # sets them aside) the one in systemd-networkd's DHCP lease.
+        lease=/run/systemd/netif/leases/$(cat /sys/class/net/"$iface"/ifindex)
+        servers() {
+          resolvectl dns "$iface" | sed 's/^Link [0-9]* ([^)]*): *//'
+          sed -n 's/^DNS=//p' "$lease" 2>/dev/null
+        }
+        echo "server=$(servers | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
+        echo "file=$(networkctl status "$iface" 2>/dev/null | sed -n 's/^ *Network File: *//p')"
+      args:
+        executable: /bin/bash
+      register: _network_dns
       changed_when: false
       failed_when: false
 
@@ -162,3 +189,91 @@
           Expected an answer with port 53 blocked (lookups over TLS) and none
           with only 853 blocked (no network server, no plain fallback). Got {{ _ports.stdout_lines }}.
         success_msg: "{{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}: {{ _ports.stdout_lines }}"
+
+    # 5. The network's own DNS server, set statically on the link and named
+    #    as a custom server: accepted with opportunistic, refused under
+    #    strict. Only where systemd-networkd manages the link (netplan).
+    - name: Test a network's own DNS server, set statically on the link
+      when:
+        - _net.server | length > 0
+        - _net.file is search('[.]network$')
+      vars:
+        _net: "{{ dict(_network_dns.stdout_lines | select('search', '=') | map('split', '=', 1)) }}"
+        _dropin: "/etc/systemd/network/{{ _net.file | basename }}.d/zz-dns-test.conf"
+      block:
+        - name: Set the network's DNS server statically on the link (as netplan's nameservers:)
+          ansible.builtin.copy:
+            dest: "{{ _dropin }}"
+            mode: "0644"
+            content: |
+              [Network]
+              DNS={{ _net.server }}
+
+        - name: Have systemd-networkd read it
+          ansible.builtin.command: networkctl reload
+          changed_when: true
+
+        - name: Run the role with that server as a custom server, opportunistic
+          ansible.builtin.include_role:
+            name: dns
+          vars:
+            dns_provider: custom
+            dns_over_tls: opportunistic
+            dns_custom_servers: ["{{ _net.server }}"]
+            dns_check_name: example.org
+
+        - name: Read the link's servers and a lookup
+          ansible.builtin.shell: |
+            set -o pipefail
+            resolvectl dns {{ ansible_facts.default_ipv4.interface }}
+            getent ahosts example.com > /dev/null && echo lookup=ok || echo lookup=failed
+          args:
+            executable: /bin/bash
+          register: _static_ok
+          changed_when: false
+
+        - name: Assert the static server stays and lookups work
+          ansible.builtin.assert:
+            that:
+              - _static_ok.stdout is search(_net.server | regex_escape)
+              - "'lookup=ok' in _static_ok.stdout_lines"
+            fail_msg: "{{ _static_ok.stdout_lines }}"
+
+        - name: Run the role with the same server under strict
+          block:
+            - name: Run the dns role
+              ansible.builtin.include_role:
+                name: dns
+              vars:
+                dns_provider: custom
+                dns_over_tls: strict
+                dns_custom_servers: ["{{ _net.server }}#dns.example.net"]
+                dns_check_name: example.org
+          rescue:
+            - name: Note the role's failure (expected)
+              ansible.builtin.set_fact:
+                _strict_failed: "{{ ansible_failed_result.msg | default('') }}"
+
+        - name: Assert strict refuses the static server and says where it is set
+          ansible.builtin.assert:
+            that:
+              - _strict_failed is defined
+              - _strict_failed is search('only the provider')
+              - _strict_failed is search('netplan')
+            fail_msg: "{{ _strict_failed | default('the role did not fail') }}"
+
+      always:
+        - name: Remove the static server
+          ansible.builtin.file:
+            path: "{{ _dropin }}"
+            state: absent
+
+        - name: Have systemd-networkd forget it
+          ansible.builtin.command: networkctl reload
+          changed_when: true
+
+        - name: Run the role with Quad9 again
+          ansible.builtin.include_role:
+            name: dns
+          vars:
+            dns_provider: quad9
