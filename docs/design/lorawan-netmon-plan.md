@@ -1,6 +1,6 @@
 # Plan: ChirpStack, Node-RED and TimescaleDB as sample projects
 
-**Status:** proposed (2026-12-20). D1, D2, D3 and D5 decided as recommended, D4 defaults to the recommendation, D6 (SNMP traps) is open (section 7). Phase 0 is done: rootless Node-RED can ping, traceroute (UDP), poll SNMP and receive traps, on Ubuntu and on Rocky with SELinux (section 6).
+**Status:** proposed (2026-12-20). D1, D2, D3 and D5 decided as recommended, D4 defaults to the recommendation, D6 (SNMP traps) is snmptrapd beside Node-RED (section 7). Phase 0 is done: rootless Node-RED can ping, traceroute (UDP), poll SNMP and receive traps, on Ubuntu and on Rocky with SELinux (section 6).
 
 ## 1. Why
 
@@ -65,7 +65,8 @@ Its account needs almost no egress: none for LoRaWAN itself; 443 only for an int
 2. Multi-WAN: one probe target per WAN (D5), and the gateway's interfaces by SNMP (`ifOperStatus`, `ifHCInOctets`).
 3. SNMP status: poll a list of devices (SNMPv3 authPriv in the example, v2c as a fallback).
 4. ChirpStack: `device-event` uplinks into a readings table, decoded by the device profile's codec.
-5. Optional, with the BRDC nodes (D3): discovery, DNS, TCP port checks, traceroute.
+5. SNMP traps, received by the sample's `snmptrapd` service (D6), into an events table.
+6. Optional, with the BRDC nodes (D3): discovery, DNS, TCP port checks, traceroute.
 
 **Its network, chosen by the admin in the `projects` entry:**
 
@@ -163,4 +164,4 @@ Then a full run on a lab VM, with a real gateway if you have one on the lab LAN.
 | D3 | Network nodes: the Node-RED project's own (ping, SNMP) in the image, BRDC optional; or BRDC as the base | **Official nodes in the image; BRDC behind a build argument**, off by default. BRDC has one maintainer and SNMP v1/v2c only. |
 | D4 | TimescaleDB edition: Community (TSL: retention, compression) or Apache 2 | **Community.** Retention policies are what keep a monitoring database from filling the disk; TSL allows self-hosting. |
 | D5 | Multi-WAN probing: probe targets routed per WAN by the gateway (static routes there), plus SNMP of its interfaces; or source-bound probes from the host | **Gateway-routed targets.** It is how multi-WAN gateways monitor themselves, and a rootless container cannot choose the host's outbound interface per probe (pasta binds one per container). |
-| D6 | SNMP traps: no Node-RED node from the Node-RED project receives them (S4) | **Open.** (a) `snmptrapd` from net-snmp in a small service of the sample, mature and SNMPv3-capable, handing each trap to Node-RED (MQTT or an HTTP endpoint on a link); or (b) a small node in the sample built on net-snmp's receiver, the library node-red-node-snmp already uses; or (c) no traps in the first release, polling only. |
+| D6 | SNMP traps: no Node-RED node from the Node-RED project receives them (S4) | **`snmptrapd`** from net-snmp, a small service of the Node-RED sample: mature, and it takes SNMPv3 (authPriv) traps and informs. It shares Node-RED's network namespace (`network_mode: "service:node-red"`), so the trap keeps its sender's address (S3) and reaches Node-RED inside the namespace, never through the host; the exact hand-over (Node-RED's local HTTP endpoint, behind `httpNodeAuth`, or a shared file) is settled while building. SNMPv3 users come from generated secrets; a v2c community only when an entry asks for one. |
