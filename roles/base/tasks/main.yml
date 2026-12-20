@@ -282,6 +282,15 @@
       tags: vendor_updates # lets `--tags vendor_updates` run the included tasks too
   tags: vendor_updates
 
+# The helper the integrity checkers' baseline refresh hooks share (AIDE,
+# rkhunter, Samhain), before the roles that install them.
+- name: Deploy the package-set helper
+  ansible.builtin.include_tasks:
+    file: package_set.yml
+    apply:
+      tags: package_set
+  tags: package_set
+
 # After both updaters: it hooks into their services. An installed fix runs
 # only once the service using it restarts, or a new kernel boots.
 - name: Configure restarts and reboot alerts after updates

@@ -31,9 +31,7 @@ security_scanning_logwatch_package: logwatch
 # zypper-security-update.service. vendor-package-update.service is the base
 # role's daily upgrade of vendor-repository packages (Docker, Tailscale, ...)
 # on every family.
-security_scanning_aide_updater_units:
-  - zypper-security-update.service
-  - vendor-package-update.service
+security_scanning_aide_updater_units: "{{ package_updater_units }}"
 
 # cinc-auditor's package for this release, as Cinc's metadata service names
 # it (tasks/compliance.yml): openSUSE Leap 16 takes SUSE Linux Enterprise

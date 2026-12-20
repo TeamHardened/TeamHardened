@@ -1,0 +1,101 @@
+#!/bin/bash
+# /usr/local/sbin/samhain-post-update.sh
+{# §doc ids.samhain-update — The baseline after package changes #}
+# Updates Samhain's baseline after packages were installed, upgraded or
+# removed. Called by a systemd ExecStartPost drop-in on each unit that
+# installs updates (package_updater_units: unattended-upgrades,
+# dnf-automatic, the zypper security patch run, the vendor package updater)
+# and at the end of every playbook run (playbook.yml, post_tasks), after
+# the roles that install packages once Samhain's first baseline was taken.
+# Managed by Ansible (ids role) — do not edit manually.
+#
+# Why: a package change legitimately rewrites watched files (/usr/bin,
+# /usr/lib, a kernel's modules). Without this, the next hourly check reports
+# every one as CRIT ("POLICY ADDED", "POLICY [ReadOnly]"): a first run's own
+# scanners, each unattended upgrade, each old kernel removed. Alerts for
+# changes nobody needs to look at train admins to ignore the real ones.
+#
+# Only when the set of installed packages changed since the baseline was
+# built (/usr/local/sbin/package-set-state, the base role's helper shared
+# with AIDE and rkhunter): every update accepts ALL file changes since the
+# last baseline as known-good, so a run that installed nothing must not
+# update it. Trade-off, as for AIDE: a change made at the same time as a
+# package change is accepted with it; what was accepted is in $LOG.
+#
+#   samhain-post-update.sh            update if packages changed
+#   samhain-post-update.sh --record   remember the package set (first baseline)
+#   samhain-post-update.sh --force    update now (an admin accepting a change)
+
+set -uo pipefail
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+LOG=/var/log/samhain/samhain-update.log
+DB={{ ids_samhain_db_path | quote }}
+STATE={{ (ids_samhain_db_dir ~ '/package-set.sha256') | quote }}
+SERVICE={{ ids_samhain_service | quote }}
+mkdir -p "$(dirname "$LOG")"
+
+log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$*" | tee -a "$LOG"; }
+
+case ${1:-} in
+    --record)
+        package-set-state record "$STATE"
+        exit 0
+        ;;
+esac
+
+if [[ ! -e "$DB" ]]; then
+    log "No Samhain baseline at $DB — nothing to update"
+    exit 0
+fi
+
+if [[ "${1:-}" == --force ]]; then
+    log "--force given — updating the Samhain baseline..."
+else
+    rc=0
+    package-set-state check "$STATE" || rc=$?
+    case $rc in
+        0)  ;;          # packages changed: update below
+        1)  exit 0 ;;   # unchanged: keep the baseline
+        2)  # A baseline from before this hook existed: remember the current
+            # package set, never update on a guess.
+            package-set-state record "$STATE"
+            log "Recorded the installed package set for the existing baseline"
+            exit 0 ;;
+        *)  log "package-set-state failed (exit $rc) — baseline not changed"
+            logger -t samhain-update -p daemon.err "package-set-state failed (exit $rc) — Samhain baseline not refreshed"
+            exit 0 ;;
+    esac
+    log "Installed packages changed since the last baseline — updating the Samhain baseline..."
+fi
+
+# The daemon holds the baseline in memory, and two samhain processes must
+# not write the database at once: stop it, update in the foreground (the
+# configuration says Daemon=yes), start it again with the new baseline.
+# Started again whatever happened, so a failed update never leaves the host
+# unwatched.
+was_active=0
+systemctl is-active --quiet "$SERVICE" && was_active=1
+(( was_active )) && systemctl stop "$SERVICE"
+UPDATE_EXIT=0
+# An update reports each change it accepts at the configured severities
+# ("CRIT ... POLICY ADDED"), to samhain.log and syslog, where the digest
+# would raise them as tampering: the very alerts this script prevents. So
+# every other sink is off (-l log file, -s syslog, -m mail, -x external
+# programs) and the report goes only to $LOG (-p, the terminal).
+samhain --foreground -t update -l none -s none -m none -x none -p info >> "$LOG" 2>&1 || UPDATE_EXIT=$?
+(( was_active )) && systemctl start "$SERVICE"
+
+if (( UPDATE_EXIT == 0 )); then
+    if [[ "${1:-}" == --force ]]; then
+        package-set-state record "$STATE"
+    else
+        package-set-state commit "$STATE"
+    fi
+    log "Samhain baseline updated"
+    logger -t samhain-update "Samhain baseline updated after a package change"
+else
+    log "Samhain update FAILED (exit $UPDATE_EXIT) — baseline not changed"
+    logger -t samhain-update -p daemon.err "Samhain baseline update failed (exit $UPDATE_EXIT) — review $LOG"
+fi
+exit 0

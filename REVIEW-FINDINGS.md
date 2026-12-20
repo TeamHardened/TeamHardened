@@ -536,7 +536,7 @@ Calendar: Wazuh repo key expires 2027-05-15; CrowdSec RPM key 2027-05-12.
   `find <rpm dbpath> -newer <db>` matched, but on Rocky 10 a plain `rpm -q` updates
   `rpmdb.sqlite-shm`, so AIDE re-baselined after every daily `dnf-automatic-install` run.
   Both hooks now call one shared helper, `/usr/local/sbin/package-set-state`
-  ([files/package-set-state.sh](roles/security_scanning/files/package-set-state.sh)), which
+  ([files/package-set-state.sh](roles/base/files/package-set-state.sh)), which
   compares a fingerprint of the installed-package list with a per-tool state file
   (`/var/lib/aide/package-set.sha256`, `/var/lib/rkhunter/db/package-set.sha256`); the
   fingerprint taken before a rebuild is committed only after it succeeds, and the playbook

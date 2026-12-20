@@ -182,6 +182,55 @@
   changed_when: ids_samhain_init.rc == 0
   failed_when: false
 
+# §doc ids.samhain-update-tasks — The baseline after package changes
+# Packages installed after the first baseline (by later roles on a first
+# run, by unattended upgrades, an old kernel removed) would each raise a CRIT
+# alert at the next check. samhain-post-update.sh updates the baseline only
+# when the installed package set changed since it was built: after each
+# package updater unit (the drop-ins below) and at the end of each playbook
+# run (playbook.yml, post_tasks).
+- name: Deploy the Samhain baseline refresh script
+  ansible.builtin.template:
+    src: samhain-post-update.sh.j2
+    dest: /usr/local/sbin/samhain-post-update.sh
+    owner: root
+    group: root
+    mode: "0750"
+    validate: bash -n %s
+
+# A new baseline describes the packages installed now: record which.
+- name: Record the package set the first Samhain baseline describes
+  ansible.builtin.command: /usr/local/sbin/samhain-post-update.sh --record
+  changed_when: true
+  when:
+    - not ids_samhain_db.stat.exists
+    - ids_samhain_init.rc | default(1) == 0
+
+- name: Create systemd drop-in directories for the package updater units
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ package_updater_units }}"
+
+- name: Refresh the Samhain baseline after each package updater run
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item }}.d/samhain-post-update.conf"
+    content: |
+      # Written by Ansible (ids role).
+      # Update Samhain's baseline after this unit changes packages, so the
+      # update's files are not reported as tampering. The script does
+      # nothing when the set of installed packages is unchanged.
+      [Service]
+      ExecStartPost=-/usr/local/sbin/samhain-post-update.sh
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ package_updater_units }}"
+  notify: Reload systemd
+
 - name: Enable and start Samhain
   ansible.builtin.service:
     name: "{{ ids_samhain_service }}"

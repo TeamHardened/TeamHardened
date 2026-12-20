@@ -27,6 +27,12 @@
       kube_bench_enabled: false
 
   pre_tasks:
+    # The baseline refresh hooks' package-set helper (base role).
+    - name: Install the package-set helper (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: package_set
+
     - name: Install the alert helper (base role)
       ansible.builtin.include_role:
         name: base

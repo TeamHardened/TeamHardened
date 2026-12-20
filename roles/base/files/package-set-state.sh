@@ -1,10 +1,10 @@
 #!/bin/bash
 # /usr/local/sbin/package-set-state
 # Tells the baseline refresh hooks (aide-post-update.sh,
-# rkhunter-post-update.sh) whether the set of installed packages changed
-# since their baseline was last built. Shared by both, so the two can never
-# disagree about what "packages changed" means.
-# Managed by Ansible (security_scanning role) — do not edit manually.
+# rkhunter-post-update.sh, samhain-post-update.sh) whether the set of
+# installed packages changed since their baseline was last built. Shared by
+# all three, so they can never disagree about what "packages changed" means.
+# Managed by Ansible (base role) — do not edit manually.
 #
 # Usage: package-set-state check|commit|record STATE_FILE
 #   check   Exit 0 if the installed packages differ from the set recorded

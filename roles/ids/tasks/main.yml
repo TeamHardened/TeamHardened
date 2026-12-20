@@ -78,6 +78,18 @@
     - samhain_enabled | bool
     - ids_samhain_available | bool
 
+# Samhain turned off (or not packaged here): no baseline hook after updates.
+- name: Remove the Samhain baseline refresh when Samhain does not run
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ ['/usr/local/sbin/samhain-post-update.sh']
+       + package_updater_units
+         | map('regex_replace', '^(.*)$', '/etc/systemd/system/\1.d/samhain-post-update.conf') | list }}
+  when: not (samhain_enabled | bool and ids_samhain_available | bool)
+  notify: Reload systemd
+
 - name: Warn that Samhain is unavailable on this distribution
   ansible.builtin.debug:
     msg: >-

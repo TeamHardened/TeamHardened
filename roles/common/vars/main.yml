@@ -563,6 +563,18 @@ projects_start_timeout_effective_minutes: >-
     {{ [[60, est | round(0, 'ceil') | int] | max, 720] | min }}
   {%- endif -%}
 
+# §doc common.package-updaters — The units that install package updates
+# The systemd units that install updates without anyone running the
+# playbook: unattended-upgrades (Debian, Ubuntu), dnf-automatic (Rocky,
+# AlmaLinux), the base role's zypper security patch run (openSUSE), and its
+# vendor package updater (every family). The integrity checkers' baseline
+# refresh hooks (AIDE, rkhunter, Samhain) run after each of them.
+package_updater_units: >-
+  {{ {'Debian': ['apt-daily-upgrade.service'],
+      'RedHat': ['dnf-automatic-install.service'],
+      'Suse': ['zypper-security-update.service']}[ansible_facts.os_family] | default([])
+     + ['vendor-package-update.service'] }}
+
 # §doc common.required-secrets — The secrets each enabled feature needs
 # The playbook's opening checks (playbook.yml, "Check that the vault has the
 # secrets this host needs") stop a run before it changes anything when a

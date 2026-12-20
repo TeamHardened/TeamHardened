@@ -295,6 +295,7 @@
           # No audit rules in a container: nothing records its binds.
           - "'PortCheckActive=yes' in samhainrc"
           - "'PortCheckInterval=300' in samhainrc"
+          - "'UseLocalTime=yes' in samhainrc"
           - samhain_db.stat.exists
           - samhain_db.stat.size > 100000
       vars:
@@ -307,6 +308,59 @@
       args:
         executable: /bin/bash
       changed_when: false
+
+    # The baseline after package changes (a field report: a first run's own
+    # scanners, an unattended upgrade, an old kernel removed, each raised a
+    # CRIT alert). With nothing installed, the hook changes nothing; after
+    # a package change it updates the baseline once; and the check below
+    # (the planted binary) shows the package's files are not reported.
+    # Converge installs Falco after the ids role, as playbook.yml installs
+    # later roles' packages: the playbook's end-of-run refresh (post_tasks)
+    # takes those in. Do the same here first.
+    - name: Run the baseline refresh as the end of a playbook run does
+      ansible.builtin.command: /usr/local/sbin/samhain-post-update.sh
+      changed_when: "'Installed packages changed' in _sh_run_end.stdout"
+      register: _sh_run_end
+
+    - name: Run the baseline refresh with no package change
+      ansible.builtin.command: /usr/local/sbin/samhain-post-update.sh
+      register: _sh_none
+      changed_when: false
+
+    - name: Install a package, as an unattended upgrade would
+      ansible.builtin.package:
+        name: tree
+        state: present
+
+    - name: Run the baseline refresh after the package change
+      ansible.builtin.command: /usr/local/sbin/samhain-post-update.sh
+      register: _sh_pkg
+      changed_when: true
+
+    - name: Run the baseline refresh once more
+      ansible.builtin.command: /usr/local/sbin/samhain-post-update.sh
+      register: _sh_again
+      changed_when: false
+
+    - name: Read the hook on the package updater and the daemon's state
+      ansible.builtin.shell: |
+        cat /etc/systemd/system/apt-daily-upgrade.service.d/samhain-post-update.conf
+        systemctl is-active samhain
+      register: _sh_hook
+      changed_when: false
+
+    - name: Assert the baseline follows package changes, and only them
+      ansible.builtin.assert:
+        that:
+          - _sh_none.stdout | length == 0
+          - "'Installed packages changed' in _sh_pkg.stdout"
+          - "'Samhain baseline updated' in _sh_pkg.stdout"
+          - _sh_again.stdout | length == 0
+          - "'ExecStartPost=-/usr/local/sbin/samhain-post-update.sh' in _sh_hook.stdout"
+          - _sh_hook.stdout_lines[-1] == 'active'
+        fail_msg: >-
+          No change: {{ _sh_none.stdout_lines }} / after the package: {{ _sh_pkg.stdout_lines }}
+          / again: {{ _sh_again.stdout_lines }} / hook and daemon: {{ _sh_hook.stdout_lines }}
 
     - name: Mark the current end of the Samhain log as already reported
       ansible.builtin.command: /usr/local/sbin/samhain-digest.sh
@@ -335,6 +389,17 @@
       retries: 30
       delay: 10
       changed_when: false
+
+    - name: Read whether the same check reported the package's files
+      ansible.builtin.command: grep -c '/usr/bin/tree' /var/log/samhain/samhain.log
+      register: _sh_tree
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the package's files were not reported
+      ansible.builtin.assert:
+        that: _sh_tree.stdout | trim == '0'
+        fail_msg: "Samhain reported the updated package's files: {{ _sh_tree.stdout }} lines"
 
     - name: Check the event reached syslog (facility local4)
       ansible.builtin.shell: |

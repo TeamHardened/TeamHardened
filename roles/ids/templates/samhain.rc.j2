@@ -80,6 +80,12 @@ SeverityNames=warn
 # Run as a background daemon; systemd starts and stops it.
 Daemon=yes
 
+# Every time in a report in the host's time zone. Without it, an entry's
+# own time was local but the file times it reports (ctime, mtime) were UTC
+# with no zone shown, so a change at 06:57 local read as 13:57, and the
+# package log searched at that hour showed nothing.
+UseLocalTime=yes
+
 # Baseline database. Its directory is root-only (0700): reading the database
 # tells an attacker exactly what is watched. If you suspect tampering,
 # compare it against an offline copy.

@@ -2296,6 +2296,33 @@
     - name: Run the handlers still waiting
       ansible.builtin.meta: flush_handlers
 
+    # §doc playbook.baselines — Integrity baselines brought up to date
+    # The file integrity checkers took their first baseline in their own
+    # roles, and roles after them install packages (the scanners, a desktop,
+    # backups): without this, the first check after a first run reported
+    # the playbook's own files as tampering, as CRIT. Each hook updates its
+    # baseline only when the installed package set changed since it was
+    # built (the base role's package-set-state), so on an ordinary run this
+    # costs a few seconds and accepts nothing. Samhain's, then AIDE's (which
+    # can take minutes, polled like the role's own AIDE runs).
+    - name: Find the integrity checkers' baseline refresh hooks
+      ansible.builtin.stat:
+        path: "/usr/local/sbin/{{ item }}-post-update.sh"
+      loop: [samhain, aide]
+      register: _baseline_hooks
+
+    - name: Bring the integrity baselines up to date if this run changed packages (may take minutes)
+      ansible.builtin.command: "{{ item.stat.path }}"
+      loop: "{{ _baseline_hooks.results | selectattr('stat.exists') | list }}"
+      loop_control:
+        label: "{{ item.item }}"
+      register: _baseline_refresh
+      # Both hooks say so before they update.
+      changed_when: "'Installed packages changed' in _baseline_refresh.stdout"
+      async: "{{ aide_timeout_effective_minutes | default(60) | int * 60 }}"
+      poll: 30
+      when: not ansible_check_mode
+
     # cloud-init's passwordless sudo for the image's own account, removed in
     # one of the two passes around the renewal: the one after it when this
     # run logs in as that account (roles/users/tasks/image_account_sudo.yml).
