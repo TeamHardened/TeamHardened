@@ -54,7 +54,7 @@ Each has a check-only option (`-CheckOnly`, `--check-only`, or no `--fix` for th
 3. **Shut the VM down from inside** once the installed system has booted (`sudo poweroff`), and run the script again, on Proxmox and vSphere with `--installed` / `-Installed`. It ejects the ISO, makes the disk the only boot device and lowers the memory from what the installer needed to what the server needs ([To install](../REQUIREMENTS.md#target-server--at-a-glance)). Hyper-V's script finds out by itself that the system is installed: the installer has written the distribution's boot entry.
 4. **Start it** and run the playbook's first run ([First run](../README.md#quick-start)).
 
-A VM imported from a Hyper-V golden image (`Import-VM -Copy -GenerateNewId`) is installed already: run the script on it before its first start, and it fixes the settings the export carried.
+A VM imported from a Hyper-V golden image (`Import-VM -Copy -GenerateNewId`) is installed already: run the script on it before its first start, and it fixes the settings the export carried. A Hyper-V VM made from a disk image instead (a distribution's cloud image, a copied VHDX) has no boot entry of its own, as its disk boots through the fallback loader: give the Hyper-V script `-Installed` too, or it counts the VM as not installed yet.
 
 ### What the hypervisor scripts set, and why
 

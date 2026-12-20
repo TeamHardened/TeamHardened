@@ -24,8 +24,8 @@ new to Hyper-V):
   - Static memory. The playbook sizes its services by the memory the guest
     sees; with dynamic memory that changes under it. Installers need more
     than the system they install (REQUIREMENTS.md, "To install"), so the VM
-    gets -InstallMemoryGB until the distribution's boot entry exists, and
-    -MemoryGB afterwards.
+    gets -InstallMemoryGB until the distribution's boot entry exists (or
+    -Installed is given), and -MemoryGB afterwards.
   - A static MAC address: the guest names its network by it, and Hyper-V
     Replica and DHCP reservations keep it.
   - DHCP guard and router guard on, MAC address spoofing off: a VM taken
@@ -40,7 +40,10 @@ new to Hyper-V):
   - A dynamic VHDX with 1 MB blocks, the size Microsoft advises for Linux
     file systems (the default 32 MB makes the file grow in large steps).
   - Once installed: the ISO ejected and the disk first in the boot order,
-    so the installer cannot start again at a reboot. Only while the VM is
+    so the installer cannot start again at a reboot. An installer writes the
+    distribution's own boot entry, which is how this script tells; a VM
+    made from a disk image (a cloud image, a copied VHDX) has none, as its
+    disk boots through the fallback \EFI\BOOT\BOOTX64.EFI: pass -Installed. Only while the VM is
     off: ejecting while the installer runs leaves it unable to restart
     ("Failed to execute shutdown binary").
 
@@ -87,6 +90,11 @@ system disk. Set storage_disk in the host's settings to it (usually
 The folder for the VM's files. Default: the host's default virtual machine
 folder.
 
+.PARAMETER Installed
+The system is installed though the firmware has no boot entry of its own:
+a VM made from a disk image. Without it such a VM counts as not installed,
+keeps its ISO and gets -InstallMemoryGB.
+
 .PARAMETER CheckOnly
 Report only; change nothing.
 
@@ -98,6 +106,10 @@ Start the VM afterwards, if it is off and the host has the memory free.
 
 .EXAMPLE
 .\Set-TeamHardenedVM.ps1 -Name web1 -CheckOnly
+
+.EXAMPLE
+.\Set-TeamHardenedVM.ps1 -Name web2 -Installed -MemoryGB 4
+A VM made from a cloud image, after its first boot.
 #>
 [CmdletBinding()]
 param(
@@ -111,6 +123,7 @@ param(
     [int]$DiskGB = 40,
     [int]$DataDiskGB = 0,
     [string]$Path,
+    [switch]$Installed,
     [switch]$CheckOnly,
     [switch]$Start
 )
@@ -187,6 +200,24 @@ function New-PoolMac {
 function Get-OsBootEntry($vm) {
     return @((Get-VMFirmware -VM $vm).BootOrder |
         Where-Object { $_.BootType -eq 'File' }) | Select-Object -First 1
+}
+
+# The ISO files attached to the VM's DVD drives, read from Hyper-V's WMI
+# classes: Get-VMDvdDrive keeps showing an ejected ISO for the rest of the
+# PowerShell session that read it before.
+function Get-AttachedIso {
+    $id = (Get-TheVM).VMId.Guid
+    return @(Get-CimInstance -Namespace root\virtualization\v2 -ClassName Msvm_StorageAllocationSettingData |
+        Where-Object { $_.ResourceSubType -eq 'Microsoft:Hyper-V:Virtual CD/DVD Disk' -and
+            $_.InstanceID -like "Microsoft:$id*" -and $_.HostResource })
+}
+
+# The entries the installed system boots from: its own boot entries, or with
+# none (a disk image, -Installed) the hard disks, whose fallback loader boots.
+function Test-SystemBootEntry($entry, $order) {
+    if (@($order | Where-Object { $_.BootType -eq 'File' }).Count) { return $entry.BootType -eq 'File' }
+    return ($entry.BootType -eq 'Drive' -and $entry.Device -and
+        $entry.Device.GetType().Name -eq 'HardDiskDrive')
 }
 
 # --- Check what can be checked before anything is changed ------------------
@@ -266,8 +297,8 @@ if ($vm.Generation -eq 2) {
 }
 
 # --- Memory and processors ---------------------------------------------------
-$installed = $false
-if ($vm.Generation -eq 2) { $installed = [bool](Get-OsBootEntry $vm) }
+$installed = $Installed.IsPresent
+if (-not $installed -and $vm.Generation -eq 2) { $installed = [bool](Get-OsBootEntry $vm) }
 $wantMemory = if ($installed) { $MemoryGB } else { [Math]::Max($InstallMemoryGB, $MemoryGB) }
 $wantBytes = [int64]($wantMemory * 1GB)
 
@@ -380,21 +411,30 @@ if ($vm.Generation -eq 2) {
     $dvds = @(Get-VMDvdDrive -VM $vm | Where-Object { $_.Path })
     if (-not $installed) {
         if ($dvds.Count -gt 0) {
-            Write-Result 'OK' 'Not installed yet: the ISO stays attached and first (run this again once installed)'
+            Write-Result 'OK' ('Not installed yet: the ISO stays attached and first (run this again once installed; ' +
+                'a VM made from a disk image has no boot entry of its own: pass -Installed)')
         } else {
             Write-Result 'MANUAL' 'No installer: no distribution boot entry and no ISO attached. Give -IsoPath to a new VM, or attach one: Set-VMDvdDrive.'
         }
     } else {
         Test-Setting -What 'Installer ISO ejected' -NeedsOff `
-            -Wrong 'an ISO is still attached' `
-            -Test { -not @(Get-VMDvdDrive -VM (Get-TheVM) | Where-Object { $_.Path }).Count } `
-            -Fix { Get-VMDvdDrive -VM (Get-TheVM) | Set-VMDvdDrive -Path $null }
+            -Wrong 'an ISO is attached' `
+            -Test { -not @(Get-AttachedIso).Count } `
+            -Fix {
+                # By controller and location: given the drive object (piped
+                # or -VMDvdDrive), Set-VMDvdDrive -Path $null leaves the ISO.
+                foreach ($dvd in @(Get-VMDvdDrive -VM (Get-TheVM) | Where-Object { $_.Path })) {
+                    Set-VMDvdDrive -VMName $Name -ControllerNumber $dvd.ControllerNumber `
+                        -ControllerLocation $dvd.ControllerLocation -Path $null
+                }
+            }
         Test-Setting -What 'The distribution boots first' -NeedsOff `
             -Wrong 'another device comes first' `
-            -Test { $first = (Get-VMFirmware -VM (Get-TheVM)).BootOrder[0]; $first.BootType -eq 'File' } `
+            -Test { $order = (Get-VMFirmware -VM (Get-TheVM)).BootOrder; Test-SystemBootEntry $order[0] $order } `
             -Fix {
                 $order = (Get-VMFirmware -VM (Get-TheVM)).BootOrder
-                $new = @($order | Where-Object { $_.BootType -eq 'File' }) + @($order | Where-Object { $_.BootType -ne 'File' })
+                $new = @($order | Where-Object { Test-SystemBootEntry $_ $order }) +
+                    @($order | Where-Object { -not (Test-SystemBootEntry $_ $order) })
                 Set-VMFirmware -VM (Get-TheVM) -BootOrder $new
             }
     }
