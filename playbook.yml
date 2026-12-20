@@ -203,6 +203,11 @@
   # minutes for the lock instead; other programs ignore the variable.
   environment:
     ZYPP_LOCK_TIMEOUT: "600"
+  vars:
+    # True on a full run, which ends with the integrity baselines step
+    # (in post_tasks); a run limited by --tags skips it, so the
+    # roles build and refresh AIDE's baseline themselves.
+    integrity_baselines_at_end: "{{ 'all' in ansible_run_tags }}"
 
   pre_tasks:
     # -------------------------------------------------------------------------
@@ -2324,31 +2329,50 @@
       ansible.builtin.meta: flush_handlers
 
     # §doc playbook.baselines — Integrity baselines brought up to date
-    # The file integrity checkers took their first baseline in their own
-    # roles, and roles after them install packages (the scanners, a desktop,
-    # backups): without this, the first check after a first run reported
-    # the playbook's own files as tampering, as CRIT. Each hook updates its
-    # baseline only when the installed package set changed since it was
-    # built (the base role's package-set-state), so on an ordinary run this
-    # costs a few seconds and accepts nothing. Samhain's, then AIDE's (which
-    # can take minutes, polled like the role's own AIDE runs).
-    - name: Find the integrity checkers' baseline refresh hooks
+    # The file integrity checkers' baselines describe the packages installed
+    # when they were built, and roles install packages up to the last one
+    # (the scanners, a desktop, backups). Without this, the first check
+    # after a first run reported the playbook's own files as tampering, as
+    # CRIT. On a first run AIDE's baseline is built here, once, after every
+    # role (roles/security_scanning/tasks/aide.yml says why): it hashes the
+    # whole disk, minutes to hours. Then each hook updates its baseline only
+    # when the installed package set changed since it was built (the base
+    # role's package-set-state), so on an ordinary run this costs a few
+    # seconds and accepts nothing. Samhain's first; AIDE's, which can take
+    # minutes, warns rather than fails when it runs out of time (§doc
+    # scan.aide-refresh).
+    - name: Find Samhain's baseline refresh hook
       ansible.builtin.stat:
-        path: "/usr/local/sbin/{{ item }}-post-update.sh"
-      loop: [samhain, aide]
-      register: _baseline_hooks
+        path: /usr/local/sbin/samhain-post-update.sh
+      register: _samhain_hook
 
-    - name: Bring the integrity baselines up to date if this run changed packages (may take minutes)
-      ansible.builtin.command: "{{ item.stat.path }}"
-      loop: "{{ _baseline_hooks.results | selectattr('stat.exists') | list }}"
-      loop_control:
-        label: "{{ item.item }}"
-      register: _baseline_refresh
-      # Both hooks say so before they update.
-      changed_when: "'Installed packages changed' in _baseline_refresh.stdout"
+    - name: Bring Samhain's baseline up to date if this run changed packages
+      ansible.builtin.command: /usr/local/sbin/samhain-post-update.sh
+      register: _samhain_refresh
+      # The hook says so before it updates.
+      changed_when: "'Installed packages changed' in _samhain_refresh.stdout"
       async: "{{ aide_timeout_effective_minutes | default(60) | int * 60 }}"
       poll: 30
-      when: not ansible_check_mode
+      when:
+        - _samhain_hook.stat.exists
+        - not ansible_check_mode
+
+    - name: Build AIDE's first baseline, after every role's packages
+      ansible.builtin.include_role:
+        name: security_scanning
+        tasks_from: aide-baseline.yml
+      when:
+        - security_scanning_enabled | bool
+        - aide_enabled | bool
+        - not ansible_check_mode
+
+    - name: Bring AIDE's baseline up to date if this run changed packages (may take minutes)
+      ansible.builtin.include_role:
+        name: security_scanning
+        tasks_from: aide-refresh.yml
+      when:
+        - security_scanning_enabled | bool
+        - aide_enabled | bool
 
     # cloud-init's passwordless sudo for the image's own account, removed in
     # one of the two passes around the renewal: the one after it when this

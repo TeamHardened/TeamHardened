@@ -1,0 +1,21 @@
+---
+# §doc scan.aide-duration — A scan's time counts in the same run
+# Every AIDE scan records how long it took (record-duration, base role), and
+# with aide_timeout_minutes: auto the time limit is three times the longest
+# record (roles/common/vars/main.yml). The pre_tasks read those records once,
+# at the start of the run, so without this a scan later in the same run got
+# the limit estimated before the first baseline existed: on a first run, the
+# disk-and-speed estimate, which a slow host can exceed. This adds the scan
+# that just ended to the run's own copy of the records.
+#
+# Input: _aide_scan, a finished command result (its start and end times).
+- name: Count this AIDE scan's time toward the run's later limits
+  ansible.builtin.set_fact:
+    host_durations: >-
+      {%- set fmt = '%Y-%m-%d %H:%M:%S.%f' -%}
+      {%- set seconds = ((_aide_scan.end | to_datetime(fmt)) - (_aide_scan.start | to_datetime(fmt))).total_seconds() | int -%}
+      {%- set d = host_durations | default({}) -%}
+      {{ d | combine({'aide-scan': (d['aide-scan'] | default([])) + [seconds]}) }}
+  when:
+    - _aide_scan.start | default('') | length > 0
+    - _aide_scan.end | default('') | length > 0

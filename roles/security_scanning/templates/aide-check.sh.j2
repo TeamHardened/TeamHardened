@@ -42,6 +42,15 @@ echo "" >> "$REPORT"
 exec 9>/run/aide.lock
 flock 9
 
+# No baseline yet because the playbook's run builds it at its end
+# (tasks/aide.yml, "The first baseline, at the end of a full run"): nothing
+# to compare with, and not an error. Only while the run's marker exists: a
+# baseline missing without it (deleted, or never built) is still reported.
+if [[ ! -e {{ security_scanning_aide_db_path | quote }} && -e /run/aide-baseline-pending ]]; then
+    echo "[$TIMESTAMP] No AIDE baseline yet: the playbook builds it (/run/aide-baseline-pending). No check."
+    exit 0
+fi
+
 AIDE_EXIT=0
 STARTED=$(date +%s)
 aide --config {{ security_scanning_aide_config | quote }} --check >> "$REPORT" 2>&1 9>&- || AIDE_EXIT=$?

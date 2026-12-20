@@ -179,51 +179,28 @@
     path: "{{ security_scanning_aide_db_path }}"
   register: security_scanning_aide_db
 
-# The time limit below, with aide_timeout_minutes: auto, comes from
-# how much the disk holds (roles/common/vars/main.yml): by now the packages
-# and images are in place, far more than when the run started, so the mounts
-# are read again.
-- name: Read how much the disk holds now, for the baseline's time limit
-  ansible.builtin.setup:
-    gather_subset: ['!all', '!min', 'hardware']
-    filter: ['ansible_mounts']
-  when:
-    - not security_scanning_aide_db.stat.exists
-    - aide_timeout_minutes | string == 'auto'
-
-# §doc scan.aide-baseline — The baseline, built once
-# Under the lock the check and the refresh take (aide-check.sh.j2): two
-# scans at once would each take twice as long. Not flock(1)'s own form
-# (flock FILE command): it hands its descriptor to aide, and Debian's
-# configuration runs the LVM tools, which report it as leaked, an error to
-# AIDE. aide gets no copy of it (9>&-). A finished baseline records how long
-# it took (record-duration, base role): later runs size the limit from it.
-- name: Initialise AIDE baseline database (first run only — may take several minutes)
-  ansible.builtin.command:
-    argv:
-      - bash
-      - -c
-      - >-
-        exec 9>/run/aide.lock && flock 9 && started=$(date +%s) &&
-        { {{ security_scanning_aide_init_command }} 9>&-; rc=$?;
-        if [ "$rc" -eq 0 ] && [ -x /usr/local/sbin/record-duration ]; then
-        /usr/local/sbin/record-duration aide-scan $(( $(date +%s) - started )) 9>&- || true; fi;
-        exit "$rc"; }
+# §doc scan.aide-baseline-when — The first baseline, at the end of a full run
+# The first baseline is a hash of every monitored file, so it should come
+# after the last package the run installs. Roles after this one install
+# more (the scanners below, the desktop, backups, the WAF): a baseline built
+# here was out of date by the run's end, and on a first run the host hashed
+# its whole disk three times (the baseline, the gui role's refresh, the
+# refresh at the end of the run). On a full run of playbook.yml
+# (integrity_baselines_at_end, set by the play) the baseline is built once,
+# at the end of the run (playbook.yml's post_tasks); a run limited by --tags,
+# which skips that step, builds it here (aide-baseline.yml), after the
+# refresh script it records the package set with is in place.
+# Until it exists the daily check would report the missing database as an
+# error; the marker below, in /run (gone at the next boot), tells it the
+# baseline is still to come (aide-check.sh.j2).
+- name: Mark the AIDE baseline as still to come
+  ansible.builtin.copy:
+    dest: /run/aide-baseline-pending
+    content: "The playbook builds the first AIDE baseline (roles/security_scanning/tasks/aide-baseline.yml).\n"
+    owner: root
+    group: root
+    mode: "0600"
   when: not security_scanning_aide_db.stat.exists
-  changed_when: true
-  # async allows the playbook to continue while the long-running init
-  # finishes; past the limit Ansible stops it and fails
-  async: "{{ aide_timeout_effective_minutes | int * 60 }}"
-  poll: 30
-
-# aide --init writes to security_scanning_aide_db_new_path (database_out in
-# aide.conf); the active baseline is database_in, so move it into place.
-- name: Move new AIDE database to active path
-  ansible.builtin.command: "mv {{ security_scanning_aide_db_new_path }} {{ security_scanning_aide_db_path }}"
-  when:
-    - not security_scanning_aide_db.stat.exists
-  changed_when: true
-  failed_when: false # safe: the file may already be in place on some distros
 
 - name: Deploy AIDE check script
   ansible.builtin.template:
@@ -334,12 +311,11 @@
     mode: "0750"
     validate: bash -n %s
 
-# A new baseline describes the packages installed now; record which ones, so
-# the post-update hook can tell later whether packages changed since.
-- name: Record the package set the first AIDE baseline describes
-  ansible.builtin.command: /usr/local/sbin/aide-post-update.sh --record
-  changed_when: true
-  when: not security_scanning_aide_db.stat.exists
+- name: Build the first AIDE baseline, unless the end of this run builds it
+  ansible.builtin.include_tasks: aide-baseline.yml
+  when:
+    - not security_scanning_aide_db.stat.exists
+    - not (integrity_baselines_at_end | default(false) | bool)
 
 - name: Create systemd drop-in directories for the package updater units
   ansible.builtin.file:

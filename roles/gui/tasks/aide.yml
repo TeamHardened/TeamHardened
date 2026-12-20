@@ -2,25 +2,19 @@
 # §doc gui.aide — The AIDE baseline after the desktop comes or goes
 # Installing or removing the desktop changes thousands of files AIDE
 # watches; without a new baseline the next daily check reports every one.
-# The security_scanning role's aide-post-update.sh is the one way the
-# baseline is refreshed: it rebuilds it only when the set of installed
-# packages changed since the baseline was built, and logs what it accepted
-# (/var/log/aide/aide-update.log). A run that installed or removed nothing
-# leaves the baseline as it is, so nothing else is quietly accepted. On a
-# host without AIDE (or before the security_scanning role first ran) the
-# script is absent and there is no baseline to refresh.
-- name: Check whether AIDE's baseline refresh is installed
-  ansible.builtin.stat:
-    path: /usr/local/sbin/aide-post-update.sh
-  register: _gui_aide_refresh
-
-- name: Refresh the AIDE baseline if packages changed (may take several minutes)
-  ansible.builtin.command: /usr/local/sbin/aide-post-update.sh
-  register: _gui_aide_refreshed
-  changed_when: "'running aide --update' in _gui_aide_refreshed.stdout"
+# The security_scanning role's refresh (its tasks/aide-refresh.yml) rebuilds
+# it only when the set of installed packages changed since the baseline was
+# built, and logs what it accepted (/var/log/aide/aide-update.log). A run
+# that installed or removed nothing leaves the baseline as it is, so nothing
+# else is quietly accepted. A full run of playbook.yml refreshes it once at
+# its end, after every role (integrity_baselines_at_end), so this one runs
+# only on a run limited by --tags, which skips that step: a refresh here as
+# well hashed the whole disk twice.
+- name: Refresh the AIDE baseline after the desktop changed
+  ansible.builtin.include_role:
+    name: security_scanning
+    tasks_from: aide-refresh.yml
   when:
     - aide_enabled | bool
     - security_scanning_enabled | bool
-    - _gui_aide_refresh.stat.exists
-  async: "{{ aide_timeout_effective_minutes | int * 60 }}"
-  poll: 30
+    - not (integrity_baselines_at_end | default(false) | bool)

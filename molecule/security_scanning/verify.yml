@@ -9,7 +9,8 @@
 #      with host-alert (syslog local3) whose saved report names the file
 #      — but not one planted in a project's container storage, which AIDE
 #      leaves out (aide_skip_container_storage), nor ones in sudo's
-#      recordings and the audit logs (aide_skip_changing_data)
+#      recordings and the audit logs (aide_skip_changing_data); without a
+#      baseline the check alerts, unless the playbook marked one pending
 #   4. the weekly rootkit scan runs to its end from its service
 #   5. Logwatch hands its digest to host-alert (--message)
 #   6. the compliance scans (DevSec baselines, Lynis) run, raise their
@@ -221,6 +222,40 @@
           - >-
             aide_timeout.stdout is search('subject="security-scan-aide.service stopped at its time limit on ')
         fail_msg: "{{ aide_timeout.stdout_lines }} {{ aide_timeout.stderr_lines }}"
+
+    # -------------------------------------------------------------------------
+    # 3c. A baseline still to come is not an error; a missing one is
+    # -------------------------------------------------------------------------
+    # A full run of playbook.yml builds the first baseline at its end, and
+    # marks it pending until then (tasks/aide.yml): the daily check skips
+    # quietly. Without the marker, a missing baseline is still reported.
+    - name: Read where this family keeps the AIDE baseline
+      ansible.builtin.include_vars: ../../roles/security_scanning/vars/{{ ansible_facts.os_family }}.yml
+
+    - name: Run the AIDE check without a baseline, with and without the marker
+      ansible.builtin.shell: |
+        set -u
+        db={{ security_scanning_aide_db_path | quote }}
+        mv "$db" "$db.molecule"
+        touch /run/aide-baseline-pending
+        printf 'pending: '; HOST_ALERT_DRY_RUN=1 /usr/local/sbin/aide-check.sh 2>&1 | tail -n 1; echo "rc=${PIPESTATUS[0]}"
+        rm -f /run/aide-baseline-pending
+        printf 'missing: '; HOST_ALERT_DRY_RUN=1 /usr/local/sbin/aide-check.sh > /tmp/molecule-aide-missing 2>&1; echo "rc=$?"
+        grep -c '^Subject: ' /tmp/molecule-aide-missing || true
+        mv "$db.molecule" "$db"; rm -f /tmp/molecule-aide-missing
+      args:
+        executable: /bin/bash
+      register: aide_pending
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the pending baseline is skipped and the missing one alerted
+      ansible.builtin.assert:
+        that:
+          - aide_pending.stdout is search('pending. \[.*\] No AIDE baseline yet. the playbook builds it')
+          - aide_pending.stdout is search('pending. .*\nrc=0')
+          - aide_pending.stdout is search('missing. rc=.*\n[1-9]')
+        fail_msg: "{{ aide_pending.stdout_lines }} {{ aide_pending.stderr_lines }}"
 
     # -------------------------------------------------------------------------
     # 4. The rootkit scan runs from its service

@@ -1,0 +1,112 @@
+---
+# The first AIDE baseline, built where tasks/aide.yml decides: in this role,
+# or on a full run of playbook.yml at the run's end, after every role has
+# installed its packages (tasks/aide.yml says why).
+# Does nothing where a baseline exists: building one over it would replace
+# the record of the known-good server.
+- name: Load OS-family-specific variables (for the AIDE paths)
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
+
+- name: Check whether an AIDE baseline exists
+  ansible.builtin.stat:
+    path: "{{ security_scanning_aide_db_path }}"
+  register: _aide_baseline_db
+
+# Deployed by tasks/aide.yml before this: without it this role has not set
+# AIDE up on this host yet (a full run with --skip-tags security_scanning).
+- name: Check that this role has set AIDE up
+  ansible.builtin.stat:
+    path: /usr/local/sbin/aide-post-update.sh
+  register: _aide_baseline_hook
+
+- name: Note whether the first baseline is still to be built
+  ansible.builtin.set_fact:
+    _aide_baseline_needed: "{{ not _aide_baseline_db.stat.exists and _aide_baseline_hook.stat.exists }}"
+
+- name: Build the first AIDE baseline
+  when: _aide_baseline_needed | bool
+  block:
+    # The time limit below, with aide_timeout_minutes: auto, comes from
+    # how much the disk holds (roles/common/vars/main.yml): by now the
+    # packages and images are in place, far more than when the run started,
+    # so the mounts are read again.
+    - name: Read how much the disk holds now, for the baseline's time limit
+      ansible.builtin.setup:
+        gather_subset: ['!all', '!min', 'hardware']
+        filter: ['ansible_mounts']
+      when: aide_timeout_minutes | string == 'auto'
+
+    # §doc scan.aide-baseline — The baseline, built once
+    # Under the lock the check and the refresh take (aide-check.sh.j2): two
+    # scans at once would each take twice as long. Not flock(1)'s own form
+    # (flock FILE command): it hands its descriptor to aide, and Debian's
+    # configuration runs the LVM tools, which report it as leaked, an error
+    # to AIDE. aide gets no copy of it (9>&-). A finished baseline records
+    # how long it took (record-duration, base role): later scans, in this
+    # run too (aide-duration.yml), size their limit from it. A baseline that
+    # runs out of time fails the run, unlike a refresh (aide-refresh.yml):
+    # without one the daily check has nothing to compare with. The next run
+    # would give it the same estimate, so the message names the setting.
+    - name: Initialise AIDE baseline database (first run only — may take several minutes)
+      ansible.builtin.command:
+        argv:
+          - bash
+          - -c
+          - >-
+            exec 9>/run/aide.lock && flock 9 && started=$(date +%s) &&
+            { {{ security_scanning_aide_init_command }} 9>&-; rc=$?;
+            if [ "$rc" -eq 0 ] && [ -x /usr/local/sbin/record-duration ]; then
+            /usr/local/sbin/record-duration aide-scan $(( $(date +%s) - started )) 9>&- || true; fi;
+            exit "$rc"; }
+      register: _aide_baseline_init
+      changed_when: true
+      # async allows the playbook to continue while the long-running init
+      # finishes; past the limit Ansible stops it and fails
+      async: "{{ aide_timeout_effective_minutes | int * 60 }}"
+      poll: 30
+
+  rescue:
+    - name: Explain a first baseline that ran out of time
+      ansible.builtin.fail:
+        msg: >-
+          {{ ansible_failed_result.msg | default('The AIDE baseline failed') }}.
+          {% if 'Timeout exceeded' in (ansible_failed_result.msg | default(''))
+                or 'did not complete' in (ansible_failed_result.msg | default('')) %}
+          The first AIDE baseline did not finish within {{ aide_timeout_effective_minutes }}
+          minutes, {{ "the limit estimated from this host's disk and speed"
+          if aide_timeout_minutes | string == 'auto' else 'the limit aide_timeout_minutes sets' }}.
+          A rerun would give it the same limit: set aide_timeout_minutes for
+          this host (hosts.yml) to a longer one, such as
+          {{ aide_timeout_effective_minutes | int * 3 }}, and run the playbook again.
+          {% endif %}
+
+- name: Move new AIDE database to active path
+  # aide --init writes to security_scanning_aide_db_new_path (database_out in
+  # aide.conf); the active baseline is database_in, so move it into place.
+  ansible.builtin.command: "mv {{ security_scanning_aide_db_new_path }} {{ security_scanning_aide_db_path }}"
+  when: _aide_baseline_needed | bool
+  changed_when: true
+  failed_when: false # safe: the file may already be in place on some distros
+
+# A new baseline describes the packages installed now; record which ones, so
+# the post-update hook can tell later whether packages changed since.
+- name: Record the package set the first AIDE baseline describes
+  ansible.builtin.command: /usr/local/sbin/aide-post-update.sh --record
+  changed_when: true
+  when: _aide_baseline_needed | bool
+
+- name: Count the baseline's time toward the run's later AIDE limits
+  ansible.builtin.include_tasks: aide-duration.yml
+  vars:
+    _aide_scan: "{{ _aide_baseline_init }}"
+  when:
+    - _aide_baseline_needed | bool
+    - _aide_baseline_init is succeeded
+
+# The daily check stays quiet while this exists and there is no baseline
+# yet (aide-check.sh.j2); with the baseline built it is no longer needed.
+- name: Remove the pending-baseline marker
+  ansible.builtin.file:
+    path: /run/aide-baseline-pending
+    state: absent
+  when: _aide_baseline_needed | bool
