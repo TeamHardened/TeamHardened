@@ -180,7 +180,7 @@ Run it from PowerShell, in the repository's WSL path, with Packer's ISO cache an
 ```powershell
 Set-Location \\wsl.localhost\<distribution>\home\<you>\TeamHardened
 Copy-Item packer\vars\hyperv.pkrvars.hcl.example packer\vars\hyperv.pkrvars.hcl
-# Edit: hyperv_iso_url and os_family (Ubuntu, Debian or Rocky), hyperv_switch_name,
+# Edit: hyperv_iso_url and os_family (Ubuntu, Debian, Rocky or openSUSE), hyperv_switch_name,
 # hyperv_output_directory (e.g. C:/HyperV/golden-ubuntu), deployment
 
 $env:PACKER_CACHE_DIR = "$env:LOCALAPPDATA\packer\cache"

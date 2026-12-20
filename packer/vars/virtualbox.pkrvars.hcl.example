@@ -33,7 +33,10 @@ vbox_iso_checksum = "sha256:REPLACE_WITH_CHECKSUM"
 # Name for the exported VM artifact.
 vbox_vm_name = "golden-bootstrap"
 
-# VM resources.
+# VM resources. The installer needs more memory than the server will:
+# 2048 suits Debian's netinst, Ubuntu's live-server, Rocky's minimal and
+# openSUSE's offline ISO; Rocky's boot ISO, which downloads its packages,
+# needs 3072 (REQUIREMENTS.md, "To install").
 vbox_cpus   = 2
 vbox_memory = 2048
 

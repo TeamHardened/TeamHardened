@@ -12,7 +12,16 @@ Every run of the playbook checks the server against these figures and warns when
 | **RAM** | 3 GB; 2 GB with no website, 1 GB also with `clamav_enabled: false` | 4 GB, plus what your other projects need |
 | **Disk** | 15 GB; 10 GB with no website | 20 GB, plus your projects' images and data |
 
-**To install,** give the server more memory than it needs to run: at least 2 GB, and 4 GB is safe. Lower it afterwards if you like. Ubuntu Server's installer finished without an error at 1.5 GB, but each server then failed at its first boot ("Unable to mount root fs"). The installer was probably short of memory as it wrote the start-up image (initramfs). The golden image builds ([packer/](packer/README.md)) install with 2 GB, and 4 GB on Hyper-V.
+**To install,** give the server more memory than it needs to run, and lower it afterwards if you like. Every family's installer needs more than the system it installs:
+
+| Distribution | Memory to install |
+|---|---|
+| Debian 13 | 2 GB; its text installer needs far less |
+| Ubuntu Server 26.04 | 2 GB at least. Its installer finished without an error at 1.5 GB, but each server then failed at its first boot ("Unable to mount root fs"), probably short of memory as it wrote the start-up image (initramfs) |
+| Rocky Linux 10 / AlmaLinux 10 | 2 GB from the minimal or DVD ISO; 3 GB from the boot ISO, which downloads the packages as it installs ([Red Hat's minimums 🡽](https://docs.redhat.com/en/documentation/Red_Hat_Enterprise_Linux/10/html/automatically_installing_rhel/system-requirements-and-supported-architectures)) |
+| openSUSE Leap 16.1 | 2 GB from the offline ISO: the golden image's unattended install with Agama, its new installer, passed at 2 GB. Someone could not install Leap 16.0 at 2 GB ([LWN 🡽](https://lwn.net/Articles/1107830/)), without saying how; if an install runs short, retry with 4 GB |
+
+The golden image builds ([packer/](packer/README.md)) install with 2 GB, and 4 GB on Hyper-V.
 
 **Disk, installed by hand:** with the default `storage_layout: volumes`, leave at least 19 GB of the disk unallocated in the installer ([Installing by hand](roles/base/README.md#separate-volumes-for-what-can-fill-the-disk)).
 

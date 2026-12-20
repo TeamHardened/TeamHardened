@@ -70,7 +70,10 @@ proxmox_iso_checksum = "sha256:REPLACE_WITH_CHECKSUM"
 # In Proxmox UI: Datacenter → Storage → local → Content shows ISOs.
 proxmox_iso_storage = "local"
 
-# VM resources.
+# VM resources. The installer needs more memory than the server will:
+# 2048 suits Debian's netinst, Ubuntu's live-server, Rocky's minimal and
+# openSUSE's offline ISO; Rocky's boot ISO, which downloads its packages,
+# needs 3072 (REQUIREMENTS.md, "To install").
 proxmox_cores  = 2
 proxmox_memory = 2048
 

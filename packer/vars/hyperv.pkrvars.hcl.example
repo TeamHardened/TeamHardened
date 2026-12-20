@@ -56,7 +56,10 @@ hyperv_vm_name = "golden-bootstrap"
 # \\wsl.localhost\ paths).
 hyperv_output_directory = "C:/HyperV/golden-bootstrap"
 
-# VM resources.
+# VM resources. The installer needs more memory than the server will:
+# 2048 suits Debian's netinst, Ubuntu's live-server, Rocky's minimal and
+# openSUSE's offline ISO; Rocky's boot ISO, which downloads its packages,
+# needs 3072 (REQUIREMENTS.md, "To install").
 hyperv_cpus   = 2
 hyperv_memory = 2048
 
