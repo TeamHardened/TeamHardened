@@ -95,6 +95,7 @@ python3 ci/check-samples.py
 python3 ci/check-readme-skeleton.py
 python3 ci/check-alert-path.py
 python3 ci/check-jinja-backslashes.py
+python3 ci/check-run-gates.py
 bash ci/check-role-parity.sh
 
 # 3. YAML structure check
@@ -215,6 +216,7 @@ Lines marked `WARNING` do not fail CI — they are style notes. Lines marked `ER
 | [`ci/check-readme-skeleton.py`](check-readme-skeleton.py) | A `roles/<role>/README.md` has other level-2 sections than the [skeleton](../docs/design/education-plan.md#5-the-feature-readme-skeleton), or has them out of order, or lacks "On your runtime" although the role reads `container_platform`; or a `§doc` settings section in the roles' defaults lacks exactly one `# Learn: <path>#<anchor>` line, or its anchor resolves to nothing | Rename or move the heading (extra sections become `###` under a skeleton one), add the runtime section, or add or fix the Learn: pointer |
 | [`ci/check-alert-path.py`](check-alert-path.py) | A script in `roles/` or the playbooks runs `sendmail`, `mail -s` or `mailx`, or logs to `local3` with `logger`, instead of raising its alert with `host-alert` (which logs it, saves the report and has a summary emailed). The helper, the mailer and the mail relay are allowed | Pipe the report to `host-alert --tag <program> --severity <level> --subject "<text>"`; see `roles/base/templates/host-alert.j2` |
 | [`ci/check-jinja-backslashes.py`](check-jinja-backslashes.py) | Two backslashes in a row inside `{{ }}` in a YAML value (as YAML reads it). Ansible hands them to the filter as two, so `'\\.'` matches a backslash, not a dot, and the filter quietly matches nothing | Write one backslash (`'\.'`, `'\s'`, `'\1'`); in double-quoted YAML `"\\."` is already read as one |
+| [`ci/check-run-gates.py`](check-run-gates.py) | A task in `playbook.yml` whose `when` reads `ansible_run_tags` or `ansible_skip_tags` (the firewall prune's full-run gate) does not open on a full run (no tag options, `--tags all`), or opens on a `--tags` or `--skip-tags` run, under the installed ansible-core. A gate that never opens fails silently: the task only ever shows "skipping" | Compare the tag variables as lists, whatever type ansible-core gives them: `ansible_run_tags \| list == ['all']`, `ansible_skip_tags \| list \| length == 0` |
 | [`ci/check-role-parity.sh`](check-role-parity.sh) | A `roles/<name>/` has no `README.md`, is not run by `playbook.yml`, or is not linked from `README.md` (or `playbook.yml` runs a role that does not exist) | Add the README, the playbook entry or the README link |
 
 ---

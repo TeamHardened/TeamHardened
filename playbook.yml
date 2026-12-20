@@ -2248,14 +2248,17 @@
     # Full runs only: with --tags or --skip-tags some roles did not run and
     # recorded nothing, so their rules would wrongly look stale. Hand-made
     # rules (no marker) are never touched. See roles/firewall/README.md .
+    # The tag variables are compared as lists: ansible-core 2.21 made
+    # ansible_run_tags a tuple, which never equals a list, and the gate
+    # stayed shut on every run (ci/check-run-gates.py checks it opens).
     - name: Delete playbook-created firewall rules that are no longer configured
       ansible.builtin.include_role:
         name: firewall
         tasks_from: prune
       when:
         - firewall_prune_enabled | default(true) | bool
-        - ansible_run_tags == ['all']
-        - ansible_skip_tags | length == 0
+        - ansible_run_tags | list == ['all']
+        - ansible_skip_tags | list | length == 0
         # The firewall role ran in this play (it starts the managed list).
         - firewall_ufw_managed_rules is defined
 

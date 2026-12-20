@@ -26,7 +26,7 @@
 #                     check-vars-consumed.py , check-profiles.py ,
 #                     check-doc-links.py , check-samples.py , check-readme-skeleton.py ,
 #                     check-alert-path.py , check-jinja-backslashes.py ,
-#                     check-role-parity.sh
+#                     check-run-gates.py , check-role-parity.sh
 #   yamllint        — YAML structure across all .yml files
 #   shellcheck      — the bash scripts in packer/scripts/ and ci/
 #   packer          — fmt, then validate every platform (ci/check-packer.sh)
@@ -145,6 +145,13 @@ jobs:
       - name: No doubled backslash inside {{ }} in YAML (it reaches the filter as two)
         if: ${{ !cancelled() }}
         run: python3 ci/check-jinja-backslashes.py
+
+      # A `when` that reads ansible_run_tags must open on a full run: the
+      # firewall prune's gate stayed shut when ansible-core changed the
+      # variable's type. Runs ansible-playbook on localhost.
+      - name: Full-run gates open on a full run, and only then
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python3 ci/check-run-gates.py
 
       - name: Every role has a README, a playbook entry and a README.md link
         if: ${{ !cancelled() }}
