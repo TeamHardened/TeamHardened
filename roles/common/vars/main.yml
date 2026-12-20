@@ -634,6 +634,25 @@ required_secrets:
     vars: [vault_backup_restic_password]
     what: the passphrase that encrypts the backups, the only key to them (keep a copy outside the server)
     until: backup_enabled false
+  - feature: Grafana, on this monitoring server (monitoring_enabled)
+    needed: >-
+      {{ (monitoring_enabled | bool) and inventory_hostname in groups.get('monitoring_server', [])
+         and 'grafana' in monitoring_services }}
+    vars: [vault_monitoring_grafana_admin_password]
+    what: >-
+      the password of Grafana's admin account, 16 characters or more (generate
+      one with: openssl rand -base64 32); a vault the first run created has it
+    until: leave grafana out of this host's monitoring_services
+  - feature: monitoring without a VPN (exporters scraped over TLS)
+    needed: >-
+      {{ (monitoring_enabled | bool) and not (wireguard_enabled | default(false) | bool)
+         and not (tailscale_enabled | default(false) | bool) }}
+    vars: [vault_monitoring_scrape_password]
+    what: >-
+      the password Prometheus sends with each scrape, 16 characters or more
+      (generate one with: openssl rand -base64 32); a vault the first run
+      created has it
+    until: monitoring_enabled false, or a VPN (wireguard_enabled or tailscale_enabled)
   - feature: remote desktop (gui_remote_access xrdp, Rocky and AlmaLinux)
     needed: >-
       {{ (gui_enabled | default(false) | bool) and gui_remote_access | default('none') == 'xrdp'

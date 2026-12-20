@@ -277,7 +277,7 @@ On the monitoring server (where the services are spread out, on the host that ru
 ### Enabling
 
 1. Put the host in `[monitoring_server]`, give it `container_platform: podman` (the default) or `docker`, and set [`monitoring_enabled: true`](../common/defaults/main/monitoring.yml#L6 "§doc mon.enable-setting"). To spread the services over several hosts, put each in the group with its `monitoring_services` in its `host_vars`, and give them a VPN.
-2. Add `vault_monitoring_grafana_admin_password` (16+ characters) to `secrets.yml`, and without a VPN the exporter's scrape password. Create the [heartbeat](#the-heartbeat)'s check and have its ping URL ready: the first run asks for it; on a deployment that already has a vault, add it as `vault_monitoring_heartbeat_url`.
+2. Create the [heartbeat](#the-heartbeat)'s check and have its ping URL ready. With monitoring on from the first run, the run that creates `secrets.yml` asks for the URL and generates Grafana's admin password and the exporters' scrape password into it (`ansible-vault view` shows them). On a deployment that already has a vault, add them yourself: `vault_monitoring_heartbeat_url`, `vault_monitoring_grafana_admin_password` (16+ characters) and, without a VPN, `vault_monitoring_scrape_password`; the run says which are missing before it changes anything.
 3. Run the full playbook against all hosts, so every exporter has recorded its target. `--tags monitoring_server` and `--tags projects` each run both roles.
 
 ### Accessing Grafana and Prometheus

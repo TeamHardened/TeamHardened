@@ -157,7 +157,7 @@ The exporter runs on the host itself, the same with Podman, Docker or Kubernetes
 
 1. Put a host in the `[monitoring_server]` inventory group (it runs the [monitoring_server](../monitoring_server/README.md) role).
 2. Set [`monitoring_enabled: true`](../common/defaults/main/monitoring.yml#L6 "§doc mon.enable-setting").
-3. Without a VPN, add `vault_monitoring_scrape_password` (16+ characters, `openssl rand -base64 32`) to `secrets.yml`.
+3. Without a VPN, the exporters need `vault_monitoring_scrape_password` (16+ characters) in `secrets.yml`. The first run generates it when monitoring is on as it creates the vault; for a vault that already exists, add one (`openssl rand -base64 32`).
 4. Run the full playbook against all hosts: each exporter records its scrape target on the controller for the monitoring server.
 
 ### Collectors and exclusions

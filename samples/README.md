@@ -11,7 +11,7 @@ projects:
     waf: {server_names: [blog.example.org], upstream_port: 20001}
 ```
 
-With no `branch`, the host follows the sample's default branch: each fix the sample releases reaches it through the [checked update](../roles/projects/README.md), backed up and rolled back if it fails. `branch: v1.0.0` holds it at that release instead, and every run [warns](../playbook.yml#L1852 "§doc playbook.samples-older") while that is older than the release this playbook pins. A sample with several services in directories of their own (honeypot, monitoring) names one with `compose_file: cowrie/docker-compose.yml`. To change a sample, fork its repository (or copy it into one of your own) and give that repository's URL instead: nothing else changes, and a fork of the WordPress sample keeps its [installer](../roles/projects/tasks/samples.yml#L8 "§doc projects.wordpress-install").
+With no `branch`, the host follows the sample's default branch: each fix the sample releases reaches it through the [checked update](../roles/projects/README.md), backed up and rolled back if it fails. `branch: v1.0.0` holds it at that release instead, and every run [warns](../playbook.yml#L1879 "§doc playbook.samples-older") while that is older than the release this playbook pins. A sample with several services in directories of their own (honeypot, monitoring) names one with `compose_file: cowrie/docker-compose.yml`. To change a sample, fork its repository (or copy it into one of your own) and give that repository's URL instead: nothing else changes, and a fork of the WordPress sample keeps its [installer](../roles/projects/tasks/samples.yml#L8 "§doc projects.wordpress-install").
 
 | Sample | What it is | Where it runs | Tested as a project |
 |---|---|---|---|
@@ -29,9 +29,9 @@ A separate server can itself be a host this playbook provisions, running the sam
 
 ## Each sample is its own repository
 
-Each directory here is a git submodule: a repository of its own under [TeamHardened on Codefloe 🡽](https://codefloe.com/TeamHardened), with its own license, CHANGELOG and released versions, so it also serves as a hardened starting point on any Compose host, with or without this playbook. [`samples_pinned`](../roles/common/vars/main.yml#L633 "§doc samples.pinned") names the release each submodule is pinned to, the one this playbook was tested with; `git submodule status` shows the same. [`samples_repo_base`](../roles/common/defaults/main/projects.yml#L93 "§doc projects.samples-base") is where the repositories are, for the first run's prompt and the monitoring server: point it at a mirror or your fork's group.
+Each directory here is a git submodule: a repository of its own under [TeamHardened on Codefloe 🡽](https://codefloe.com/TeamHardened), with its own license, CHANGELOG and released versions, so it also serves as a hardened starting point on any Compose host, with or without this playbook. [`samples_pinned`](../roles/common/vars/main.yml#L664 "§doc samples.pinned") names the release each submodule is pinned to, the one this playbook was tested with; `git submodule status` shows the same. [`samples_repo_base`](../roles/common/defaults/main/projects.yml#L93 "§doc projects.samples-base") is where the repositories are, for the first run's prompt and the monitoring server: point it at a mirror or your fork's group.
 
-Hosts never need the submodules: they clone the samples' repositories. The control node does for a monitoring host, so clone the playbook with them (`git clone --recurse-submodules`) or fetch them in a clone you already have (`git submodule update --init`); a monitoring host's run [stops before it changes anything](../playbook.yml#L1830 "§doc playbook.samples-checked-out") without them.
+Hosts never need the submodules: they clone the samples' repositories. The control node does for a monitoring host, so clone the playbook with them (`git clone --recurse-submodules`) or fetch them in a clone you already have (`git submodule update --init`); a monitoring host's run [stops before it changes anything](../playbook.yml#L1857 "§doc playbook.samples-checked-out") without them.
 
 Two ties remain between a sample and the playbook:
 

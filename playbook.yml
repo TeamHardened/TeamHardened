@@ -1609,6 +1609,8 @@
         # heartbeat's ping URL, and a new vault password, then write the file
         # already encrypted (Ansible's vault filter, on
         # this control node: the secrets never touch the disk in the clear).
+        # Passwords that only the hosts use between themselves (monitoring's)
+        # are generated instead of asked for.
         # Every later run needs --ask-vault-pass; other secrets are added with
         # ansible-vault edit (every secret: vault/secrets.yml.example).
         - name: Prompt for the SMTP login, a vault password and the heartbeat URL
@@ -1688,6 +1690,21 @@
           no_log: true
           when: not _vault_file.stat.exists
 
+        # Grafana's admin password and the exporters' scrape password are
+        # shared only between the hosts (and Grafana's login page), so nobody
+        # needs to invent them: 32 random letters and digits each, the same
+        # on every host (run_once sets a fact on all of them).
+        - name: Generate the monitoring passwords
+          ansible.builtin.set_fact:
+            _vault_generated:
+              vault_monitoring_grafana_admin_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}"
+              vault_monitoring_scrape_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}"
+          run_once: true
+          no_log: true
+          when:
+            - not _vault_file.stat.exists
+            - monitoring_enabled | bool
+
         - name: Write the encrypted vault file
           ansible.builtin.copy:
             dest: "{{ inventory_dir }}/group_vars/all/secrets.yml"
@@ -1709,6 +1726,9 @@
               {% if _vault_secrets[4] | length > 0 %}
               vault_monitoring_heartbeat_url: {{ _vault_secrets[4] | to_json }}
               {% endif %}
+              {% for name, value in (_vault_generated | default({})).items() %}
+              {{ name }}: {{ value | to_json }}  # generated
+              {% endfor %}
           delegate_to: localhost
           run_once: true
           become: false
@@ -1724,6 +1744,8 @@
             vault_protonmail_email: "{{ _vault_secrets[0] if mail_relay_provider == 'protonmail' else omit }}"
             vault_protonmail_bridge_password: "{{ _vault_secrets[1] if mail_relay_provider == 'protonmail' else omit }}"
             vault_monitoring_heartbeat_url: "{{ _vault_secrets[4] if _vault_secrets[4] | length > 0 else omit }}"
+            vault_monitoring_grafana_admin_password: "{{ _vault_generated.vault_monitoring_grafana_admin_password if _vault_generated is defined else omit }}"
+            vault_monitoring_scrape_password: "{{ _vault_generated.vault_monitoring_scrape_password if _vault_generated is defined else omit }}"
           no_log: true
           when: not _vault_file.stat.exists
 
@@ -1733,6 +1755,11 @@
               Created {{ inventory_dir }}/group_vars/all/secrets.yml, encrypted
               with the vault password you chose. Every later run needs it: add
               --ask-vault-pass. Add other secrets with: ansible-vault edit
+              {{ inventory_dir }}/group_vars/all/secrets.yml {{ _generated_note if _vault_generated is defined else '' }}
+          vars:
+            _generated_note: >-
+              . Grafana's admin password (user admin) was generated for you, with
+              the monitoring scrape password: read it with ansible-vault view
               {{ inventory_dir }}/group_vars/all/secrets.yml
           run_once: true
           when: not _vault_file.stat.exists
