@@ -155,8 +155,8 @@ echo "==> Firewall: SSH only"
 # firewalld masked), so this only has to hold until the first run.
 if ! command -v ufw >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
   # Debian's images have no firewall at all; UFW is what the playbook uses.
-  DEBIAN_FRONTEND=noninteractive apt-get -q update
-  DEBIAN_FRONTEND=noninteractive apt-get -q -y install ufw
+  DEBIAN_FRONTEND=noninteractive apt-get -qq update
+  DEBIAN_FRONTEND=noninteractive apt-get -qq -y -o Dpkg::Use-Pty=0 install ufw >/dev/null
 fi
 if command -v ufw >/dev/null 2>&1 && ! systemctl is-active --quiet firewalld; then
   ufw default deny incoming
