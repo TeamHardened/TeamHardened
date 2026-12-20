@@ -62,6 +62,7 @@
     owner: root
     group: root
     mode: "0644"
+  register: _base_blocklist_file
 
 # The loader writes "-" and "_" in module names as the same character.
 - name: Name the refused modules as the loader does
@@ -77,6 +78,8 @@
   register: _base_softdep_files
   changed_when: false
   failed_when: _base_softdep_files.rc > 1
+  # Read-only: it runs in --check mode too, so the files are still found.
+  check_mode: false
 
 - name: Read them
   ansible.builtin.slurp:
@@ -115,6 +118,7 @@
   loop: "{{ _base_softdep_hide | selectattr('whole') | list }}"
   loop_control:
     label: "{{ item.name }}"
+  register: _base_softdep_hidden
 
 - name: Read the softdeps built into this kernel's modules
   ansible.builtin.slurp:
@@ -130,14 +134,34 @@
 
 # It lists the modules it would load first (libraries such as crc16, which
 # are harmless), then the refused module's own step: install /bin/false.
+# -n is the loader's dry run: nothing loads, so this runs in --check mode
+# too (the command module would skip it, and the check below would then
+# find no answer and name every module).
 - name: Ask the module loader what it would do for each refused module
   ansible.builtin.command: modprobe -n -v {{ item }}
   loop: "{{ _base_modules_refused }}"
   register: _base_modules_check
   changed_when: false
   failed_when: false
+  check_mode: false
+
+# In --check mode the files above are not written: where one would change
+# (a first run, a module added to the blocklist), the loader still reads
+# the old ones, and its answer says nothing about the run to come.
+- name: Note whether the loader's answer is about the files this run writes
+  ansible.builtin.set_fact:
+    _base_modules_check_waits: >-
+      {{ ansible_check_mode and (_base_blocklist_file is changed or _base_softdep_hidden is changed) }}
+
+- name: Say the loader check waits for a real run
+  ansible.builtin.debug:
+    msg: >-
+      --check: the module blocklist would change, so whether each refused
+      module stays unloaded is checked on the next real run.
+  when: _base_modules_check_waits
 
 - name: Stop if one would still load
+  when: not _base_modules_check_waits
   ansible.builtin.assert:
     that: _base_modules_still_load | length == 0
     fail_msg: >-
