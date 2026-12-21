@@ -54,10 +54,17 @@
          | selectattr('value.3', 'search', projects_account_marker)
          | map(attribute='key')
          | reject('in', projects_accounts | map(attribute='name') | list)
+         | reject('in', _uncloned_accounts)
          | list }}
     _projects_kept_removed: "{{ _kept | reject('in', _purge) | list }}"
     _projects_kept_purged: "{{ _kept | select('in', _purge) | list }}"
   vars:
+    # A --check run leaves out the projects it cannot clone yet
+    # (project_repos.yml): they are still configured, so their accounts
+    # (inspect.yml names them) stay.
+    _uncloned_accounts: >-
+      {{ (projects_check_uncloned | default([]) | map('regex_replace', '^', 'ct-') | list)
+         + (projects_check_uncloned | default([]) | map('regex_replace', '^', 'ct-build-') | list) }}
     # The monitoring server's projects (monitoring_server role) are purged
     # by its own setting, once the host no longer runs them (monitoring off,
     # the host out of [monitoring_server], or the service moved to another
@@ -69,7 +76,8 @@
     _kept: >-
       {{ _projects_kept_files.files | map(attribute='path') | map('basename')
          | map('regex_replace', '\.json$', '')
-         | reject('in', projects_running | map(attribute='name') | list) | list }}
+         | reject('in', projects_running | map(attribute='name') | list)
+         | reject('in', projects_check_uncloned | default([])) | list }}
 
 # The accounts deleted with their homes: every stale one but those of
 # projects whose data is kept.
@@ -109,7 +117,8 @@
        | reject('search', '/(' ~ (_waf_projects | join('|') if _waf_projects else '$^') ~ ')\.json$') | list }}
   vars:
     _waf_projects: >-
-      {{ (projects_running | selectattr('waf', 'defined') | rejectattr('waf', 'equalto', {})
+      {{ ((projects_running + (host_projects | selectattr('name', 'in', projects_check_uncloned | default([])) | list))
+          | selectattr('waf', 'defined') | rejectattr('waf', 'equalto', {})
           | map(attribute='name') | list) if bunkerweb_active | bool else [] }}
 
 - name: Disable lingering for removed accounts

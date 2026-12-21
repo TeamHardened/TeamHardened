@@ -85,10 +85,33 @@
     version: "{{ item.branch | default('HEAD', true) }}"
     force: false
     update: false
+  register: _projects_clone
   loop: "{{ host_projects }}"
   loop_control:
     label: "{{ item.name }}"
   when: host_projects | length > 0
+
+# A --check run does not clone, so a project the real run would clone first
+# has no directory yet: nothing after this step can read its files (its
+# permissions, its Compose file, the accounts and services built from it).
+# The check run leaves those projects out from here on and says so; the
+# steps that remove projects no longer configured still count them as
+# configured, so the preview never predicts stopping them.
+- name: List the projects a check run cannot preview (not cloned yet)
+  ansible.builtin.set_fact:
+    projects_check_uncloned: >-
+      {{ (_projects_clone.results | default([]) | selectattr('changed') | map(attribute='item.name') | list)
+         if ansible_check_mode else [] }}
+
+- name: Say which projects the check run leaves out
+  ansible.builtin.debug:
+    msg: >-
+      This --check run leaves out {{ projects_check_uncloned | join(', ') }}:
+      the real run clones {{ 'it' if projects_check_uncloned | length == 1 else 'them' }}
+      first, and only then are {{ 'its' if projects_check_uncloned | length == 1 else 'their' }}
+      Compose files, accounts, firewall rules and services known. Run the
+      playbook without --check to clone, and a later check run shows the rest.
+  when: projects_check_uncloned | length > 0
 
 # Defensively compute users_projects_with_admins if not already set by the users
 # role (e.g. when running --tags projects without --tags users). The users_
@@ -201,7 +224,9 @@
   loop: "{{ host_projects }}"
   loop_control:
     label: "{{ item.name }}"
-  when: host_projects | length > 0
+  when:
+    - host_projects | length > 0
+    - item.name not in projects_check_uncloned
 
 # =============================================================================
 # ACLs — standard projects (no project_admins)
@@ -220,6 +245,7 @@
   loop: "{{ host_projects | rejectattr('name', 'in', projects_scoped_names) | list }}"
   loop_control:
     label: "{{ item.name }}"
+  when: item.name not in projects_check_uncloned
 
 # =============================================================================
 # ACLs — scoped projects (have project_admins)
@@ -240,7 +266,9 @@
   loop: "{{ users_projects_with_admins }}"
   loop_control:
     label: "{{ item.name }}"
-  when: users_projects_with_admins | length > 0
+  when:
+    - users_projects_with_admins | length > 0
+    - item.name not in projects_check_uncloned
 
 # Superusers retain access via the projects_group ACL.
 - name: Preserve the projects group ACL on scoped project directories
@@ -255,4 +283,6 @@
   loop: "{{ users_projects_with_admins }}"
   loop_control:
     label: "{{ item.name }}"
-  when: users_projects_with_admins | length > 0
+  when:
+    - users_projects_with_admins | length > 0
+    - item.name not in projects_check_uncloned

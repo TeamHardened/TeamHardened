@@ -39,7 +39,7 @@ Every packet arriving on `tailscale0` has been decrypted with the key of a membe
 |---|---|
 | Admin tools and SSH exposed to the internet | [the tailnet trusted in the firewall](tasks/main.yml#L83 "§doc tailscale.firewall"), the public side closed |
 | A host left reachable after Tailscale is turned off | [logged out, its key deleted](tasks/remove.yml#L46 "§doc tailscale.logout") when [turned off](tasks/main.yml#L53 "§doc tailscale.disable") |
-| Configuration that says one thing while the host does another | [settings kept in step](tasks/configure.yml#L102 "§doc tailscale.converge") on every run |
+| Configuration that says one thing while the host does another | [settings kept in step](tasks/configure.yml#L105 "§doc tailscale.converge") on every run |
 | A login path that skips key and TOTP | [Tailscale SSH](#tailscale-ssh) off by default, and a [warning on every run](tasks/main.yml#L164 "§doc tailscale.ssh-warning") while on |
 | Direct paths blocked by egress filtering | [the egress rules Tailscale needs](../firewall/tasks/egress.yml#L557 "§doc firewall.egress-tailscale") |
 | A tampered Tailscale package | [the signing key checked](tasks/install.yml#L101 "§doc tailscale.key") against [a pinned fingerprint](vars/Debian.yml#L30 "§doc tailscale.fingerprint") |
@@ -53,7 +53,7 @@ Every packet arriving on `tailscale0` has been decrypted with the key of a membe
 >
 > `tailscale up` runs only while the host is not enrolled, so a re-run never re-enrolls it. The auth key is never shown in the output. Use a reusable key for servers you may rebuild; it expires, but an enrolled host keeps working (only re-enrolling needs a valid key). Tags (`tailscale_tags`) and the coordination server (`tailscale_login_server`) are applied here only.
 >
-> **Configurable:** `tailscale_hostname`, `tailscale_tags`, `tailscale_login_server`. **In the code:** [the enrollment](tasks/configure.yml#L73 "§doc tailscale.enroll").
+> **Configurable:** `tailscale_hostname`, `tailscale_tags`, `tailscale_login_server`. **In the code:** [the enrollment](tasks/configure.yml#L76 "§doc tailscale.enroll").
 
 </details>
 
@@ -75,7 +75,7 @@ Every packet arriving on `tailscale0` has been decrypted with the key of a membe
 >
 > That covers Tailscale SSH, subnet routes, the exit node, DNS and the host name. Without it, turning `tailscale_ssh` off would leave Tailscale SSH running on enrolled hosts.
 >
-> **Configurable:** `tailscale_ssh`, `tailscale_accept_routes`, `tailscale_advertise_exit_node`, `tailscale_accept_dns`. **In the code:** [the comparison](tasks/configure.yml#L102 "§doc tailscale.converge"), [the settings](defaults/main.yml#L13 "§doc tailscale.settings").
+> **Configurable:** `tailscale_ssh`, `tailscale_accept_routes`, `tailscale_advertise_exit_node`, `tailscale_accept_dns`. **In the code:** [the comparison](tasks/configure.yml#L105 "§doc tailscale.converge"), [the settings](defaults/main.yml#L13 "§doc tailscale.settings").
 
 </details>
 
@@ -88,7 +88,7 @@ Every packet arriving on `tailscale0` has been decrypted with the key of a membe
 >
 > **With `dns_provider: dhcp`, `tailscale_accept_dns` decides.** True (Tailscale's default): `/etc/resolv.conf` points at `100.100.100.100`, which answers tailnet names and forwards everything else to the console's resolvers. Set those global nameservers there, or the server resolves nothing; whoever controls the console decides where this server's lookups go, and lookups fail while `tailscaled` is down. False: the server keeps the network's resolvers, and tailnet names do not resolve.
 >
-> **Configurable:** `tailscale_accept_dns`, `dns_provider`. **In the code:** [the route](templates/tailscale-dns-route.j2#L4 "§doc tailscale.dns-route"), [its tasks](tasks/dns_route.yml#L2 "§doc tailscale.dns-route-tasks"), [the enrollment flag](tasks/configure.yml#L73 "§doc tailscale.enroll"), [kept in step](tasks/configure.yml#L102 "§doc tailscale.converge").
+> **Configurable:** `tailscale_accept_dns`, `dns_provider`. **In the code:** [the route](templates/tailscale-dns-route.j2#L4 "§doc tailscale.dns-route"), [its tasks](tasks/dns_route.yml#L2 "§doc tailscale.dns-route-tasks"), [the enrollment flag](tasks/configure.yml#L76 "§doc tailscale.enroll"), [kept in step](tasks/configure.yml#L105 "§doc tailscale.converge").
 
 </details>
 
@@ -199,7 +199,7 @@ Tailscale's packages come from its own repository, kept current by the base role
 ## Where it lives in the code
 
 - **Settings you change:** [on or off, tags, login server](../common/defaults/main/access.yml#L7 "§doc tailscale.enable-setting"); [exit node, routes, DNS, Tailscale SSH](defaults/main.yml#L13 "§doc tailscale.settings"); `vault_tailscale_authkey` (`secrets.yml`).
-- **The role:** [what it sets up](tasks/main.yml#L2 "§doc tailscale.overview") · [the key check](tasks/install.yml#L101 "§doc tailscale.key") · [the pin](vars/Debian.yml#L30 "§doc tailscale.fingerprint") · [enrollment](tasks/configure.yml#L73 "§doc tailscale.enroll") · [settings kept in step](tasks/configure.yml#L102 "§doc tailscale.converge") · [the firewall rules](tasks/main.yml#L83 "§doc tailscale.firewall") · [the Tailscale SSH warning](tasks/main.yml#L164 "§doc tailscale.ssh-warning") · [turning it off](tasks/main.yml#L53 "§doc tailscale.disable") · [the logout](tasks/remove.yml#L46 "§doc tailscale.logout")
+- **The role:** [what it sets up](tasks/main.yml#L2 "§doc tailscale.overview") · [the key check](tasks/install.yml#L101 "§doc tailscale.key") · [the pin](vars/Debian.yml#L30 "§doc tailscale.fingerprint") · [enrollment](tasks/configure.yml#L76 "§doc tailscale.enroll") · [settings kept in step](tasks/configure.yml#L105 "§doc tailscale.converge") · [the firewall rules](tasks/main.yml#L83 "§doc tailscale.firewall") · [the Tailscale SSH warning](tasks/main.yml#L164 "§doc tailscale.ssh-warning") · [turning it off](tasks/main.yml#L53 "§doc tailscale.disable") · [the logout](tasks/remove.yml#L46 "§doc tailscale.logout")
 - **Firewall:** [the egress rules](../firewall/tasks/egress.yml#L557 "§doc firewall.egress-tailscale")
 - **Tests:** [tests/kernel/tailscale-dns.yml](../../tests/kernel/README.md#tailscale-beside-a-dns-provider) enrolls real VMs with Headscale and checks where names go with a DNS provider; the [tailscale scenario](../../molecule/README.md#moleculetailscale--a-headscale-tailnet-firewall--tailscale-roles) enrolls two nodes with a Headscale server through egress filtering and checks direct paths, DNS, tunnel-only reachability and removal.
 

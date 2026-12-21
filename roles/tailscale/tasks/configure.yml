@@ -30,7 +30,10 @@
   register: _tailscale_status
   changed_when: false
   failed_when: false
+  check_mode: false
   # changed_when: false — reading status never changes system state.
+  # check_mode: false — it reads only, so a --check run reads it too; skipped,
+  # it would leave empty output that the next task cannot parse.
   # failed_when: false — if tailscaled just started, it may return a non-zero
   # exit code momentarily. We handle the rc == 0 check in the next task.
 
@@ -136,6 +139,7 @@
   register: _tailscale_prefs_raw
   changed_when: false
   failed_when: false
+  check_mode: false # reads only; a --check run compares the real preferences
   when: _tailscale_authenticated | bool
   # failed_when: false — `debug prefs` is a diagnostic subcommand. If a future
   # client changes or removes it, the next task falls back to running
@@ -191,6 +195,10 @@
   ansible.builtin.command: tailscale ip -4
   register: _tailscale_ip
   changed_when: false
+  check_mode: false # reads only
+  # A --check run skips `tailscale up`, so a host that is not yet logged in
+  # has no address to show: the check run leaves these two steps out.
+  when: not ansible_check_mode or _tailscale_authenticated | bool
   # tailscale ip -4 returns the host's 100.x.x.x address on the tailnet.
   # This address is stable for the lifetime of the node registration and does
   # not change on reboots or reconnections (unless the node is removed and
@@ -201,6 +209,7 @@
     msg:
       - "Tailscale is connected. This host's tailnet IP: {{ _tailscale_ip.stdout }}"
       - "SSH over Tailscale: ssh -p {{ ssh_port }} {{ admin_users[0].name }}@{{ _tailscale_ip.stdout }}"
+  when: _tailscale_ip is not skipped
   # The tailnet IP can be used immediately to:
   #   - SSH into this host from any other tailnet member without opening SSH to the public internet
   #   - Access internal services (Prometheus, Grafana, admin panels) without public firewall rules

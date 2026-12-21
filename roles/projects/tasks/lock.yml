@@ -57,7 +57,7 @@
   ansible.builtin.set_fact:
     _projects_lock: >-
       {%- set out = [] -%}
-      {%- for p in host_projects -%}
+      {%- for p in host_projects if p.name not in (projects_check_uncloned | default([])) -%}
         {%- for f in projects_locked_files[p.name] -%}
           {%- set _ = out.append({'project': p.name, 'file': f, 'path': projects_dir ~ '/' ~ p.name ~ '/' ~ f}) -%}
         {%- endfor -%}

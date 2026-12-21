@@ -69,7 +69,10 @@ Before a full run, an admin previews it with `--check --diff`: nothing changes, 
 - the module check did not answer on a host. On a provisioned host the blocklist is already written, so the check must not wait for a real run, as it does on a first run;
 - the firewall prune was skipped on a host. So the script refuses `--tags` and `--skip-tags`: the prune runs on full runs only.
 
-It also lists, per host, the tasks that say they would change something. On a host the playbook just provisioned there should be none: each one is either a task whose check mode predicts a change the real run does not make, or a real change still waiting. One is expected on every host: the gui role's "Remove UFW rules for the RDP port", because `community.general.ufw` in check mode cannot tell that a `limit` rule it is asked to delete is not there.
+It also lists, per host, the tasks that say they would change something. On a host the playbook just provisioned there should be none: each one is either a task whose check mode predicts a change the real run does not make, or a real change still waiting. Two kinds are expected:
+
+- deletions of UFW rules that are already gone, because `community.general.ufw` in check mode cannot tell that a rule it is asked to delete is not there: on every host the gui role's "Remove UFW rules for the RDP port", and on Rocky and AlmaLinux the firewall role's "Remove the default rules of EPEL's ufw package";
+- the download of a vendor's signing key to its staging file (Tailscale, Docker, cloudflared, CrowdSec, the SBOM scanner), on hosts with that role: the download has `force: true`, so that a changed key is noticed, and `ansible.builtin.get_url` in check mode cannot compare the file without downloading it, so it always predicts a change.
 
 ```bash
 scripts/ansible-connect.py -i <inventory> -l <test host>

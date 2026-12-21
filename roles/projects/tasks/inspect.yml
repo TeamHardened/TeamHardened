@@ -13,7 +13,9 @@
 # waf.yml), which live in their own directory instead of projects_dir.
 - name: List the projects to run
   ansible.builtin.set_fact:
-    _projects_sources: "{{ host_projects + (projects_internal_projects | default([])) }}"
+    _projects_sources: >-
+      {{ host_projects | rejectattr('name', 'in', projects_check_uncloned | default([])) | list
+         + (projects_internal_projects | default([])) }}
 
 # A project may list several Compose files (compose_file: [a.yml, b.yml]),
 # merged by Compose in that order.
