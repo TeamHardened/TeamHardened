@@ -404,6 +404,7 @@ The real `playbook.yml`, on Debian 13, as a new admin would run it, with no file
 | `xmlrpc.php` gets `403`, the REST user list `404`, `?author=1` a redirect home; a PHP file put in `uploads/` gets `403` and is not run; no `X-Powered-By` header; each container has only the capabilities its Compose file adds, the database a read-only image | The sample's hardening works as written |
 | An XSS probe gets `403`; `nobody` cannot connect to `127.0.0.1:20001` | The site is protected, and the WAF is the only way in |
 | Idempotence (of the real playbook's run) | Re-runs change nothing, and no prompt is asked again |
+| A `--check --diff` run of the same playbook on the converged host passes (Molecule's check step, before verify) | The preview an admin runs before a full run works: a read-only command that check mode skips, while a later check reads its answer, would fail every host there though real runs pass |
 
 Not covered: Let's Encrypt, the roles a container cannot run (base, ssh, auditd and the rest; their own scenarios test them), Proton Mail's prompt variant.
 

@@ -35,18 +35,23 @@
   vars:
     _repo: "{{ playbook_dir }}/../.."
   tasks:
+    # Molecule's check step runs this play with --check: the inner run then
+    # gets --check --diff too, as an admin previews a run on a provisioned
+    # host. A read-only command that check mode skips, while an assert reads
+    # its answer, fails that preview (field report 21: the base role's
+    # module loader check), though every real run passes.
     - name: Run playbook.yml (users, firewall, projects, mail_relay)
       ansible.builtin.command:
-        argv:
-          - ansible-playbook
-          - playbook.yml
-          - -i
-          - "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/deployment"
-          - --tags
-          - users,firewall,projects,mail_relay
-          - -e
-          - "@{{ playbook_dir }}/tests/overrides.yml"
+        argv: >-
+          {{ ['ansible-playbook', 'playbook.yml',
+              '-i', lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') ~ '/deployment',
+              '--tags', 'users,firewall,projects,mail_relay',
+              '-e', '@' ~ playbook_dir ~ '/tests/overrides.yml']
+             + (['--check', '--diff'] if ansible_check_mode else []) }}
         chdir: "{{ _repo }}"
+      # It runs in the check step too: the --check above is what keeps the
+      # inner run from changing the host.
+      check_mode: false
       environment:
         ANSIBLE_VAULT_PASSWORD_FILE: "{{ playbook_dir }}/vault-pass"
         # The deployment's host is the test container (answer-prompts.py).

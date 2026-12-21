@@ -9,6 +9,7 @@
 | [container-dns.yml](container-dns.yml) | Root Docker's, rootless Podman's and rootless Docker's containers resolve through the host's resolver, any other DNS server is refused and logged, after a reboot too, and [`dns_provider: dhcp`](../../roles/dns/README.md#on-your-runtime) takes it all out |
 | [router-advertisements.yml](router-advertisements.yml) | A forged IPv6 router advertisement gives the host neither an address nor a route once the [base role](../../roles/base/README.md#ipv6-router-advertisements) refuses them, whichever of the kernel, systemd-networkd, NetworkManager or dhcpcd listens, and `ipv6_router_advertisements: accept` undoes it live |
 | [base-hardening.yml](base-hardening.yml) | On a host the playbook provisioned, the [base role](../../roles/base/README.md)'s kernel measures work: no refused module loads (from an ordinary account's socket, root's mount or `modprobe`), the kernel booted with its options and refuses a module whose signature was cut off, `/proc` hides other accounts' processes, `/tmp` gives no setuid or device rights, `/var/tmp` and `/var/log` none and run no program, `/home` none, io_uring is refused, the clock follows an NTS-authenticated server, and SELinux or AppArmor enforces |
+| [check-run.py](check-run.py) | On hosts the playbook provisioned, the preview of a run (`--check --diff`) passes, and reaches the base role's module check and the firewall prune instead of skipping them |
 | [storage.yml](storage.yml) | On a host the playbook provisioned from a golden image that left free space, the [base role](../../roles/base/README.md#separate-volumes-for-what-can-fill-the-disk)'s volumes work: `/var/log/audit` and the container storage come up at boot from their own volumes, with their mount options and SELinux labels, nothing is left hidden under them, auditd writes to its volume, and a project's build account still builds an image with `/var/tmp` `noexec` |
 | [tailscale-dns.yml](tailscale-dns.yml) | With a DNS provider, [Tailscale](../../roles/tailscale/README.md) answers only the tailnet's names, and that route survives restarts and the dns role |
 
@@ -56,6 +57,23 @@ The base role makes the volumes from the host's own disks, which a container doe
 ```bash
 scripts/ansible-connect.py -i <inventory> -l <test host>
 ansible-playbook tests/kernel/storage.yml -i <inventory> -l <test host>
+```
+
+## Why a check run needs a provisioned host
+
+Before a full run, an admin previews it with `--check --diff`: nothing changes, and the output shows what would (the firewall prune lists each rule it would delete). In check mode Ansible skips the `command` and `shell` modules, since it cannot know what they would change. A read-only command whose answer a later check reads must say it runs anyway (`check_mode: false`), or the check finds no answer and fails the preview on every host, though every real run passes. That happened to the base role's module check, which asks the module loader (`modprobe -n`) about each refused module: a kernel question a container cannot answer, so Molecule's check step (in [first_site](../../molecule/README.md#moleculefirst_site--a-first-website-from-the-prompts-alone-playbookyml-users--firewall--projects--mail_relay-roles)) covers only the roles a container runs.
+
+[check-run.py](check-run.py) runs `playbook.yml --check --diff` with your arguments, shows the run, and fails when:
+
+- the run failed on a host;
+- the module check did not answer on a host. On a provisioned host the blocklist is already written, so the check must not wait for a real run, as it does on a first run;
+- the firewall prune was skipped on a host. So the script refuses `--tags` and `--skip-tags`: the prune runs on full runs only.
+
+It also lists, per host, the tasks that say they would change something. On a host the playbook just provisioned there should be none: each one is either a task whose check mode predicts a change the real run does not make, or a real change still waiting. One is expected on every host: the gui role's "Remove UFW rules for the RDP port", because `community.general.ufw` in check mode cannot tell that a `limit` rule it is asked to delete is not there.
+
+```bash
+scripts/ansible-connect.py -i <inventory> -l <test host>
+tests/kernel/check-run.py -i <inventory> -l <test host> --ask-vault-pass
 ```
 
 ## Running them

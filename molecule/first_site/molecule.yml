@@ -9,7 +9,8 @@
 # (the first play creates it, in the scenario's temporary directory);
 # converge.yml then runs the real playbook with the files the answers wrote
 # there, and verify.yml checks them, WordPress, its generated database
-# password and the WAF.
+# password and the WAF. Between them, the check step runs the same playbook
+# with --check --diff, which must pass on the converged host.
 #
 # Test-only, and nothing about the site: the roles a site needs (users,
 # firewall, projects; the projects role runs the WAF) rather than every
@@ -75,5 +76,8 @@ scenario:
     - prepare
     - converge
     - idempotence
+    # converge.yml again with --check, on the converged host: the preview
+    # an admin runs before a full run must not fail (converge.yml).
+    - check
     - verify
     - destroy
