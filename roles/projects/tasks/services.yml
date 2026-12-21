@@ -172,6 +172,8 @@
   loop: "{{ projects_running }}"
   loop_control:
     label: "{{ item.name }}"
+  # It waits for the starts this run makes, which a --check run does not.
+  when: not ansible_check_mode
 
 - name: Require every project to be running
   ansible.builtin.assert:
@@ -181,6 +183,7 @@
       after 10 minutes. See: journalctl -u project-{{ item.item.name }}
     quiet: true
   loop: "{{ _projects_active.results }}"
+  when: not ansible_check_mode
   loop_control:
     label: "{{ item.item.name }}"
 

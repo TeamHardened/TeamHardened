@@ -43,11 +43,15 @@
   ansible.builtin.command: ip -j -6 address show scope global
   register: _base_ra_addresses
   changed_when: false
+  # Read-only, like the four reads below: they run in --check mode too, or
+  # the decision below finds no answer to read and the check run fails.
+  check_mode: false
 
 - name: Read the IPv6 routes learnt from router advertisements
   ansible.builtin.command: ip -j -6 route show proto ra
   register: _base_ra_routes
   changed_when: false
+  check_mode: false
 
 # ifupdown starts SLAAC or DHCPv6 itself when the interface comes up, even
 # if no router answered this time.
@@ -61,6 +65,7 @@
     executable: /bin/bash
   register: _base_ra_ifupdown
   changed_when: false
+  check_mode: false
 
 - name: Decide whether the host uses router advertisements now
   ansible.builtin.set_fact:
@@ -101,6 +106,7 @@
   ansible.builtin.command: nmcli -g UUID,TYPE,DEVICE connection show
   register: _base_ra_nm_profiles
   changed_when: false
+  check_mode: false
   when: _base_ra_nm | bool
 
 # NetworkManager has no place to note why a profile changed, so the profiles
@@ -184,6 +190,7 @@
            | select('search', ':(802-3-ethernet|vlan|bond|bridge|team|infiniband):') | list }}
       register: _base_ra_nm_methods
       changed_when: false
+      check_mode: false
       when: _base_ra_nm | bool
 
     # With static addresses, manual keeps them; without, link-local keeps

@@ -603,6 +603,7 @@
         group: root
         mode: "0644"
         validate: ssh -G -F %s localhost
+      register: _ssh_client_config
 
     # A distribution whose ssh_config did not include the directory would
     # ignore the file: check what the client actually uses.
@@ -611,8 +612,22 @@
         argv: [ssh, -G, localhost]
       register: _ssh_client_effective
       changed_when: false
+      # Read-only: it runs in --check mode too, so the check below has an
+      # answer to read.
+      check_mode: false
+
+    # In --check mode the file above is not written: where it would change
+    # (a first run, a new setting), the client still reads the old one, and
+    # its answer says nothing about the run to come.
+    - name: Say the SSH client check waits for a real run
+      ansible.builtin.debug:
+        msg: >-
+          --check: the SSH client settings would change, so whether the
+          client uses them is checked on the next real run.
+      when: ansible_check_mode and _ssh_client_config is changed
 
     - name: Check that the SSH client uses them
+      when: not (ansible_check_mode and _ssh_client_config is changed)
       ansible.builtin.assert:
         that:
           - _ssh_client_kex | length == 0 or ('kexalgorithms ' ~ _ssh_client_kex) in _ssh_client_effective.stdout_lines

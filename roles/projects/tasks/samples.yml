@@ -60,6 +60,9 @@
   retries: 30
   delay: 10
   changed_when: _projects_wp_install.stdout is match('installed')
+  # It installs: a --check run cannot, and would wait for an answer that
+  # never comes.
+  when: not ansible_check_mode
   loop: "{{ projects_running | rejectattr('wordpress_service', 'equalto', '') | list }}"
   loop_control:
     label: "{{ item.name }}"

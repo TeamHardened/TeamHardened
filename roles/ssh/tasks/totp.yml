@@ -240,6 +240,9 @@
         argv: [semanage, fcontext, --list, --locallist]
       register: _ssh_fcontext
       changed_when: false
+      # Read-only: in --check mode too, so the preview below adds the rule
+      # only when it is missing.
+      check_mode: false
 
     - name: Add the file-context rule for the TOTP directories
       ansible.builtin.command:

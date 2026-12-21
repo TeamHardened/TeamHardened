@@ -47,6 +47,9 @@
         argv: [semanage, fcontext, --list, --locallist]
       register: _projects_fcontext
       changed_when: false
+      # Read-only: in --check mode too, so the preview below adds only the
+      # rules that are missing.
+      check_mode: false
 
     - name: Label project checkouts, secrets and configuration files for containers
       ansible.builtin.command:

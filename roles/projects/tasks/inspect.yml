@@ -32,6 +32,9 @@
   register: _projects_compose_models
   changed_when: false
   failed_when: false
+  # Read-only: it runs in --check mode too, or the summary below has no
+  # model to read and the check run fails.
+  check_mode: false
   loop: "{{ _projects_sources }}"
   loop_control:
     label: "{{ item.name }}"

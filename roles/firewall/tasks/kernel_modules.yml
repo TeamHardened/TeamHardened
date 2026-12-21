@@ -27,6 +27,9 @@
         executable: /bin/bash
       register: _firewall_kernel_missing
       changed_when: false
+      # A dry run, so it runs in --check mode too: the check below then
+      # tests something there as well.
+      check_mode: false
 
     - name: Stop before enabling UFW without its modules
       ansible.builtin.fail:
@@ -64,6 +67,9 @@
         executable: /bin/bash
       register: _firewall_boot_modules
       changed_when: false
+      # A dry run, so it runs in --check mode too, or the preview below
+      # empties the list of modules loaded at boot.
+      check_mode: false
 
     - name: Have systemd load UFW's modules at boot
       ansible.builtin.copy:

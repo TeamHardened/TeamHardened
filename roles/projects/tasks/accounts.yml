@@ -398,6 +398,10 @@
   loop: "{{ projects_accounts }}"
   loop_control:
     label: "{{ item.name }}"
+  # Read-only, so it runs in --check mode too, for the accounts that exist:
+  # one this run would create is not there to check yet.
+  check_mode: false
+  when: not ansible_check_mode or item.name in ansible_facts.getent_passwd
   # On failure, check `ls -l /usr/bin/newuidmap` (setuid root) or
   # `getcap /usr/bin/newuidmap` (cap_setuid) and reinstall uidmap /
   # shadow-utils / shadow if neither is set.

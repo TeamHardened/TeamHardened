@@ -196,6 +196,9 @@
   retries: 15
   delay: 2
   until: _projects_dockerd_info.rc == 0
+  # It waits for the daemons this run (re)starts, which a --check run does
+  # not.
+  when: not ansible_check_mode
   failed_when: >-
     _projects_dockerd_info.rc != 0
     or 'name=rootless' not in (_projects_dockerd_info.stdout | from_json).SecurityOptions
