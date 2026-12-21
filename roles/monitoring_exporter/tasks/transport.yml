@@ -94,7 +94,8 @@
 # --- Tailscale ---------------------------------------------------------------
 
 # Facts are gathered once at the start of the play; on a host that the
-# tailscale role enrolled in this same run, tailscale0 did not exist yet.
+# tailscale role enrolled in this same run, tailscale0 did not exist yet, or
+# had no address (a host whose Tailscale was logged out keeps the interface).
 # Re-read the network facts so the new address is known. Runs for every host
 # in the batch (including the monitoring server, when it is in the play), so
 # hostvars[<server>].ansible_facts.tailscale0 is current below.
@@ -103,7 +104,7 @@
     gather_subset: ["!all", "!min", "network"]
   when:
     - monitoring_exporter_mode == 'tailscale'
-    - "'tailscale0' not in (ansible_facts.interfaces | default([]))"
+    - ansible_facts.tailscale0.ipv4.address is not defined
 
 - name: Require a Tailscale address on this host (Tailscale mode)
   ansible.builtin.assert:
@@ -112,7 +113,10 @@
     fail_msg: >-
       Tailscale is enabled, so node_exporter listens on the tailscale0
       address only, but tailscale0 has no IPv4 address on this host. Check
-      `tailscale status` (the tailscale role enrols the host) and re-run.
+      `tailscale status` (the tailscale role enrols the host) and re-run.{{
+      ' This is a --check run, which does not log Tailscale in: run the
+      playbook without --check once, and the check run can then go on.'
+      if ansible_check_mode else '' }}
     quiet: true
   when: monitoring_exporter_mode == 'tailscale'
 

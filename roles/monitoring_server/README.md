@@ -170,7 +170,7 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 >
 > The exporter is a host service for one project: Prometheus asks for `host-loopback`, its engine's network helper connects to `127.0.0.1` as the project's account, and the firewall's owner guard refuses every other account but root. In the VPN modes the monitoring server's exporter also listens on `127.0.0.1` for this. In TLS mode the certificate is checked for the host's recorded address.
 >
-> **In the code:** [the exporter side](../monitoring_exporter/tasks/transport.yml#L189 "§doc mexp.loopback"), [the guard](../projects/tasks/firewall.yml#L77 "§doc projects.host-service-guards").
+> **In the code:** [the exporter side](../monitoring_exporter/tasks/transport.yml#L193 "§doc mexp.loopback"), [the guard](../projects/tasks/firewall.yml#L77 "§doc projects.host-service-guards").
 
 </details>
 

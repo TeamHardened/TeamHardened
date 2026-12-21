@@ -1835,17 +1835,20 @@
         # Priority order:
         #   1. wireguard_ip (host_vars/<hostname>.yml) — static, always correct even on first run
         #   2. ansible_facts.tailscale0.ipv4.address — read from gathered facts when the
-        #      tailscale0 interface already exists (i.e. Tailscale was enrolled on a
-        #      prior run). Falls back to ansible_host on the very first run when
-        #      Tailscale hasn't enrolled yet; a subsequent --tags firewall run will
-        #      pick up the real Tailscale IP once it is enrolled.
+        #      tailscale0 interface has an address (i.e. Tailscale was enrolled on a
+        #      prior run and is logged in). Falls back to ansible_host on the very
+        #      first run, when Tailscale hasn't enrolled yet, and when it is logged
+        #      out (its node key expired or was removed from the tailnet: the
+        #      interface stays, without an address); a subsequent --tags firewall
+        #      run will pick up the real Tailscale IP once it is enrolled.
         #   3. ansible_host — LAN or public IP from inventory (plain-network fallback)
         - name: Resolve per-host VPN IP for cross-host firewall rule generation
           ansible.builtin.set_fact:
             _vpn_ip: >-
               {%- if wireguard_enabled | bool and wireguard_ip is defined -%}
                 {{ wireguard_ip }}
-              {%- elif tailscale_enabled | bool and 'tailscale0' in (ansible_facts.interfaces | default([])) -%}
+              {%- elif tailscale_enabled | bool and 'tailscale0' in (ansible_facts.interfaces | default([]))
+                     and ansible_facts.tailscale0.ipv4.address is defined -%}
                 {{ ansible_facts.tailscale0.ipv4.address }}
               {%- else -%}
                 {{ ansible_host }}
