@@ -246,3 +246,145 @@
         kill "$(cat /run/molecule-port22.pid)"; rm -f /run/molecule-port22.pid
         ip link del mgmt0
       changed_when: true
+
+# The jump host's way out to the other hosts' SSH (ssh_jump_host,
+# roles/firewall/tasks/jump_egress.yml), by behaviour: on the jump host
+# (Debian), root and a member of the admin group reach another host's port
+# 22, and an account outside the group is refused; on the other hosts no
+# block is written. With ssh_jump_host empty again the block goes, and the
+# same account gets through. The probes go only to the previous host, as
+# above, so they never count towards verify.yml's rate-limit burst. These
+# containers cannot resolve each other's names, so the jump host is told
+# them in /etc/hosts, as DNS would.
+- name: Side effect — only admins reach the other hosts' SSH from the jump host
+  hosts: all
+  become: true
+  vars:
+    ssh_port: 22
+    admin_group: admins
+    container_platform: docker_root
+    server_hostname: molecule-test
+    server_timezone: UTC
+    firewall_public_ports:
+      - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
+    firewall_blocked_ports: []
+    firewall_egress_enabled: false
+    tailscale_enabled: false
+    cloudflared_enabled: false
+    webhook_enabled: false
+    ids_enabled: false
+    k8s_storage_enabled: false
+    syslog_remote_host: ""
+    ssh_jump_host: firewall-debian13
+    is_jump: "{{ inventory_hostname == ssh_jump_host }}"
+    prev: "{{ ansible_play_hosts_all[ansible_play_hosts_all.index(inventory_hostname) - 1] }}"
+    probe: |
+      import socket, sys
+      s = socket.socket(); s.settimeout(3)
+      try:
+          s.connect((sys.argv[1], 22)); print("open")
+      except OSError:
+          print("closed")
+  tasks:
+    - name: Gather the addresses
+      ansible.builtin.setup:
+        gather_subset: [network]
+
+    - name: Listen on port 22 (no sshd runs in these containers)
+      ansible.builtin.shell: >-
+        nohup python3 -c 'import socket; s = socket.create_server(("", 22));
+        [s.accept() for _ in iter(int, 1)]' >/dev/null 2>&1 &
+        echo $! > /run/molecule-port22.pid
+      changed_when: true
+      when: not is_jump
+
+    - name: Create the admin group, an admin and an account outside it (jump host)
+      ansible.builtin.shell: |
+        getent group admins >/dev/null || groupadd admins
+        id jumpadmin >/dev/null 2>&1 || useradd -m -G admins jumpadmin
+        id jumpother >/dev/null 2>&1 || useradd -m jumpother
+      changed_when: true
+      when: is_jump
+
+    - name: Tell the jump host the other hosts' names
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        line: "{{ hostvars[item].ansible_facts.default_ipv4.address }} {{ item }}"
+        unsafe_writes: true # /etc/hosts is a bind mount in a container
+      loop: "{{ ansible_play_hosts_all | reject('equalto', inventory_hostname) | list }}"
+      when: is_jump
+
+    - name: Run the firewall role with a jump host
+      ansible.builtin.include_role:
+        name: firewall
+
+    - name: Read the jump host's block in before.rules
+      ansible.builtin.command: grep -c 'ufw-jump-output -p tcp' /etc/ufw/before.rules
+      register: jump_block_lines
+      changed_when: false
+      failed_when: false
+
+    - name: Probe the previous host's port 22 as root, an admin and another account
+      ansible.builtin.command:
+        argv: "{{ (['runuser', '-u', item, '--'] if item != 'root' else []) + ['python3', '-c', probe, prev] }}"
+      loop: [root, jumpadmin, jumpother]
+      register: jump_probes
+      changed_when: false
+      when: is_jump
+
+    - name: Assert only root and the admin get through, from the jump host only
+      ansible.builtin.assert:
+        that: >-
+          (jump_probes.results | map(attribute='stdout') | list == ['open', 'open', 'closed']
+           and jump_block_lines.stdout | int == 6)
+          if is_jump else (jump_block_lines.stdout | int == 0)
+        fail_msg: >-
+          {% if is_jump %}From the jump host, root, jumpadmin (admins) and jumpother
+          (not) reached {{ prev }}'s port 22: {{ jump_probes.results | map(attribute='stdout') | list }}
+          (expected open, open, closed); rules for the two other hosts:
+          {{ jump_block_lines.stdout }} (expected 6).{% else %}A host that is not the jump
+          host has the jump block in before.rules ({{ jump_block_lines.stdout }} rules).{% endif %}
+
+    - name: Run the firewall role without a jump host
+      ansible.builtin.include_role:
+        name: firewall
+      vars:
+        ssh_jump_host: ""
+
+    - name: Probe again as the account outside the admin group
+      ansible.builtin.command:
+        argv: [runuser, -u, jumpother, --, python3, -c, "{{ probe }}", "{{ prev }}"]
+      register: jump_probe_after
+      changed_when: false
+      when: is_jump
+
+    - name: Read before.rules again
+      ansible.builtin.command: grep -c 'ufw-jump-output' /etc/ufw/before.rules
+      register: jump_block_after
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the block is gone without a jump host
+      ansible.builtin.assert:
+        that:
+          - jump_block_after.stdout | int == 0
+          - not is_jump or jump_probe_after.stdout == 'open'
+        fail_msg: >-
+          Without ssh_jump_host the block should be gone ({{ jump_block_after.stdout }}
+          lines left) and every account get through again
+          ({{ jump_probe_after.stdout | default('-') }}).
+
+    - name: Stop the listener, remove the accounts and the names
+      ansible.builtin.shell: |
+        [ -f /run/molecule-port22.pid ] && kill "$(cat /run/molecule-port22.pid)"; rm -f /run/molecule-port22.pid
+        userdel -r jumpadmin 2>/dev/null; userdel -r jumpother 2>/dev/null; true
+      changed_when: true
+
+    - name: Remove the names from /etc/hosts
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: " {{ item }}$"
+        state: absent
+        unsafe_writes: true
+      loop: "{{ ansible_play_hosts_all | reject('equalto', inventory_hostname) | list }}"
+      when: is_jump

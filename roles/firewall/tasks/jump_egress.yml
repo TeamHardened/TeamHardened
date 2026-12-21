@@ -1,0 +1,139 @@
+---
+# §doc firewall.jump-egress — On the jump host, only admins reach the other hosts' SSH
+# =============================================================================
+# firewall role — the jump host's way out to the other hosts' SSH
+#
+# Every other host lets the jump host's address in on the key alone
+# (ssh_jump_host, the ssh role). So on the jump host, a UFW block accepts new
+# connections to each of their SSH ports only from root and the members of
+# the admin group (an admin's ssh -J connection is made by their own sshd
+# process, which runs as them), and refuses everyone else: a service, a
+# project or any other account there would otherwise need only a stolen
+# admin key. The accept also lets admins through where egress filtering
+# would refuse it.
+#
+# Each host's address is where the jump host connects for ssh -J: its
+# ansible_host, resolved here when it is a name. Taken out on every other
+# host.
+# =============================================================================
+
+- name: Find the addresses of the hosts the jump host reaches
+  when: _firewall_is_jump | bool
+  block:
+    - name: Resolve the hosts named by a name, not an address
+      ansible.builtin.command: getent ahosts {{ hostvars[item].ansible_host | default(item) }}
+      loop: "{{ _firewall_jump_named }}"
+      register: _firewall_jump_resolved
+      changed_when: false
+      failed_when: false
+      # Only reads: run in --check too.
+      check_mode: false
+
+    - name: Note the addresses and SSH ports of the other hosts
+      ansible.builtin.set_fact:
+        firewall_jump_targets: >-
+          {%- set out = [] -%}
+          {%- for h in groups['all'] if h != inventory_hostname -%}
+            {%- set a = hostvars[h].ansible_host | default(h) | string -%}
+            {%- if a is match(_ip) -%}
+              {%- set addrs = [a] -%}
+            {%- else -%}
+              {%- set r = _firewall_jump_resolved.results | selectattr('item', 'equalto', h) | list | first -%}
+              {%- set addrs = (r.stdout_lines | default([])) | map('split') | map('first') | unique | list -%}
+            {%- endif -%}
+            {%- for x in addrs -%}
+              {%- set _ = out.append({'host': h, 'addr': x,
+                                      'port': hostvars[h].ansible_port | default(22) | int,
+                                      'family': '6' if ':' in x else '4'}) -%}
+            {%- endfor -%}
+          {%- endfor -%}
+          {{ out | unique | list }}
+
+    - name: Warn about hosts the jump host cannot resolve
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️  {{ item.item }}'s ansible_host ({{ hostvars[item.item].ansible_host | default(item.item) }})
+          does not resolve on the jump host, so its SSH port is not limited
+          to the admins here. It will be on the first run where it resolves.
+      loop: "{{ _firewall_jump_resolved.results | rejectattr('stdout') | list }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Read the admin group's ID
+      ansible.builtin.getent:
+        database: group
+        key: "{{ admin_group }}"
+
+    # For the projects role (projects/tasks/firewall.yml): its per-account
+    # chain comes before this block in UFW's output chain, so a project
+    # whose egress_ports named one of these ports would be let out there
+    # first. The same limit is added to that chain as guards (IPv4 only, as
+    # its other address guards).
+    - name: Note the same limit as guards for the projects' chain
+      ansible.builtin.set_fact:
+        firewall_jump_guards: >-
+          {%- set out = [] -%}
+          {%- for t in firewall_jump_targets if t.family == '4' -%}
+            {%- set _ = out.append({'port': t.port, 'dest': t.addr, 'allowed_uids': ['0'],
+                                    'allowed_gids': [ansible_facts.getent_group[admin_group][1]],
+                                    'label': 'SSH of ' ~ t.host ~ ' from the jump host'}) -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: Deploy the UFW block validator
+      ansible.builtin.copy:
+        src: ufw-block-validate.sh
+        dest: /usr/local/sbin/ufw-block-validate
+        owner: root
+        group: root
+        mode: "0750"
+
+    # Checked in a throwaway network namespace first: a block UFW cannot
+    # load would leave the host without its firewall at the next reload.
+    - name: Check the jump host's SSH block for UFW
+      ansible.builtin.template:
+        src: ufw-jump-egress.rules.j2
+        dest: "/etc/ufw/jump-egress-v{{ item }}.rules.checked"
+        owner: root
+        group: root
+        mode: "0640"
+        validate: "/usr/local/sbin/ufw-block-validate {{ item }} %s"
+      vars:
+        firewall_jump_family: "{{ item }}"
+        firewall_jump_gid: "{{ ansible_facts.getent_group[admin_group][1] }}"
+      loop: ["4", "6"]
+
+- name: Limit the other hosts' SSH to the admins (before.rules)
+  ansible.builtin.blockinfile:
+    path: "/etc/ufw/{{ item.file }}"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK — firewall role: the jump host's way to the other hosts' SSH"
+    insertafter: EOF
+    block: >-
+      {{ lookup('ansible.builtin.template', 'ufw-jump-egress.rules.j2',
+                template_vars={'firewall_jump_family': item.family,
+                               'firewall_jump_gid': ansible_facts.getent_group[admin_group][1]})
+         if _firewall_is_jump | bool else '' }}
+    state: "{{ 'present' if _firewall_is_jump | bool else 'absent' }}"
+    owner: root
+    group: root
+    mode: "0640"
+  loop:
+    - { file: before.rules, family: "4" }
+    - { file: before6.rules, family: "6" }
+  loop_control:
+    label: "{{ item.file }}"
+  register: _firewall_jump_block
+
+- name: Remove the checked copies on a host that is not the jump host
+  ansible.builtin.file:
+    path: "/etc/ufw/jump-egress-v{{ item }}.rules.checked"
+    state: absent
+  loop: ["4", "6"]
+  when: not (_firewall_is_jump | bool)
+
+# Now, not in a handler: the admins' way through must work before the run
+# ends, and a block written but not loaded would protect nothing.
+- name: Reload UFW so it loads the jump host's block
+  ansible.builtin.command: ufw reload
+  changed_when: true
+  when: _firewall_jump_block is changed

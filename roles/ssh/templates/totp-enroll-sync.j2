@@ -252,7 +252,7 @@ for u in "${!superuser[@]}"; do
   [ "$(/usr/local/sbin/set-first-password --due "$u" 2> /dev/null)" = yes ] && needs_renewal+=("$u")
 done
 new_list=$(list_of "${pending[@]}")
-forced_list=$(list_of "${pending[@]}" "${needs_password[@]}" "${needs_renewal[@]}")
+password_list=$(list_of "${needs_password[@]}" "${needs_renewal[@]}")
 old_list=$(cat "$PAM_LIST" 2>/dev/null || true)
 # Step 1: PAM keeps only admins in both lists (removals take effect first).
 both=$(comm -12 <(printf '%s\n' "$old_list" | sed '/^$/d' | sort -u) \
@@ -264,16 +264,27 @@ block="# Managed by totp-enroll-sync — do not edit. Admins inside their TOTP
 # enrollment window (a key-only login may only run setup-totp.sh), and
 # superusers without a sudo password or due to renew it (key + code may
 # only choose one)."
-if [ -n "$forced_list" ]; then
-  block="$block
-Match User $(printf '%s' "$forced_list" | paste -sd, -)
-    ForceCommand $FIRST_LOGIN
+body="    ForceCommand $FIRST_LOGIN
     AllowTcpForwarding no
     AllowAgentForwarding no
     AllowStreamLocalForwarding no
     X11Forwarding no
     PermitTunnel no
     PermitUserRC no"
+# The sudo password is for this host, so its dialog comes first on every
+# login. An admin still enrolling TOTP is held to enrollment only where the
+# key alone got in{% if ssh_jump_trusted | bool %}: not from the jump host ({{ ssh_jump_host }}),
+# where a login already gave its code (ssh_jump_host, sshd_config){% endif %}.
+if [ -n "$password_list" ]; then
+  block="$block
+Match User $(printf '%s' "$password_list" | paste -sd, -)
+$body"
+fi
+if [ -n "$new_list" ]; then
+  block="$block
+Match User $(printf '%s' "$new_list" | paste -sd, -){% if ssh_jump_trusted | bool %} Address *,{{ ssh_jump_addresses_effective | map('regex_replace', '^', '!') | join(',') }}{% endif %}
+
+$body"
 fi
 old_block=$(cat "$SSHD_INCLUDE" 2>/dev/null || true)
 if install_if_changed "$block" "$SSHD_INCLUDE" 0644; then

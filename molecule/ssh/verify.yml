@@ -28,6 +28,11 @@
 #      sudo totp-enroll enrolls again; each step raises its alert
 #  13. The SSH client, for connections from this server, uses the server's
 #      algorithms, never a password, and forwards no agent
+#  14. The jump host (converge.yml: Rocky, from 127.0.0.2): from its address
+#      Debian and Ubuntu let testadmin in on the key alone, without holding
+#      them to enrollment, but a superuser without a sudo password still
+#      only reaches its dialog; Rocky, the jump host itself, still wants a
+#      code from that address
 # =============================================================================
 
 - name: Verify — ssh role security assertions
@@ -37,6 +42,9 @@
     # Must match converge.yml — verify runs as a separate play and does not
     # inherit converge's vars.
     ssh_port: 22
+    # converge.yml: Rocky is the jump host, 127.0.0.2 its address.
+    _jump_host: ssh-rockylinux10
+    _is_jump_host: "{{ inventory_hostname == _jump_host }}"
   tasks:
 
     # -------------------------------------------------------------------------
@@ -633,6 +641,53 @@
           rc 255: PAM or sshd refused it, so a new admin cannot enroll. Numbers in
           stdout: the command ran, so a stolen new key is a shell.
 
+    # From the jump host's address (127.0.0.2, bound with -b), the key alone:
+    # the client offers no keyboard-interactive step at all, so a login
+    # that gets in needed no code. The jump host itself is checked once,
+    # below: each refusal there penalises 127.0.0.2 for a few seconds.
+    - name: Log in as testadmin from the jump host's address, inside the window
+      ansible.builtin.command:
+        argv: &ssh_jump_argv
+          - setsid
+          - ssh
+          - -b
+          - 127.0.0.2
+          - -i
+          - /root/molecule_testadmin_key
+          - -p
+          - "{{ ssh_port }}"
+          - -o
+          - StrictHostKeyChecking=no
+          - -o
+          - UserKnownHostsFile=/dev/null
+          - -o
+          - LogLevel=ERROR
+          - -o
+          - ConnectTimeout=10
+          - -o
+          - KbdInteractiveAuthentication=no
+          - testadmin@127.0.0.1
+          - cat /proc/self/loginuid; echo; id -u
+        stdin: ""
+      register: ssh_jump_window
+      changed_when: false
+      failed_when: false
+      when: not _is_jump_host
+
+    - name: Assert the jump host's address needs no code and no enrollment
+      ansible.builtin.assert:
+        that:
+          - ssh_jump_window.rc == 0
+          - ssh_jump_window.stdout_lines | select('match', '^1001$') | list | length == 2
+        fail_msg: >-
+          From the jump host's address (ssh_jump_host), testadmin's key alone
+          should log in and run the command, without the forced enrollment
+          (they gave their code at the jump host). rc={{ ssh_jump_window.rc }},
+          stdout={{ ssh_jump_window.stdout_lines }}, stderr={{ ssh_jump_window.stderr }}.
+          rc 255: sshd still wanted a code (the Match Address block); the
+          enrollment message: the forced command still applies from there.
+      when: not _is_jump_host
+
     # google-authenticator asks for a first code to confirm the app works;
     # "-1" skips that check (there is no phone in CI).
     - name: Enroll testadmin with setup-totp.sh, as an admin would
@@ -706,6 +761,25 @@
       changed_when: false
       failed_when: false
 
+    - name: Log in as testadmin from the jump host's address, before they have a sudo password
+      ansible.builtin.command:
+        argv: *ssh_jump_argv
+        stdin: ""
+      register: ssh_jump_no_password
+      changed_when: false
+      failed_when: false
+      when: not _is_jump_host
+
+    - name: Assert the jump host's address still reaches only the sudo password dialog
+      ansible.builtin.assert:
+        that: "'has to choose a sudo password' in ssh_jump_no_password.stdout"
+        fail_msg: >-
+          A superuser without a sudo password must reach only its dialog on
+          every login, from the jump host's address too: the password is
+          this host's. Got rc={{ ssh_jump_no_password.rc }}
+          {{ ssh_jump_no_password.stdout_lines }} {{ ssh_jump_no_password.stderr_lines[-3:] }}.
+      when: not _is_jump_host
+
     # As set-first-password would; the first-password tests below clear it
     # again.
     - name: Give testadmin a sudo password, then sync
@@ -727,6 +801,28 @@
           password exists. Got {{ ssh_login_no_password.stdout_lines }}
           {{ ssh_login_no_password.stderr_lines[-3:] }}; forced blocks after:
           {{ totp_after_password.stdout }}.
+
+    - name: Log in as testadmin from the jump host's address, enrolled, with a sudo password
+      ansible.builtin.command:
+        argv: *ssh_jump_argv
+        stdin: ""
+      register: ssh_jump_enrolled
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the jump host's address needs only the key, except on the jump host
+      ansible.builtin.assert:
+        that: >-
+          (ssh_jump_enrolled.rc == 255 and 'Permission denied' in ssh_jump_enrolled.stderr)
+          if _is_jump_host else
+          (ssh_jump_enrolled.rc == 0
+           and ssh_jump_enrolled.stdout_lines | select('match', '^1001$') | list | length == 2)
+        fail_msg: >-
+          {% if _is_jump_host %}The jump host must still want a code from every
+          address, its own included: it is where the code is asked.{% else %}From
+          the jump host's address, testadmin's key alone should log in, with
+          their audit UID (1001).{% endif %} rc={{ ssh_jump_enrolled.rc }},
+          stdout={{ ssh_jump_enrolled.stdout_lines }}, stderr={{ ssh_jump_enrolled.stderr }}.
 
     - name: Log in as testadmin over SSH (key + correct TOTP code)
       ansible.builtin.command:

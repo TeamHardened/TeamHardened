@@ -878,6 +878,24 @@
   ansible.builtin.include_tasks: container_dns.yml
 
 # -----------------------------------------------------------------------------
+# Step 9d: On the jump host, only admins reach the other hosts' SSH
+# (ssh_jump_host; taken out on every other host)
+# -----------------------------------------------------------------------------
+- name: Let only admins reach the other hosts' SSH from the jump host
+  ansible.builtin.include_tasks: jump_egress.yml
+  vars:
+    _firewall_is_jump: "{{ ssh_jump_host | length > 0 and inventory_hostname == ssh_jump_host }}"
+    # The other hosts whose ansible_host is a name, resolved on the jump host.
+    _firewall_jump_named: >-
+      {%- set out = [] -%}
+      {%- for h in groups['all'] if h != inventory_hostname
+            and (hostvars[h].ansible_host | default(h) | string) is not match(_ip) -%}
+        {%- set _ = out.append(h) -%}
+      {%- endfor -%}
+      {{ out }}
+    _ip: '^([0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*$'
+
+# -----------------------------------------------------------------------------
 # Step 10: Enable UFW logging
 #
 # UFW logging writes DROP and REJECT events to the kernel log. The logging

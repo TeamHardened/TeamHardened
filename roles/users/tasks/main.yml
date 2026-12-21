@@ -417,6 +417,41 @@
     label: "{{ item.name }}"
   when: users_unmanaged_keys_enabled | bool
 
+# §doc users.jump-key — The public key for runs on the jump host
+# With ssh_jump_agent_forwarding, admins run the playbook on the jump host
+# with their agent forwarded. ansible.cfg offers only the key it names
+# (IdentitiesOnly), and the private key is not on that host: given the
+# public half, ssh asks the agent to sign with the matching key. This is
+# the key the hosts know them by. Taken out everywhere else.
+- name: Write each admin's public key for runs on the jump host
+  ansible.builtin.copy:
+    dest: "/home/{{ item.name }}/.ssh/teamhardened.pub"
+    content: "{{ item.ssh_public_key | trim }}\n"
+    owner: "{{ item.name }}"
+    group: "{{ item.name }}"
+    mode: "0644"
+  loop: "{{ users_active_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: _users_jump_agent_host | bool
+  vars:
+    _users_jump_agent_host: >-
+      {{ ssh_jump_host | length > 0 and inventory_hostname == ssh_jump_host
+         and ssh_jump_agent_forwarding | bool }}
+
+- name: Remove the public key files where the playbook does not run
+  ansible.builtin.file:
+    path: "/home/{{ item.name }}/.ssh/teamhardened.pub"
+    state: absent
+  loop: "{{ users_active_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: not (_users_jump_agent_host | bool)
+  vars:
+    _users_jump_agent_host: >-
+      {{ ssh_jump_host | length > 0 and inventory_hostname == ssh_jump_host
+         and ssh_jump_agent_forwarding | bool }}
+
 - name: "🚨 DANGER: exclusive authorized_keys management is disabled"
   ansible.builtin.debug:
     msg:

@@ -79,12 +79,12 @@ Each control stops something the others do not:
 | Non-admin SSH access | [AllowGroups](templates/sshd_config.j2#L213 "§doc ssh.allowgroups") — every other account is rejected before authentication |
 | Weak or quantum-vulnerable key exchange | [restricted ciphers, MACs and post-quantum key exchange](templates/sshd_config.j2#L314 "§doc ssh.crypto") |
 | Lateral movement through a forwarded agent, firewall bypass through tunnels | [forwarding, tunnels and the agent](templates/sshd_config.j2#L235 "§doc ssh.forwarding") |
-| Weak host keys | [host keys](templates/sshd_config.j2#L61 "§doc ssh.host-keys") — DSA and RSA [replaced](tasks/main.yml#L294 "§doc ssh.host-key-tasks") by Ed25519 and ECDSA-384 |
-| Cloud images or the installer re-enabling weak settings | [cloud-image and installer drop-ins removed](tasks/main.yml#L239 "§doc ssh.cloud-dropins"), the drop-in directory root's alone |
+| Weak host keys | [host keys](templates/sshd_config.j2#L61 "§doc ssh.host-keys") — DSA and RSA [replaced](tasks/main.yml#L357 "§doc ssh.host-key-tasks") by Ed25519 and ECDSA-384 |
+| Cloud images or the installer re-enabling weak settings | [cloud-image and installer drop-ins removed](tasks/main.yml#L302 "§doc ssh.cloud-dropins"), the drop-in directory root's alone |
 | A scanner reading the distribution's package, so its unpatched flaws, from the version sshd announces | [the distribution's part left out](templates/sshd_config.j2#L448 "§doc ssh.misc") (Debian, Ubuntu); OpenSSH's own version stays, as clients adapt to it |
-| A new admin's key used before they enroll, or an admin locked out for good | [per-admin enrollment windows](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync"), in which [the key alone can only enroll](templates/sshd_config.j2#L552 "§doc ssh.enroll-match") ([PAM](templates/pam_sshd.j2#L63 "§doc ssh.pam-enroll")); [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll") |
+| A new admin's key used before they enroll, or an admin locked out for good | [per-admin enrollment windows](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync"), in which [the key alone can only enroll](templates/sshd_config.j2#L570 "§doc ssh.enroll-match") ([PAM](templates/pam_sshd.j2#L63 "§doc ssh.pam-enroll")); [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll") |
 | A connection from the server talked down to weak cryptography, or its agent used on the far side | [the SSH client gets the server's rules](templates/ssh_client_config.j2#L2 "§doc ssh.client"): restricted algorithms, no agent forwarding, hashed `known_hosts`, keys only |
-| A broken config locking everyone out | the config is [validated with sshd -t](tasks/main.yml#L506 "§doc ssh.deploy-config") before it replaces the old one |
+| A broken config locking everyone out | the config is [validated with sshd -t](tasks/main.yml#L569 "§doc ssh.deploy-config") before it replaces the old one |
 
 ### Two-factor authentication flow
 
@@ -105,7 +105,7 @@ The second step is a PAM stack (Pluggable Authentication Modules). [pam_sshd.j2 
 
 ### Post-quantum cryptography status
 
-**Key exchange is post-quantum hybrid.** SSH sessions are encrypted with a key the two sides agree on at the start. An adversary can record encrypted traffic today and decrypt it once a large enough quantum computer exists (*harvest now, decrypt later*). This role prefers hybrid key exchanges (`mlkem768x25519-sha256`, then `sntrup761x25519-sha512`) that stay secret unless an attacker breaks both a classical and a post-quantum algorithm; older clients still connect over the classical fallback. Host-key signatures are still classical: forging one needs a quantum computer *during* the connection, so they are no harvest-now risk, and OpenSSH does not ship post-quantum host keys yet. The algorithm list, the per-component status and the probe that keeps an older sshd working are in [the cryptographic hardening section](templates/sshd_config.j2#L314 "§doc ssh.crypto") and [the feature probe](tasks/main.yml#L444 "§doc ssh.feature-probe"); the long-term plan is [PQC_ROADMAP.md](../../PQC_ROADMAP.md).
+**Key exchange is post-quantum hybrid.** SSH sessions are encrypted with a key the two sides agree on at the start. An adversary can record encrypted traffic today and decrypt it once a large enough quantum computer exists (*harvest now, decrypt later*). This role prefers hybrid key exchanges (`mlkem768x25519-sha256`, then `sntrup761x25519-sha512`) that stay secret unless an attacker breaks both a classical and a post-quantum algorithm; older clients still connect over the classical fallback. Host-key signatures are still classical: forging one needs a quantum computer *during* the connection, so they are no harvest-now risk, and OpenSSH does not ship post-quantum host keys yet. The algorithm list, the per-component status and the probe that keeps an older sshd working are in [the cryptographic hardening section](templates/sshd_config.j2#L314 "§doc ssh.crypto") and [the feature probe](tasks/main.yml#L507 "§doc ssh.feature-probe"); the long-term plan is [PQC_ROADMAP.md](../../PQC_ROADMAP.md).
 
 ### Security measures in detail
 
@@ -144,7 +144,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The window opens on the first playbook run that sees the admin without a secret, or on a newer `totp_reset` date in their `admin_users` entry. Only those admins get PAM's `nullok`, and sshd forces `totp-first-login` on them (no shell, command or forwarding). It closes as soon as they enroll, checked every minute; then every login needs key and code. If it runs out, the key alone is refused until a reset. Deleting your own secret opens nothing. The admin is emailed instructions when it opens and a notice when they enroll; the security list is told of every window, enrollment, reset and expiry. `sudo totp-enroll <admin>` is the assisted path, for an expired window or an admin who wants help: the superuser sees the QR code, so the admin must be the one scanning it, and every use is alerted naming who ran it.
 >
-> **Configurable:** `ssh_totp_enroll_window_days`, and `totp_reset` per admin ([the setting](../common/defaults/main/users.yml#L6 "§doc users.admin-users")). **In the code:** [the windows](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync"), [the forced command](templates/sshd_config.j2#L552 "§doc ssh.enroll-match"), [nullok for the window only](templates/pam_sshd.j2#L63 "§doc ssh.pam-enroll"), [the active admins](tasks/totp.yml#L194 "§doc ssh.enroll-admins"), [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll").
+> **Configurable:** `ssh_totp_enroll_window_days`, and `totp_reset` per admin ([the setting](../common/defaults/main/users.yml#L6 "§doc users.admin-users")). **In the code:** [the windows](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync"), [the forced command](templates/sshd_config.j2#L570 "§doc ssh.enroll-match"), [nullok for the window only](templates/pam_sshd.j2#L63 "§doc ssh.pam-enroll"), [the active admins](tasks/totp.yml#L194 "§doc ssh.enroll-admins"), [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll").
 
 </details>
 
@@ -281,7 +281,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > sshd reads its configuration, its PAM stack and its host keys only when it starts or reloads. A file on disk proves nothing about the daemon: a run that wrote the hardened `sshd_config` and then failed in a later role, before its handlers ran, used to leave sshd on the installer's settings (password logins, no TOTP), and the next run, finding the file already as written, changed nothing and reported success. Now the role applies its changes before it ends, so a later failure cannot hold them back; at the start of each run it restarts sshd when any of those files is newer than the last time sshd applied them, which also mends a host a run left in that state; and at the end it asks sshd, from the host itself, which login methods it offers before a key is accepted. The answer must be `publickey` alone, or the run stops and says how to restart sshd safely.
 >
-> **Configurable:** nothing; it follows the settings above. **In the code:** [the check before anything is written](tasks/main.yml#L132 "§doc ssh.applied-check"), [applied and checked before the role ends](tasks/main.yml#L694 "§doc ssh.apply-now").
+> **Configurable:** nothing; it follows the settings above. **In the code:** [the check before anything is written](tasks/main.yml#L195 "§doc ssh.applied-check"), [applied and checked before the role ends](tasks/main.yml#L757 "§doc ssh.apply-now").
 
 </details>
 
@@ -380,12 +380,54 @@ The secret is `~/.totp/secret` in the home directory from the account's passwd e
 Once the account Ansible connects as has enrolled, `ansible-playbook` cannot log in by itself: it tells ssh not to answer the code prompt, and the server refuses it (`Permission denied (keyboard-interactive)`). Log in to each host once yourself, and Ansible reuses that connection:
 
 ```bash
-scripts/ansible-connect.py -i inventories/production        # asks for each host's code
+scripts/ansible-connect.py -i inventories/production        # asks for each host's code (one with a jump host)
 ansible-playbook playbook.yml -i inventories/production --ask-vault-pass
 scripts/ansible-connect.py -i inventories/production --close
 ```
 
 Ansible connects as your own admin account (your local user name, or `ANSIBLE_REMOTE_USER`), so your TOTP code opens the connection and your sudo password, which every run asks for, makes you root; there is no shared account. The script opens one SSH master connection per host, as Ansible would connect (the same address, port, user, key and options), with its socket where `ansible.cfg`'s `control_path` tells Ansible to look; every task then runs through it without a new login. It reads those settings without the vault (it leaves out files encrypted whole, such as `secrets.yml`), so only `ansible-playbook` asks for the vault password; if a connection setting reads a vaulted value, the script asks for it too. The socket is yours alone and works only from this workstation; it closes by itself after an hour idle (`--persist`), or with `--close`. `--status` shows which are open, and `-l` limits it to some hosts, as with Ansible. With port knocking on, knock first. The very first run (`-k`) does not need it, because no one has enrolled yet. Without an open connection, the playbook's [login check](../../playbook.yml#L80 "§doc playbook.connection-check") stops the run before anything else and says to run `ansible-connect.py`. Turning TOTP off for Ansible instead would make its key a single-factor way in as root.
+
+### One code for every host: a jump host
+
+With many hosts, a code for each one is a chore every run, and a chore tempts admins to run the playbook less often. A **jump host** turns it into one code a session. Name one host in `ssh_jump_host` ([the setting](../common/defaults/main/ssh.yml#L52 "§doc ssh.jump-setting")): a login there still needs your key and a code, and every other host then accepts your key alone, but only on connections that come from the jump host's address ([the sshd block](templates/sshd_config.j2#L552 "§doc ssh.jump-match")). A connection from there is a login that already gave its code.
+
+`scripts/ansible-connect.py` then asks one code: it opens the jump host's connection first, and every other host's through it. For your own logins, `ssh -J` does the same, and a shared connection to the jump host spares you even that one code for a while. In `~/.ssh/config` on your workstation:
+
+```
+Host jump
+    HostName 203.0.113.10
+    Port 2222
+    User alice
+    ControlMaster auto
+    ControlPath ~/.ssh/cm-%C
+    ControlPersist 30m
+Host web1 web2 db1
+    ProxyJump jump
+```
+
+Your key never leaves your workstation: `ssh -J` runs a second, end-to-end encrypted SSH session inside the first, so the jump host passes along traffic it cannot read, and every host still checks your key itself. Unlike agent forwarding, nothing on the jump host can sign in your name. Each host keeps its own TOTP entry for logins from anywhere else, so when the jump host is down, you log in directly with that host's code, as before. An admin who has not enrolled on a host yet is not held to enrollment through the jump host (the code was given there). A superuser who has no sudo password on that host still gets only its dialog, because the password is the host's own.
+
+**What it trusts, and where to put it.** A connection from the jump host's address needs no code, so the jump host's firewall lets only root and the admins connect to the other hosts' SSH ports ([the jump host's firewall](../firewall/tasks/jump_egress.yml#L2 "§doc firewall.jump-egress")): a service, a project or any other account on it is refused, even holding a stolen key. An admin's `ssh -J` connection passes, because it is made by their own sshd process, which runs as them. That makes the monitoring server a good jump host: its Prometheus, Alertmanager and Grafana run as project accounts, which the rule refuses. Give accounts on the jump host only to admins of every host. The address is the jump host's `ansible_host`, or `ssh_jump_addresses` when the other hosts see it come from another one (a private network, NAT). Single addresses only, never a network; the run stops otherwise ([the checks](tasks/main.yml#L107 "§doc ssh.jump-checks")). On a LAN the hosts share with others, someone who takes over the jump host's address would skip the code, though they would still need a key. With port knocking on the other hosts, the knock would have to come from the jump host, which `scripts/ansible-knock.sh` does not do: every run warns about the combination.
+
+To set it up: add `ssh_jump_host: <name in hosts.yml>` to `settings.yml`, then run the playbook once the usual way (a code for each host). From the next session on, `ansible-connect.py` asks only the jump host's code; a host that still asks for its own has not had a run since. To check it on a host, `sudo sshd -T -C user=<you>,addr=<jump address>,host=x,laddr=x,lport=<port> | grep authenticationmethods` prints `publickey`; from any other address, `publickey,keyboard-interactive`.
+
+### Three ways to run the playbook
+
+| Where `ansible-playbook` runs | Codes a session | What someone with root on the jump host gains | To set up |
+|---|---|---|---|
+| Your workstation, straight to each host (the default) | one per host | no jump host | nothing |
+| Your workstation, through the jump host | one, the jump host's | with a stolen admin key, every host without a code | `ssh_jump_host` |
+| The jump host, your agent forwarded | one, the jump host's | while you are logged in: every host as you, without a code or a key, and the vault password you type | `ssh_jump_host`, `ssh_jump_agent_forwarding: true` |
+
+In the first two, your key and the vault never leave your workstation; the second only saves codes. The third suits admins who would rather keep the playbook on a server than on every laptop, such as the monitoring server, and the run still manages that server too. It costs the most: while you are logged in with your agent forwarded, root on the jump host can use the agent to log in anywhere as you, and the run decrypts the vault there. The jump host then guards what a workstation guards otherwise, so keep it small, patched and yours alone, and log out when the run is done. Every run warns while it is on ([the setting](../common/defaults/main/ssh.yml#L86 "§doc ssh.jump-agent-setting")).
+
+To run on the jump host:
+
+1. In `settings.yml`, set `ssh_jump_host` and `ssh_jump_agent_forwarding: true`, and run the playbook once from your workstation. sshd on the jump host then accepts forwarded agents, and your home there gets `~/.ssh/teamhardened.pub`, the public key the hosts know you by ([users role](../users/tasks/main.yml#L420 "§doc users.jump-key")).
+2. Log in with your agent forwarded, to the jump host alone: `ssh -A <you>@<jump host>`, or `ForwardAgent yes` under its own `Host` entry in `~/.ssh/config`, never under `Host *`.
+3. On the jump host, set up the toolchain in your home as on a workstation (clone the repository and your deployment, the virtual environment, the collections; the main [README](../../README.md) lists the commands). With egress filtering on, `pip` and `ansible-galaxy` need their sites in `firewall_egress_allowlist` for that step.
+4. Point Ansible at your public key, so ssh asks your agent to sign with it (ansible.cfg's `private_key_file` names a file that is only on your workstation): `export ANSIBLE_PRIVATE_KEY_FILE=~/.ssh/teamhardened.pub`.
+5. Run as usual: `scripts/ansible-connect.py -i inventories/production` asks one code, the jump host's own, and opens every other host's connection through it; then `ansible-playbook`. The jump host reaches itself over SSH like any other host.
 
 ### File transfer
 
@@ -426,8 +468,8 @@ Every setting and implementation detail is explained where it is set. Start with
 - **Settings you change:** [the SSH port](../common/defaults/main/ssh.yml#L7 "§doc ssh.port") (the inventory's `ansible_port`; change it later with [change-ssh-port.yml](../../change-ssh-port.yml)), [two-factor login, who may log in, the RSA host key](defaults/main.yml#L11 "§doc ssh.settings"), [sshd's own settings, `sshd_config`](defaults/main.yml#L58 "§doc ssh.sshd-config") ([checked](tasks/main.yml#L53 "§doc ssh.sshd-config-checks")), [TOTP at the console](../common/defaults/main/passwords.yml#L86 "§doc passwords.console-totp"), file transfer (`ssh_sftp_enabled`, in the same settings), and the admin accounts and their keys in the [users](../users/README.md) role.
 - **The sshd configuration**, `templates/sshd_config.j2`: [host keys](templates/sshd_config.j2#L61 "§doc ssh.host-keys") · [key + TOTP authentication](templates/sshd_config.j2#L89 "§doc ssh.authentication") · [no password logins](templates/sshd_config.j2#L118 "§doc ssh.passwords") · [no root login](templates/sshd_config.j2#L155 "§doc ssh.root-login") · [rate limits](templates/sshd_config.j2#L164 "§doc ssh.rate-limit") · [AllowGroups](templates/sshd_config.j2#L213 "§doc ssh.allowgroups") · [forwarding and tunnels](templates/sshd_config.j2#L235 "§doc ssh.forwarding") · [cryptography](templates/sshd_config.j2#L314 "§doc ssh.crypto") · [logging](templates/sshd_config.j2#L433 "§doc ssh.logging") · [banner and the rest](templates/sshd_config.j2#L448 "§doc ssh.misc") · [file transfer](templates/sshd_config.j2#L484 "§doc ssh.sftp") · [Tailscale SSH](templates/sshd_config.j2#L537 "§doc ssh.tailscale")
 - **The PAM stack**, `templates/pam_sshd.j2`: [the TOTP step](templates/pam_sshd.j2#L17 "§doc ssh.pam-auth") · [account and session, per distribution](templates/pam_sshd.j2#L110 "§doc ssh.pam-session") · [an expired password does not stop an SSH login](templates/pam_sshd.j2#L122 "§doc ssh.pam-account") · [session input logging](templates/pam_sshd.j2#L159 "§doc ssh.pam-tty-audit")
-- **The tasks**, `tasks/main.yml`: [cloud-image drop-ins removed](tasks/main.yml#L239 "§doc ssh.cloud-dropins") · [host keys replaced](tasks/main.yml#L294 "§doc ssh.host-key-tasks") · [what the installed sshd supports](tasks/main.yml#L444 "§doc ssh.feature-probe") · [the SSH client's settings](templates/ssh_client_config.j2#L2 "§doc ssh.client") · [the config deployed and validated](tasks/main.yml#L506 "§doc ssh.deploy-config") · [TOTP enrollment set up](tasks/main.yml#L482 "§doc ssh.totp-helper") · [the active admins](tasks/totp.yml#L194 "§doc ssh.enroll-admins") · [TOTP at the console](tasks/main.yml#L621 "§doc ssh.console-totp") · [session input logging at the console](tasks/main.yml#L665 "§doc ssh.console-tty-audit") · [sshd runs what is on disk](tasks/main.yml#L132 "§doc ssh.applied-check") · [applied before the role ends, then checked](tasks/main.yml#L694 "§doc ssh.apply-now")
-- **TOTP enrollment**: [the windows, kept by totp-enroll-sync](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync") · [the forced command for the window](templates/sshd_config.j2#L552 "§doc ssh.enroll-match") · [nullok for the window only](templates/pam_sshd.j2#L63 "§doc ssh.pam-enroll") · [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll")
+- **The tasks**, `tasks/main.yml`: [cloud-image drop-ins removed](tasks/main.yml#L302 "§doc ssh.cloud-dropins") · [host keys replaced](tasks/main.yml#L357 "§doc ssh.host-key-tasks") · [what the installed sshd supports](tasks/main.yml#L507 "§doc ssh.feature-probe") · [the SSH client's settings](templates/ssh_client_config.j2#L2 "§doc ssh.client") · [the config deployed and validated](tasks/main.yml#L569 "§doc ssh.deploy-config") · [TOTP enrollment set up](tasks/main.yml#L545 "§doc ssh.totp-helper") · [the active admins](tasks/totp.yml#L194 "§doc ssh.enroll-admins") · [TOTP at the console](tasks/main.yml#L684 "§doc ssh.console-totp") · [session input logging at the console](tasks/main.yml#L728 "§doc ssh.console-tty-audit") · [sshd runs what is on disk](tasks/main.yml#L195 "§doc ssh.applied-check") · [applied before the role ends, then checked](tasks/main.yml#L757 "§doc ssh.apply-now")
+- **TOTP enrollment**: [the windows, kept by totp-enroll-sync](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync") · [the forced command for the window](templates/sshd_config.j2#L570 "§doc ssh.enroll-match") · [nullok for the window only](templates/pam_sshd.j2#L63 "§doc ssh.pam-enroll") · [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll")
 - **Per distribution**, package names, paths and service names: [Debian and Ubuntu](vars/Debian.yml#L2 "§doc ssh.vars-debian") · [Rocky and AlmaLinux](vars/RedHat.yml#L2 "§doc ssh.vars-redhat") · [openSUSE](vars/Suse.yml#L2 "§doc ssh.vars-suse")
 
 ## Trade-offs

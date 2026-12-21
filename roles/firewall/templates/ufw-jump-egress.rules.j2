@@ -1,0 +1,27 @@
+{#- Block in /etc/ufw/before.rules ("4") and before6.rules ("6") on the jump
+    host (ssh_jump_host), written by tasks/jump_egress.yml. Variables:
+      firewall_jump_family   "4" or "6"
+      firewall_jump_targets  [{host, addr, port, family}]
+      firewall_jump_gid      the admin group's GID
+-#}
+{% set ufw = 'ufw6' if firewall_jump_family == '6' else 'ufw' %}
+# The jump host (ssh_jump_host): only root and the admins reach the other
+# hosts' SSH ports from here. Those hosts let this host's address in on the
+# key alone (the ssh role), so anything else on this host that could reach
+# their sshd (a service, a project, another account) would need only a
+# stolen admin key. An admin's ssh -J connection is made by their own sshd
+# process, which runs as them: its owner is the admin, a member of the
+# admin group. New connections only; replies are left to UFW.
+*filter
+:ufw-jump-output - [0:0]
+# First in UFW's own output chain, which UFW recreates on every reload, so
+# the insert never piles up.
+-I {{ ufw }}-before-output 1 -j ufw-jump-output
+-A ufw-jump-output -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+{% for t in firewall_jump_targets if t.family == firewall_jump_family %}
+# {{ t.host }}
+-A ufw-jump-output -p tcp -d {{ t.addr }} --dport {{ t.port }} -m owner --uid-owner 0 -j ACCEPT
+-A ufw-jump-output -p tcp -d {{ t.addr }} --dport {{ t.port }} -m owner --gid-owner {{ firewall_jump_gid }} --suppl-groups -j ACCEPT
+-A ufw-jump-output -p tcp -d {{ t.addr }} --dport {{ t.port }} -m comment --comment "SSH of {{ t.host | regex_replace('[^A-Za-z0-9._-]', '') }}: admins only, from the jump host" -j REJECT --reject-with tcp-reset
+{% endfor %}
+COMMIT

@@ -84,7 +84,11 @@ ssh_applied_watch:
 
 # The values written to sshd_config: the playbook's defaults with the
 # deployment's sshd_config over them.
-ssh_sshd_config_effective: "{{ sshd_config_defaults | combine(sshd_config | default({})) }}"
+# On the jump host with ssh_jump_agent_forwarding, agents may be forwarded
+# there (to run the playbook on it).
+ssh_sshd_config_effective: >-
+  {{ sshd_config_defaults | combine(sshd_config | default({}))
+     | combine({'AllowAgentForwarding': true} if ssh_jump_agent_host | bool else {}) }}
 
 # The keywords this deployment changed from the playbook's default.
 ssh_sshd_config_changed: >-
@@ -113,3 +117,17 @@ ssh_totp_secret: "{{ ssh_totp_dir }}/secret"
 # which would otherwise list every server made from the image as
 # <admin>@golden-image.
 ssh_golden_image_hostname: golden-image
+
+# The jump host (ssh_jump_host, roles/common/defaults/main/ssh.yml): the
+# addresses its connections come from, and whether this host lets them in
+# on the key alone. The jump host itself never does: it is where the code
+# is asked. Without TOTP every login is key-only already.
+ssh_jump_addresses_effective: >-
+  {{ ssh_jump_addresses if ssh_jump_addresses | length > 0
+     else ([hostvars[ssh_jump_host].ansible_host | default(ssh_jump_host)] if ssh_jump_host | length > 0 else []) }}
+ssh_jump_trusted: >-
+  {{ ssh_jump_host | length > 0 and inventory_hostname != ssh_jump_host and ssh_totp_enabled | bool }}
+# This host is the jump host and admins may forward their agent to it.
+ssh_jump_agent_host: >-
+  {{ ssh_jump_host | length > 0 and inventory_hostname == ssh_jump_host
+     and ssh_jump_agent_forwarding | bool }}

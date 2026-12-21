@@ -48,3 +48,58 @@ ssh_port: "{{ ansible_port | default(22) }}"
 # Learn: roles/users/README.md#session-logging
 # -----------------------------------------------------------------------------
 ssh_session_input_logging_enabled: false
+
+# §doc ssh.jump-setting — One code for every host: a jump host
+# -----------------------------------------------------------------------------
+# A jump host: one TOTP code a session instead of one per host. Every login
+# to the host named here still needs the key and a code; every other host
+# then accepts the key alone, but only on connections from the jump host's
+# address, which is where a login that already gave its code comes from.
+# scripts/ansible-connect.py opens the jump host's connection (one code),
+# then each other host's through it (ssh -J does the same for a person).
+# The key is still checked by every host, and stays on your workstation:
+# the jump host only carries encrypted traffic it cannot read. Logins from
+# anywhere else still need the host's own code, so a host stays reachable
+# when the jump host is down.
+#
+# ⚠️ What it trusts: a connection from the jump host's address needs no
+# code. So the jump host's firewall lets only root and the admins reach the
+# other hosts' SSH ports (the firewall role): a service, a project or any
+# other account there is refused, even holding a stolen key. The monitoring
+# server makes a good jump host (its services run as project accounts).
+# Give accounts on the jump host only to admins of every host.
+#
+#   ssh_jump_host       the inventory name of the jump host (hosts.yml);
+#                       "" (the default): no jump host, a code for each host
+#   ssh_jump_addresses  the addresses the other hosts see its connections
+#                       come from, single IPv4 or IPv6 addresses; empty (the
+#                       default): the jump host's ansible_host, which must
+#                       then be an address. Set it when the hosts reach the
+#                       jump host over a private network, or through NAT.
+# Read by the ssh role (sshd and the enrollment windows), the firewall role
+# (the jump host's way out to SSH) and scripts/ansible-connect.py .
+# Learn: roles/ssh/README.md#one-code-for-every-host-a-jump-host
+# -----------------------------------------------------------------------------
+ssh_jump_host: ""
+ssh_jump_addresses: []
+
+# §doc ssh.jump-agent-setting — Running the playbook on the jump host
+# -----------------------------------------------------------------------------
+# true: admins may forward their SSH agent to the jump host, and to it alone,
+# so they can run the playbook there (a checkout and the deployment in their
+# home on that host) instead of on their workstation. The run reaches every
+# other host with the key alone, signed by the agent on the workstation, and
+# the jump host itself with one code. Each admin also finds the public key
+# the hosts know them by in ~/.ssh/teamhardened.pub on the jump host, for
+# ANSIBLE_PRIVATE_KEY_FILE.
+#
+# ⚠️ While an admin is logged in with their agent forwarded, root on the jump
+# host can use that agent to log in to every other host as them, without a
+# code, and sees the vault password typed for the run. The jump host then
+# guards what your workstation guards otherwise: keep it small, patched and
+# yours alone. false (the default): the playbook runs on workstations, where
+# the key and the vault stay. Read by the ssh role (sshd on the jump host) and
+# the users role (the public key file).
+# Learn: roles/ssh/README.md#three-ways-to-run-the-playbook
+# -----------------------------------------------------------------------------
+ssh_jump_agent_forwarding: false

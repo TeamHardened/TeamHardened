@@ -104,6 +104,69 @@
     - sshd_config.PubkeyAcceptedAlgorithms is defined
     - (sshd_config.PubkeyAcceptedAlgorithms | string) is not match('[+^-]')
 
+# §doc ssh.jump-checks — The jump host's settings checked
+# The other hosts let the jump host's addresses in on the key alone, so
+# those must be single addresses (a network would let in every host on it),
+# and the jump host must be in the inventory. The jump host must let admins
+# forward a connection (AllowTcpForwarding), or ssh -J and
+# ansible-connect.py cannot go through it.
+- name: Check the jump host settings
+  ansible.builtin.assert:
+    that:
+      - ssh_jump_host is string
+      - ssh_jump_host in groups['all']
+      - ssh_jump_addresses is sequence and ssh_jump_addresses is not string
+      - ssh_jump_addresses_effective | length > 0
+      - ssh_jump_addresses_effective | map('string') | reject('match', _ipv4) | reject('match', _ipv6) | list | length == 0
+      - >-
+        inventory_hostname != ssh_jump_host
+        or (ssh_sshd_config_effective.AllowTcpForwarding | string | lower) in ['true', 'yes', 'all', 'local']
+    fail_msg: >-
+      ssh_jump_host names the jump host by its inventory name ({{ ssh_jump_host }}:
+      {{ 'found' if ssh_jump_host in groups['all'] else 'not in this inventory' }}), and
+      ssh_jump_addresses lists the single IPv4 or IPv6 addresses its connections come
+      from, no networks; empty takes its ansible_host, which must then be an address.
+      Got: {{ ssh_jump_addresses_effective | to_json }}.
+      {% if inventory_hostname == ssh_jump_host %}On the jump host, sshd_config
+      AllowTcpForwarding must allow local forwarding (true or local): got
+      {{ ssh_sshd_config_effective.AllowTcpForwarding }}.{% endif %}
+    quiet: true
+  vars:
+    _ipv4: '^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])$'
+    _ipv6: '^[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*$'
+  when: ssh_jump_host | length > 0
+
+- name: Warn that the jump host changes nothing without TOTP
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  ssh_jump_host is set, but ssh_totp_enabled is false: every login
+      needs only the key already, so the jump host saves no code.
+  when:
+    - ssh_jump_host | length > 0
+    - not (ssh_totp_enabled | bool)
+
+- name: Warn that port knocking keeps the jump host out
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  Port knocking (port_knocking_enabled) opens SSH only for the
+      address that knocked, and a connection through the jump host
+      ({{ ssh_jump_host }}) comes from the jump host's address: knock from
+      the jump host, or connect to this host directly with its own code.
+      scripts/ansible-knock.sh knocks from your workstation.
+  when:
+    - ssh_jump_trusted | bool
+    - port_knocking_enabled | default(false) | bool
+
+- name: Warn that admins may forward their agent to the jump host
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  ssh_jump_agent_forwarding: admins may forward their SSH agent to
+      this host, the jump host, to run the playbook here. While one is logged
+      in that way, root here can use their agent to log in to every other
+      host as them, without a code. Keep this host small and patched, and
+      log out after the run.
+  when: ssh_jump_agent_host | bool
+
 # =============================================================================
 # Package installation
 # =============================================================================

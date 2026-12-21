@@ -180,7 +180,8 @@ ssh -t <your-admin-name>@<server>
 
 # Subsequent runs, as your own admin account: first log in to each host once with
 # your TOTP code (Ansible cannot type it; see roles/ssh/README.md, "Running the
-# playbook after enrollment"). Every run asks for your sudo password
+# playbook after enrollment"; with a jump host, ssh_jump_host, one code for all).
+# Every run asks for your sudo password
 # ("BECOME password"; ansible.cfg sets become_ask_pass); only ansible-playbook asks
 # for the vault password
 scripts/ansible-connect.py -i inventories/production

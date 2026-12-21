@@ -40,6 +40,13 @@
 #   first (scripts/ansible-knock.sh). Each host has its own TOTP entry in
 #   your app (named after the host).
 #
+#   With a jump host (ssh_jump_host in settings.yml), only the jump host
+#   asks for a code: its connection is opened first, and every other host's
+#   goes through it, where the host lets the key in alone (roles/ssh/README.md,
+#   "One code for every host"). A host that does not trust the jump host yet
+#   (the playbook has not run there since ssh_jump_host was set) asks for
+#   its own code, as before.
+#
 #   Not needed for the very first run (-k), when nobody has enrolled yet:
 #   Ansible's own master from that run carries it through.
 # =============================================================================
@@ -67,6 +74,8 @@ RESOLVE = (
     # The name the server gave itself (base role), which names the admin's
     # entry in the authenticator app (<admin>@<name>).
     '"server_hostname": server_hostname | default(""), '
+    # The jump host's inventory name (roles/common/defaults/main/ssh.yml).
+    '"jump": ssh_jump_host | default(""), '
     '"key": ansible_ssh_private_key_file | default(ansible_private_key_file'
     ' | default(lookup("config", "private_key_file", plugin_type="connection", plugin_name="ssh"))), '
     '"common": ansible_ssh_common_args | default(lookup("config", "ssh_common_args", plugin_type="connection", plugin_name="ssh")), '
@@ -130,14 +139,24 @@ def run_ansible(cmd, env, prompt):
                           stdin=None if prompt else subprocess.DEVNULL)
 
 
-def ssh_base(h):
-    """ssh, pointed at the socket Ansible will look for."""
+def ssh_base(h, jump=None):
+    """ssh, pointed at the socket Ansible will look for; through the jump
+    host's open connection when jump (its own ssh_base and settings) is given."""
     cpdir = os.path.expanduser(h['control_path_dir'] or '~/.ansible/cp')
     # Ansible expands the configured path with Python %-formatting (which
     # also turns ansible.cfg's %% into ssh's %), then ssh fills in %h %p %r.
     control_path = (h['control_path'] or '%(directory)s/%%C') % {'directory': cpdir}
     os.makedirs(cpdir, mode=0o700, exist_ok=True)
     cmd = ['ssh', '-o', f'ControlPath={control_path}']
+    if jump:
+        jump_base, jump_host = jump
+        # The proxy is the jump host's ssh, sent through its open connection
+        # (ControlMaster=no: never a login of its own, so never a second
+        # code), forwarding to this host. ssh expands %-tokens in a
+        # ProxyCommand with THIS host's values before running it, so the
+        # jump host's own (its ControlPath's %h %p %r) are escaped as %%.
+        proxy = [a.replace('%', '%%') for a in jump_base + ['-o', 'ControlMaster=no']]
+        cmd += ['-o', 'ProxyCommand=' + shlex.join(proxy + ['-W', '%h:%p', jump_host.replace('%', '%%')])]
     if h['port']:
         cmd += ['-p', str(h['port'])]
     if h['key']:
@@ -190,15 +209,34 @@ def main():
     unlaunched = []
     password_args = (['--ask-vault-pass'] if args.ask_vault_pass else []) + \
         (['--vault-password-file', args.vault_password_file] if args.vault_password_file else [])
-    for name, h in resolve(args.inventory, args.limit, password_args).items():
+    hosts = resolve(args.inventory, args.limit, password_args)
+    # The jump host first, so the others can go through its connection; it
+    # is opened even when --limit leaves it out (but closed only with it).
+    jumps = {h['jump'] for n, h in hosts.items() if h.get('jump') and h['jump'] != n}
+    for jump in sorted(jumps - set(hosts)):
+        if args.close:
+            continue
+        found = resolve(args.inventory, jump, password_args)
+        if jump not in found:
+            sys.exit(f'ansible-connect: the jump host {jump} (ssh_jump_host) is not in the inventory')
+        hosts[jump] = found[jump]
+    order = sorted(hosts, key=lambda n: (n not in jumps, n))
+    for name in order:
+        h = hosts[name]
         if h.get('unlaunched') and not args.close:
             print(f'{name}: not launched yet (launch_platform is set, but no address is recorded'
                   f' in host_vars/{name}/launched.yml): run launch.yml first, or leave it out with -l', flush=True)
             unlaunched.append(name)
             continue
-        base = ssh_base(h)
+        jump = h.get('jump') if h.get('jump') and h.get('jump') != name else None
+        if jump and not args.close and not args.status:
+            if jump in failed or jump in unlaunched:
+                print(f'{name}: skipped, its jump host {jump} has no connection', flush=True)
+                failed.append(name)
+                continue
+        base = ssh_base(h, (ssh_base(hosts[jump]), hosts[jump]['host']) if jump in hosts else None)
         user = login_name(base, h)
-        who = f"{user}@{h['host']}:{h['port'] or 22}"
+        who = f"{user}@{h['host']}:{h['port'] or 22}" + (f' through {jump}' if jump else '')
         # The admin's entry in the authenticator app, as setup-totp.sh named
         # it: <admin>@<the server's host name>.
         entry = f"{user}@{h['server_hostname'] or name}"
@@ -213,8 +251,13 @@ def main():
         else:
             # ssh's own code prompt names only the address: say which host,
             # and which entry in the app, before it.
-            print(f'\n{heading(f"━━ {name} ━━ the code from your authenticator entry {entry}")}'
-                  f'\n   (SSH key and login {who})', flush=True)
+            if jump:
+                print(f'\n{heading(f"━━ {name} ━━ through the jump host {jump}: the key alone")}'
+                      f'\n   (login {who}; a code prompt here means {name} does not trust'
+                      f' {jump} yet: give the code from {entry}, then run the playbook)', flush=True)
+            else:
+                print(f'\n{heading(f"━━ {name} ━━ the code from your authenticator entry {entry}")}'
+                      f'\n   (SSH key and login {who})', flush=True)
             # -f: background after authentication (after the code prompt);
             # -N: no remote command, the connection only carries Ansible's.
             rc = subprocess.run(base + ['-o', 'ControlMaster=yes', '-o', f'ControlPersist={args.persist}',

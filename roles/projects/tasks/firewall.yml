@@ -183,6 +183,8 @@
       an ordinary socket owned by the project account's pasta process, so
       UFW's normal INPUT rules govern it.
     firewall_owner_rules_redirects: "{{ projects_fw_redirects }}"
-    firewall_owner_rules_guards: "{{ projects_fw_guards }}"
+    # On the jump host, the firewall role's limit on the other hosts' SSH
+    # (firewall/tasks/jump_egress.yml) as guards too: this chain comes first.
+    firewall_owner_rules_guards: "{{ projects_fw_guards + (firewall_jump_guards | default([])) }}"
     firewall_owner_rules_accounts: "{{ projects_fw_accounts }}"
     firewall_owner_rules_stage_dir: "{{ projects_config_dir }}/ufw"

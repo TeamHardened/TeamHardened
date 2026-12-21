@@ -547,6 +547,24 @@ Subsystem sftp internal-sftp -l INFO
 # comment is a reminder that two SSH auth paths exist while it is enabled.
 {% endif %}
 
+{% if ssh_jump_trusted | bool %}
+# --- From the jump host, the key alone ----------------------------------------
+{# §doc ssh.jump-match — From the jump host, the key alone #}
+# {{ ssh_jump_host }} is the jump host (ssh_jump_host): a login there needs the
+# key and a TOTP code, and a connection from there to this host is a login
+# that already gave its code. So connections from its addresses need only
+# the key, which this host still checks: it never leaves the admin's
+# workstation (ssh -J carries the connection through the jump host end to
+# end). From any other address, key + code as above. The source address of
+# an established TCP connection cannot be faked from afar; on a shared LAN,
+# someone who takes over the jump host's address would still need a key.
+Match Address {{ ssh_jump_addresses_effective | join(',') }}
+    AuthenticationMethods publickey
+# Back to every connection: an Include below a Match block would apply only
+# to the connections that block matches.
+Match all
+{% endif %}
+
 {% if ssh_totp_enabled | bool %}
 # --- Admins still enrolling TOTP ----------------------------------------------
 {# §doc ssh.enroll-match — A key-only login can only enroll #}
