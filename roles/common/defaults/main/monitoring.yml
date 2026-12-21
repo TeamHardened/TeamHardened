@@ -99,6 +99,32 @@ monitoring_server_repo_branch: ""
 # Learn: roles/monitoring_server/README.md#outside-sites
 monitoring_outside_sites: []
 
+# §doc mon.postgres-setting — Grafana's PostgreSQL databases
+# Databases Grafana charts besides Prometheus, such as the TimescaleDB
+# sample that Node-RED writes its measurements to (set it in the
+# deployment's settings.yml). Each runs as a project of its own; each entry:
+#   name:         the data source's name in Grafana (dashboards refer to it
+#                 by an ID made from this name, so keep it once used)
+#   project:      the projects entry that runs the database
+#   host:         the inventory host that runs it; leave it out for
+#                 Grafana's own host. Another host is reached over the VPN
+#                 both hosts share, and must run Podman
+#   port:         its port on that host's loopback (default 5432)
+#   database:     the database's name
+#   user:         a role that may only read (the sample's reader): Grafana
+#                 runs whatever SQL a dashboard holds, so a role that may
+#                 write would let anyone who may edit a dashboard change
+#                 or delete the data
+#   password_var: the vault variable that holds that role's password, the
+#                 same one the database's own entry gives it (secrets.yml)
+#   timescaledb:  true (the default) turns on Grafana's TimescaleDB
+#                 functions (time_bucket) in its query editor
+# Grafana reaches each database through a link, as one project reaches
+# another, and reads the password from a secret, never from a file the
+# run prints. The sources are read-only in Grafana's web interface.
+# Learn: roles/monitoring_server/README.md#more-databases-for-grafana
+monitoring_grafana_postgres_sources: []
+
 # §doc mon.heartbeat-setting — The heartbeat to an outside check
 # Alerting can't report its own failure: a dead monitoring host, a stopped
 # Alertmanager or a stuck mail queue all look like silence. With this on,

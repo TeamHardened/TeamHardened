@@ -157,6 +157,8 @@
                      + (r.item.secrets | default([]) | select('mapping') | map(attribute='name') | list),
           'secrets_generated': r.item.secrets | default([]) | select('string') | list,
           'secrets_from_vars': r.item.secrets | default([]) | select('mapping') | list,
+          'secret_services': r.item.secrets | default([]) | select('mapping') | selectattr('services', 'defined')
+                             | items2dict(key_name='name', value_name='services'),
           'keep_data_on_removal': r.item.keep_data_on_removal | default(false) | bool,
           'exposed_to_attackers': r.item.exposed_to_attackers | default(false) | bool,
           'crowdsec': r.item.crowdsec | default(''),
@@ -166,6 +168,22 @@
       {{ out }}
   vars:
     _local_names: "{{ (host_projects + (projects_internal_projects | default([]))) | map(attribute='name') | list }}"
+
+# A secret's services (secrets: {name, var, services}) are mounted into by
+# name: a misspelt one would leave the service without its password, so
+# each must be a service of the project's Compose files.
+- name: Require each secret's services in the Compose files
+  ansible.builtin.assert:
+    that:
+      - item.secret_services.values() | flatten | reject('in', item.services) | list | length == 0
+    fail_msg: >-
+      projects entry '{{ item.name }}': a secret's services must be services
+      of its Compose files ({{ item.services | join(', ') }}); got
+      {{ item.secret_services.values() | flatten | reject('in', item.services) | list | join(', ') }}.
+    quiet: true
+  loop: "{{ projects_running | selectattr('secret_services') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
 
 # §doc projects.no-low-ports — No ports below 1024
 # An unprivileged account cannot bind ports below 1024. The firewall

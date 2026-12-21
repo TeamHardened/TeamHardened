@@ -6,6 +6,11 @@
 # stored in this file or in Grafana's database in plain text.
 apiVersion: 1
 
+# A data source that leaves this file (a database removed from
+# monitoring_grafana_postgres_sources) is deleted from Grafana too, rather
+# than kept with a link that no longer opens.
+prune: true
+
 datasources:
   - name: Prometheus
     uid: monitoring-prometheus
@@ -38,3 +43,33 @@ datasources:
       handleGrafanaManagedAlerts: false
     secureJsonData:
       basicAuthPassword: $__file{/run/secrets/web_password}
+{# §doc mon.postgres-sources — Grafana's PostgreSQL data sources #}
+{#
+   Each database of monitoring_grafana_postgres_sources, through its link
+   (the project's name resolves to where Grafana's account reaches it: this
+   host's loopback, or the database host's VPN address). No TLS: the
+   connection never leaves the host, or travels inside the VPN, which
+   encrypts it; the sample database has no certificate to offer. The
+   password is read from the secret the projects role mounts for it. The
+   role should read only (the sample's reader, read-only with a 60-second
+   limit per query): Grafana runs whatever SQL a dashboard holds.
+#}
+{% for s in (monitoring_grafana_postgres if monitoring_server_place == inventory_hostname else []) %}
+
+  - name: {{ s.name | to_json }}
+    uid: {{ s.uid }}
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: {{ (s.project ~ ':' ~ s.port) | to_json }}
+    user: {{ s.user | to_json }}
+    editable: false
+    jsonData:
+      database: {{ s.database | to_json }}
+      sslmode: disable
+      timescaledb: {{ s.timescaledb | to_json }}
+      # Few connections: the database's other users come first.
+      maxOpenConns: 5
+      maxIdleConns: 2
+    secureJsonData:
+      password: $__file{/run/secrets/{{ s.secret }}}
+{% endfor %}

@@ -137,7 +137,7 @@ Found on the way, unrelated to this plan: Ubuntu 26.04's own AppArmor profile fo
 **Phase 1: playbook features** (one commit each, with tests):
 
 - **P1:** `proto: icmp` in `egress_ports`, with `dest` and no `port`: echo requests only (`--icmp-type echo-request`, ICMPv6 type 128), the rule S1 tested. Traceroute needs nothing new: a udp range entry (`"33434:33534"`) already exists. Validated like the other entries, in the firewall role's owner rules and the projects role's checks; the README's "Writing Compose files for a rootless host" gains the two Compose lines ping and traceroute need (S1, S2).
-- **P2:** Grafana's extra PostgreSQL sources (section 5).
+- **P2:** Grafana's extra PostgreSQL sources (section 5). Built 2026-12-20 as `monitoring_grafana_postgres_sources` with `name`, `project`, `host`, `port`, `database`, `user`, `password_var` and `timescaledb`. The password reaches Grafana through a new projects feature, a secret's `services`, which mounts it into a service whose Compose file doesn't name it. The TimescaleDB sample's reader password moved to the vault (v1.0.1) so Grafana can share it. Tested in `molecule/monitoring_server`: Grafana on one host reads the sample on the other across the stand-in VPN, and its reader can't write.
 - Nothing to refuse or allow in the projects role's checks: `sysctls`, `cap_add` and `network_mode: pasta` already pass them (S1–S3).
 
 **Phase 2: the TimescaleDB sample.** **Phase 3: the ChirpStack fork.** **Phase 4: the Node-RED sample.** For each:

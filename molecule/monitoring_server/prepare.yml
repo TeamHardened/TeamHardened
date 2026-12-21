@@ -52,11 +52,12 @@
         state: present
 
     # The monitoring sample's repository, at the release this playbook pins
-    # (the role's default), cloned by the three projects.
+    # (the role's default), cloned by the three projects, and the
+    # TimescaleDB sample's, which Grafana reads.
     - name: Serve the monitoring sample's repository (monitoring server)
       ansible.builtin.include_tasks: ../first_site/sample-repos.yml
       vars:
-        _sample_repos: [samples/monitoring]
+        _sample_repos: [samples/monitoring, samples/timescaledb]
       when: "'monitoring_server' in group_names"
 
     # Test-only: the scenario pulls the same images on every run, and Docker

@@ -94,6 +94,7 @@
       # second's secret from the deployment (F3); side_effect.yml changes
       # it with given_value. Its variable stands in for a vault value.
       molecule_second_given: "{{ given_value | default('given-one') }}"
+      molecule_second_added: added-one
       # side_effect.yml re-runs this playbook with remove_second: true to
       # test the removal of a project (its data kept, then purged with
       # purge_second: true).
@@ -166,6 +167,8 @@
       secrets:
         - token
         - { name: given, var: molecule_second_given }
+        # Mounted into probe, whose Compose file does not name it.
+        - { name: added, var: molecule_second_added, services: [probe] }
       keep_data_on_removal: true
       # Reaches webtest's second loopback port (F2), as webtest:20003, and
       # linked on Rocky: over the hosts' addresses from Debian (F6), on

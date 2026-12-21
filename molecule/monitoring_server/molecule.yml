@@ -156,15 +156,36 @@ provisioner:
         test_pki_dir: "${MOLECULE_EPHEMERAL_DIRECTORY}/monitoring-pki"
         test_scrape_password: "molecule-scrape-password-not-real"
         test_grafana_password: "molecule-grafana-password-not-real"
+        # The TimescaleDB sample's two vault passwords (its README.md).
+        vault_timescaledb_writer_password: "molecule-writer-password-not-real"
+        vault_timescaledb_reader_password: "molecule-reader-password-not-real"
     # monitoring_services in the inventory, as a deployment sets it: every
     # host reads the others' through hostvars.
     host_vars:
       monserver-debian13:
         ansible_python_interpreter: /usr/bin/python3
         monitoring_services: [prometheus]
+        # The TimescaleDB sample, which Grafana on the other host reads
+        # over the stand-in VPN (monitoring_grafana_postgres_sources).
+        projects:
+          - name: timescaledb
+            repo: https://codefloe.com/TeamHardened/timescaledb.git
+            secrets:
+              - db_password
+              - { name: writer_password, var: vault_timescaledb_writer_password }
+              - { name: reader_password, var: vault_timescaledb_reader_password }
       mongrafana-debian13:
         ansible_python_interpreter: /usr/bin/python3
         monitoring_services: [grafana]
+        # Only Grafana's host has it: the database's host reads it through
+        # hostvars, to publish the port on its VPN address for Grafana.
+        monitoring_grafana_postgres_sources:
+          - name: Network and sensors
+            project: timescaledb
+            host: monserver-debian13
+            database: metrics
+            user: reader
+            password_var: vault_timescaledb_reader_password
       monsite-debian13:
         ansible_python_interpreter: /usr/bin/python3
       monhost-rockylinux10:

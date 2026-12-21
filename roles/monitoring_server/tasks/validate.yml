@@ -125,6 +125,92 @@
   loop_control:
     label: "{{ item.name | default('?') }}"
 
+# §doc mon.postgres-check — Grafana's PostgreSQL databases, checked
+# Each entry of monitoring_grafana_postgres_sources, on the host that runs
+# Grafana. The projects role then checks Grafana's links to them like any
+# project's (the database runs where host says, both hosts share a VPN).
+# The database and role names go into Grafana's file as they are, so they
+# are kept to PostgreSQL's plain identifiers.
+- name: Require Grafana's PostgreSQL databases as a list of entries
+  ansible.builtin.assert:
+    that:
+      - monitoring_grafana_postgres_sources is sequence
+      - monitoring_grafana_postgres_sources is not string and monitoring_grafana_postgres_sources is not mapping
+      - monitoring_grafana_postgres_sources | reject('mapping') | list | length == 0
+    fail_msg: >-
+      monitoring_grafana_postgres_sources is a list of databases, each
+      {name, project, host, port, database, user, password_var}
+      (roles/common/defaults/main/monitoring.yml).
+    quiet: true
+  when: "'grafana' in monitoring_services"
+
+- name: Validate Grafana's PostgreSQL databases
+  ansible.builtin.assert:
+    that:
+      # uid and secret are the names made from name (monitoring_grafana_postgres).
+      - item.keys() | difference(['name', 'project', 'host', 'port', 'database', 'user', 'password_var',
+                                  'timescaledb', 'uid', 'secret']) | length == 0
+      - item.name | default('') is string and item.uid != 'pg-'
+      - monitoring_grafana_postgres | selectattr('uid', 'equalto', item.uid) | list | length == 1
+      - item.project | default('') is string and item.project | default('') is match('^[a-z][a-z0-9-]{0,22}$')
+      - item.project | default('') is not match('^monitoring-')
+      - item.host in groups['all']
+      - item.port | string is match('^[0-9]{1,5}$') and 1024 <= item.port | int <= 65535
+      - item.port | int not in [9090, 9093]
+      - monitoring_grafana_postgres | selectattr('port', 'equalto', item.port | int) | list | length == 1
+      - item.database | default('') is string and item.database | default('') is match('^[a-z_][a-z0-9_]{0,62}$')
+      - item.user | default('') is string and item.user | default('') is match('^[a-z_][a-z0-9_]{0,62}$')
+      - item.password_var | default('') is string and item.password_var | default('') is match('^[A-Za-z_][A-Za-z0-9_]*$')
+    fail_msg: >-
+      monitoring_grafana_postgres_sources entry {{ item.name | default('?') | to_json }}:
+      it needs name (the data source's name in Grafana, with letters or
+      digits, different from the others' once lower-cased), project (the
+      projects entry that runs the database), host (the inventory host that
+      runs it, or leave it out for this one), port (1024 to 65535, default
+      5432, other than 9090 and 9093, and different for each database: a
+      project's links each need a port of their own; publish a second
+      database on another port), database and user (lower-case letters,
+      digits and _), password_var (the vault variable that holds the user's
+      password) and, if given, timescaledb (true or false).
+      Got {{ item | dict2items | rejectattr('key', 'equalto', 'password_var') | items2dict | to_json if item is mapping else item | to_json }}.
+    quiet: true
+  loop: "{{ monitoring_grafana_postgres }}"
+  loop_control:
+    label: "{{ item.name | default('?') }}"
+
+# The password is read here alone, under no_log, as the projects role reads
+# a project's secrets: the message names the database, never the value.
+- name: Require each Grafana database's password in the vault
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.vars', item.password_var, default='') | string | length > 0
+      - "'REPLACE' not in lookup('ansible.builtin.vars', item.password_var, default='') | string"
+    fail_msg: >-
+      Grafana's database {{ item.name | to_json }} needs its user's password
+      in {{ item.password_var }} (secrets.yml), the same variable the
+      database's own projects entry gives that user. Add it with:
+      ansible-vault edit {{ inventory_dir }}/group_vars/all/secrets.yml .
+    quiet: true
+  loop: "{{ monitoring_grafana_postgres }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+
+# A Grafana at an outside site gets its files in a bundle, which carries no
+# database passwords: those stay on provisioned hosts.
+- name: Require Grafana on a provisioned host for its PostgreSQL databases
+  ansible.builtin.assert:
+    that:
+      - monitoring_grafana_postgres_sources | default([]) | length == 0
+        or monitoring_placement.grafana | select('in', monitoring_sites_by_name) | list | length == 0
+    fail_msg: >-
+      monitoring_grafana_postgres_sources lists databases for Grafana, but
+      Grafana runs at the outside site
+      {{ monitoring_placement.grafana | first }}, which this playbook does
+      not provision. Run Grafana on a [monitoring_server] host
+      (monitoring_services), or add the databases at the site by hand.
+    quiet: true
+
 # One Alertmanager: two that do not form a cluster (which needs a gossip
 # port between them, not set up here) would each send every alert, so
 # every email would come twice, and a silence set on one would not hold on

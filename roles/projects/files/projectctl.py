@@ -431,6 +431,14 @@ def write_override(name, images, services, cfg):
                 for c in project(name).get("configs") or [] if c["service"] == svc]
         if vols:
             entry["volumes"] = vols
+        # A secret the entry mounts into this service (secrets: {name, var,
+        # services}) though the project's own file does not name it there:
+        # the monitoring server's Grafana gets its databases' passwords this
+        # way. Compose adds these to the service's own secrets, once each,
+        # at /run/secrets/<name>.
+        mounted = sorted(s for s, svcs in (project(name).get("secret_services") or {}).items() if svc in svcs)
+        if mounted:
+            entry["secrets"] = mounted
         # §doc projects.links — Links between projects on loopback
         # Links (connects_to): each linked project's name, and host-loopback,
         # resolve to where the host's loopback is reached, so a configuration

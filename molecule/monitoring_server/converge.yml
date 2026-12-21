@@ -65,7 +65,8 @@
       wireguard_enabled: false
       ids_enabled: false
       syslog_remote_host: ""
-      projects: []
+      # projects: in the inventory (molecule.yml), where the other host
+      # reads it through hostvars, as a deployment's settings.yml.
       firewall_egress_enabled: "{{ 'monitoring_server' in group_names }}"
       # No dns role here, so the container keeps its own resolver: let DNS
       # reach it (a provider would limit DNS egress to the provider's servers).

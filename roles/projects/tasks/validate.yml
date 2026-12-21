@@ -178,14 +178,20 @@
 # file, so it is kept simple; listing one twice would hide a typo. A secret
 # the deployment provides names the variable that holds its value ({name,
 # var}), never the value itself: a failed loop prints its whole item, and the
-# value must reach nothing but the task that writes it (accounts.yml).
+# value must reach nothing but the task that writes it (accounts.yml). Its
+# services, if given, are the Compose services it is mounted into besides
+# those whose own file names it (inspect.yml checks that they exist).
 - name: Validate each project's secrets
   ansible.builtin.assert:
     that:
       - _secrets is sequence and _secrets is not string and _secrets is not mapping
       - _secrets | reject('string') | reject('mapping') | list | length == 0
       - _secrets | select('mapping') | rejectattr('var', 'defined') | list | length == 0
-      - _secrets | select('mapping') | map('list') | flatten | difference(['name', 'var']) | length == 0
+      - _secrets | select('mapping') | map('list') | flatten | difference(['name', 'var', 'services']) | length == 0
+      - _secrets | select('mapping') | map(attribute='services', default=[]) | reject('sequence') | list | length == 0
+      - _secrets | select('mapping') | map(attribute='services', default=[]) | select('string') | list | length == 0
+      - _secrets | select('mapping') | map(attribute='services', default=[]) | flatten
+        | reject('string') | list | length == 0
       - _names | reject('match', '^[a-z][a-z0-9_]{0,62}$') | list | length == 0
       - _names | unique | length == _names | length
       - _secrets | select('mapping') | map(attribute='var') | map('string')
@@ -195,7 +201,8 @@
       is a name, for a secret made on the host (e.g. db_password), or
       {name: <name>, var: <variable>}, for a secret whose value the
       deployment provides in that variable (e.g. {name: smtp_password, var:
-      vault_mattermost_smtp_password}). A name starts with a lowercase letter
+      vault_mattermost_smtp_password}), optionally with services: [<Compose
+      services to mount it into>]. A name starts with a lowercase letter
       and is made of a-z, 0-9 and "_" (at most 63 characters), and each is
       listed once. Got the names {{ _names | to_json }}.
     quiet: true

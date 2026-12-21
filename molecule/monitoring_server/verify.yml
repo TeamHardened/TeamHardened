@@ -16,7 +16,8 @@
 #      only Prometheus' account reaches the exporters
 #   3. Grafana, on the other host: API only with the vault password, set
 #      back when Grafana's own differs; both data sources reach their
-#      services across the VPN; dashboard provisioned
+#      services across the VPN, and so does the TimescaleDB sample's,
+#      which reads and cannot write; dashboard provisioned
 #   4. reachability: the bridge answers the site's Alertmanager (401
 #      without the token), nothing else, not even root on its host; on the
 #      Grafana host only Grafana's account reaches the linked ports;
@@ -577,6 +578,47 @@
         user: admin
         password: "{{ grafana_password }}"
         force_basic_auth: true
+
+    # The TimescaleDB sample on the other host (monitoring_grafana_postgres_sources):
+    # its password reaches Grafana as a secret its Compose file does not
+    # name, its port across the VPN, and the reader may read and nothing more.
+    - name: Check the TimescaleDB data source is healthy
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/datasources/uid/pg-network-and-sensors/health"
+        user: admin
+        password: "{{ grafana_password }}"
+        force_basic_auth: true
+        return_content: true
+      register: pg_health
+      failed_when: pg_health.json.status | default('') != 'OK'
+
+    - name: Query TimescaleDB through Grafana, and try to change it
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/ds/query"
+        method: POST
+        user: admin
+        password: "{{ grafana_password }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          from: now-1h
+          to: now
+          queries:
+            - {refId: A, datasource: {uid: pg-network-and-sensors}, format: table,
+               rawSql: "SELECT count(*) AS n FROM data.probes"}
+            - {refId: B, datasource: {uid: pg-network-and-sensors}, format: table,
+               rawSql: "CREATE TABLE data.molecule_test (a int)"}
+        status_code: [200, 400]
+        return_content: true
+      register: pg_query
+
+    - name: Assert the reader reads and cannot write
+      ansible.builtin.assert:
+        that:
+          - pg_query.json.results.A.error is not defined
+          - pg_query.json.results.A.frames[0].data["values"][0] == [0]
+          - pg_query.json.results.B.error | default('') is search('read-only')
+        fail_msg: "{{ pg_query.json | to_json }}"
 
     - name: Check the starter dashboard is provisioned
       ansible.builtin.uri:

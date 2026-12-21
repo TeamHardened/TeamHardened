@@ -112,7 +112,39 @@ monitoring_links: >-
       {%- set _ = out.append({'host': h, 'consumer': 'monitoring-grafana',
                               'to_host': am, 'project': 'monitoring-alertmanager', 'port': 9093}) -%}
     {%- endif -%}
+    {#- Grafana's PostgreSQL databases, from the Grafana host's own setting
+        (read through hostvars, so each host sees the same links). -#}
+    {%- for s in (hostvars[h].monitoring_grafana_postgres_sources | default([]) if h in groups['all'] else [])
+          if s is mapping and s.project is defined -%}
+      {%- set _ = out.append({'host': h, 'consumer': 'monitoring-grafana',
+                              'to_host': s.host | default(h, true), 'project': s.project,
+                              'port': s.port | default(5432) | int}) -%}
+    {%- endfor -%}
   {%- endfor -%}
+  {{ out }}
+
+# §doc mon.postgres — Grafana's PostgreSQL databases, worked out
+# This host's monitoring_grafana_postgres_sources (derived; do not set it),
+# where it runs Grafana, each with the two names made from its name: uid,
+# the data source's ID that dashboards refer to, and secret, the file
+# Grafana reads its password from (/run/secrets/<secret>). The links to
+# the databases are in monitoring_links above, the secrets in Grafana's
+# entry below, the data sources in
+# roles/monitoring_server/templates/grafana-datasources.yml.j2 .
+monitoring_grafana_postgres: >-
+  {%- set out = [] -%}
+  {%- if monitoring_server_active | bool and 'grafana' in monitoring_services -%}
+    {%- for s in monitoring_grafana_postgres_sources | default([]) if s is mapping -%}
+      {%- set slug = (s.name | default('') | string | lower | regex_replace('[^a-z0-9]+', '-')
+                      | regex_replace('^-+|-+$', ''))[:36] | regex_replace('-+$', '') -%}
+      {%- set _ = out.append(s | combine({
+            'host': s.host | default(inventory_hostname, true),
+            'port': s.port | default(5432) | int,
+            'timescaledb': s.timescaledb | default(true) | bool,
+            'uid': 'pg-' ~ slug,
+            'secret': 'postgres_' ~ (slug | replace('-', '_'))})) -%}
+    {%- endfor -%}
+  {%- endif -%}
   {{ out }}
 
 # This host's links, by the project that makes them (derived): connects_to
@@ -134,15 +166,17 @@ monitoring_server_connects_to: >-
 # backup role backs up their volumes); what the monitoring_server role works
 # out on each run (the files from the host, Prometheus' targets) it puts in
 # monitoring_server_render, which this reads, before the projects role runs.
-#   - Grafana links to Prometheus and Alertmanager, Prometheus to
+#   - Grafana links to Prometheus, Alertmanager and its PostgreSQL
+#     databases (monitoring_grafana_postgres), Prometheus to
 #     Alertmanager (connects_to, from monitoring_links); Alertmanager reaches the alert
 #     bridge and Prometheus this host's node_exporter, host services on
 #     loopback that admit those accounts alone (host_services).
 #   - Prometheus may send only to each other host's exporter port; the other
 #     two send nothing, and none of them may use DNS.
 #   - The password the three share is generated on the host
-#     (monitoring_server_web_password); Grafana's admin password and the
-#     exporters' scrape password come from the vault.
+#     (monitoring_server_web_password); Grafana's admin password, its
+#     databases' passwords and the exporters' scrape password come from
+#     the vault.
 #   - Removed with their data kept; monitoring_server_data_purge_enabled
 #     deletes it.
 monitoring_server_projects: >-
@@ -196,9 +230,15 @@ monitoring_server_project_entries:
     repo: "{{ monitoring_server_repo }}"
     branch: "{{ monitoring_server_repo_branch | default('', true) or samples_pinned.monitoring }}"
     compose_file: grafana/docker-compose.yml
-    secrets:
-      - {name: admin_password, var: vault_monitoring_grafana_admin_password}
-      - {name: web_password, var: monitoring_server_web_password}
+    # Each PostgreSQL database's password (monitoring_grafana_postgres),
+    # mounted into the grafana service, whose Compose file does not name it.
+    secrets: >-
+      {%- set out = [{'name': 'admin_password', 'var': 'vault_monitoring_grafana_admin_password'},
+                     {'name': 'web_password', 'var': 'monitoring_server_web_password'}] -%}
+      {%- for s in monitoring_grafana_postgres -%}
+        {%- set _ = out.append({'name': s.secret, 'var': s.password_var | default(''), 'services': ['grafana']}) -%}
+      {%- endfor -%}
+      {{ out }}
     configs:
       - service: grafana
         mount: /etc/grafana/provisioning
@@ -676,6 +716,6 @@ samples_pinned:
   rest-server-backup: v1.0.0
   sftp-backup: v1.0.0
   syslog-collector: v1.0.2
-  timescaledb: v1.0.0
+  timescaledb: v1.0.1
   wazuh-server: v1.0.1
   wordpress: v1.0.1
