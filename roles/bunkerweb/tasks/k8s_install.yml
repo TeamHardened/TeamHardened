@@ -171,7 +171,10 @@
 
 # Helm from its release archive, checked against the published SHA-256
 # (helm_sha256_*, roles/common/defaults/main/updates.yml), kept in the role's own directory: nothing else on the
-# host uses it.
+# host uses it. Each version unpacks into a directory of its own, so a new
+# helm_version replaces the binary the host runs (a single directory, which
+# the unpack skips once it holds a helm, would keep the first version
+# forever, with the security fixes of every later one missing).
 - name: Download Helm
   ansible.builtin.get_url:
     url: "https://get.helm.sh/helm-v{{ helm_version }}-linux-{{ _bunkerweb_k8s_arch }}.tar.gz"
@@ -180,18 +183,49 @@
     owner: root
     group: root
     mode: "0600"
+  register: _bunkerweb_k8s_helm_archive
 
+- name: Create the directory for this Helm version
+  ansible.builtin.file:
+    path: "{{ bunkerweb_k8s_dir }}/helm-v{{ helm_version }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# A --check run downloads nothing: the archive of a new version is not
+# there to unpack yet.
 - name: Unpack Helm
   ansible.builtin.unarchive:
     src: "{{ bunkerweb_k8s_dir }}/helm-v{{ helm_version }}.tar.gz"
-    dest: "{{ bunkerweb_k8s_dir }}"
+    dest: "{{ bunkerweb_k8s_dir }}/helm-v{{ helm_version }}"
     remote_src: true
     include: ["linux-{{ _bunkerweb_k8s_arch }}/helm"]
-    creates: "{{ bunkerweb_k8s_dir }}/linux-{{ _bunkerweb_k8s_arch }}/helm"
+    creates: "{{ bunkerweb_k8s_dir }}/helm-v{{ helm_version }}/linux-{{ _bunkerweb_k8s_arch }}/helm"
+  when: not (ansible_check_mode and _bunkerweb_k8s_helm_archive is changed)
+
+# The archives and binaries of earlier versions, and the unversioned
+# directory older runs of this role unpacked into.
+- name: Find earlier Helm versions
+  ansible.builtin.find:
+    paths: "{{ bunkerweb_k8s_dir }}"
+    patterns: ["helm-v*", "linux-*"]
+    file_type: any
+  register: _bunkerweb_k8s_helm_old
+
+- name: Remove earlier Helm versions
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ _bunkerweb_k8s_helm_old.files | map(attribute='path')
+       | reject('in', [bunkerweb_k8s_dir ~ '/helm-v' ~ helm_version,
+                       bunkerweb_k8s_dir ~ '/helm-v' ~ helm_version ~ '.tar.gz'])
+       | list }}
 
 - name: Remember the tool paths
   ansible.builtin.set_fact:
-    _bunkerweb_k8s_helm: "{{ bunkerweb_k8s_dir }}/linux-{{ _bunkerweb_k8s_arch }}/helm"
+    _bunkerweb_k8s_helm: "{{ bunkerweb_k8s_dir }}/helm-v{{ helm_version }}/linux-{{ _bunkerweb_k8s_arch }}/helm"
     _bunkerweb_k8s_kubectl_bin: "{{ _bunkerweb_k8s_kubectl.stdout | trim }}"
     _bunkerweb_k8s_chart: "{{ bunkerweb_k8s_dir }}/bunkerweb-{{ bunkerweb_k8s_chart_version }}.tgz"
 

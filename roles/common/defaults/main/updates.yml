@@ -197,11 +197,11 @@ devsec_ssh_baseline_sha256: "9405eb8d56e91e12aaeccd2af64afe257528c7629225c6039ae
 # Helm (only for the WAF on container_platform: kubernetes; installed
 # on the first kube_control_plane host). Checksums: the .sha256sum files
 # next to each archive:
-#   curl -sL https://get.helm.sh/helm-v3.21.4-linux-amd64.tar.gz.sha256sum
+#   curl -sL https://get.helm.sh/helm-v3.22.2-linux-amd64.tar.gz.sha256sum
 # renovate: datasource=github-releases depName=helm/helm
-helm_version: "3.21.4"
-helm_sha256_amd64: "61f88ab166748cb19604d7884cb100ae9ccb13804ddeb98e08af167eacbb6a14"
-helm_sha256_arm64: "b54c04b4e0b2540bbdc08c17a121dab70e9a2ed0de5705528fec68a5fd3b85a7"
+helm_version: "3.22.2"
+helm_sha256_amd64: "ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd"
+helm_sha256_arm64: "1206981b10ab2ec836a94c9b9041712baf465d58bf89841d57366d4e04c80e7d"
 
 # §doc mail.bridge-pins — Bridge version pins
 # Learn: roles/mail_relay/README.md#bridge-updates-and-package-verification
