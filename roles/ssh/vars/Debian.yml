@@ -19,6 +19,10 @@ ssh_sshd_config_path: /etc/ssh/sshd_config
 # the hardened main config. This role removes known-conflicting snippets.
 ssh_sshd_config_dir: /etc/ssh/sshd_config.d
 
+# How the drop-in directory stays 0700 after package updates: nothing to do,
+# as dpkg leaves the mode of a directory that already exists alone.
+ssh_config_dir_mode_keeper: none
+
 # PAM configuration file for the sshd service. PAM controls the keyboard-
 # interactive authentication step — in this role that step runs TOTP via
 # pam_google_authenticator.

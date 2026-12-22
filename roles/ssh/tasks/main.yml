@@ -293,6 +293,32 @@
     group: root
     mode: "0700"
 
+# §doc ssh.dropin-dir — The drop-in directory kept root's alone
+# A package update must not open the directory again between runs. On
+# openSUSE it would: rpm resets a directory to its packaged mode (0755) at
+# every update of openssh-server, the nightly security patch included. There
+# the distribution's own mechanism for file modes keeps it: a line in
+# /etc/permissions.local, which the permissions zypp plugin applies to the
+# files of every package zypper installs or updates (the base role keeps
+# /etc/permissions.local in use, PERMISSION_SECURITY). Debian, Ubuntu and
+# Rocky need nothing (ssh_config_dir_mode_keeper, vars/<family>.yml).
+- name: Install the plugin that applies file modes after each zypper transaction (openSUSE)
+  community.general.zypper:
+    name: permissions-zypp-plugin
+    state: present
+  when: ssh_config_dir_mode_keeper == 'permissions'
+
+- name: Keep the drop-in directory root's alone after package updates (openSUSE)
+  ansible.builtin.lineinfile:
+    path: /etc/permissions.local
+    regexp: "^{{ ssh_sshd_config_dir | regex_escape }}/\\s"
+    line: "{{ ssh_sshd_config_dir }}/ root:root 0700"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  when: ssh_config_dir_mode_keeper == 'permissions'
+
 # Cloud images (AWS, GCP, Azure, DigitalOcean) typically ship a drop-in config
 # that re-enables PasswordAuthentication or sets permissive values. If these
 # files exist and are loaded after /etc/ssh/sshd_config, they silently override

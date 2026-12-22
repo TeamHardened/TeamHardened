@@ -23,6 +23,13 @@ ssh_sshd_config_path: /etc/ssh/sshd_config
 # Directory for sshd config drop-in snippets.
 ssh_sshd_config_dir: /etc/ssh/sshd_config.d
 
+# How the drop-in directory stays root's alone (0700) after package updates.
+# openssh-server ships it 0755, and rpm resets a directory to its packaged
+# mode at every update of the package, the nightly security patch included.
+# A line in /etc/permissions.local, which the permissions zypp plugin applies
+# to the files of every package zypper installs, sets it back at once.
+ssh_config_dir_mode_keeper: permissions
+
 # PAM configuration file for the sshd service.
 ssh_pam_sshd_path: /etc/pam.d/sshd
 
