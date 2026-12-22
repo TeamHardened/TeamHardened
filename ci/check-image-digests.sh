@@ -133,6 +133,8 @@ die() { echo "ERROR: $*" >&2; exit 64; }
 #   trivy image ... bunkerity/...:tag (Bitbucket scans images by command line)
 #   bunkerity/bunkerweb:1.6.20        (alone on its line: the Forgejo/Gitea
 #                                      scan's IMAGES list, one per line)
+# In a Compose file only the first two count: its lists hold other
+# name:value pairs (security_opt's `- no-new-privileges:true`).
 # -----------------------------------------------------------------------------
 extract_images() {
   local files=() g f
@@ -145,6 +147,14 @@ extract_images() {
   [[ ${#files[@]} -gt 0 ]] || die "no CI files found under ${ROOT}"
 
   for f in "${files[@]}"; do
+    if [[ "$f" == */docker-compose.yml ]]; then
+      sed -E 's/^[[:space:]]+//' "$f" | grep -E \
+        -e "^image:[[:space:]]*${Q}${REF_RE}${Q}([[:space:]]+#.*)?$" \
+        -e "^image:[[:space:]]*${Q}${REF_RE}${PIN_RE}${Q}([[:space:]]+#.*)?$" \
+        | sed -E 's/[[:space:]]+#.*$//; s/["'"'"']//g; s/.*[[:space:]]//; s/@sha256:[0-9a-f]+$//' \
+        || true
+      continue
+    fi
     sed -E 's/^[[:space:]]+//' "$f" | grep -E \
       -e "^(- )?(image|name):[[:space:]]*${Q}${REF_RE}${Q}([[:space:]]+#.*)?$" \
       -e "^(- )?image:[[:space:]]*${Q}${REF_RE}${PIN_RE}${Q}([[:space:]]+#.*)?$" \
