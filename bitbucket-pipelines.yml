@@ -295,11 +295,11 @@ pipelines:
                 - "samples/monitoring"
                 - "ci/image-digests.lock"
           script:
-            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-prometheus.txt prom/prometheus:v3.16.0-distroless
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-prometheus.txt prom/prometheus:v3.17.0-distroless
             - cat trivy-prometheus.txt
             - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-alertmanager.txt prom/alertmanager:v0.35.1
             - cat trivy-alertmanager.txt
-            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-grafana.txt grafana/grafana:13.3.2
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-grafana.txt grafana/grafana:13.3.3
             - cat trivy-grafana.txt
           artifacts:
             - trivy-*.txt
@@ -595,11 +595,11 @@ pipelines:
           name: "Trivy CVE scan: monitoring_server images"
           image: aquasec/trivy:0.75.0
           script:
-            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-prometheus.txt prom/prometheus:v3.16.0-distroless
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-prometheus.txt prom/prometheus:v3.17.0-distroless
             - cat trivy-prometheus.txt
             - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-alertmanager.txt prom/alertmanager:v0.35.1
             - cat trivy-alertmanager.txt
-            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-grafana.txt grafana/grafana:13.3.2
+            - trivy image --severity CRITICAL,HIGH --exit-code 0 --format table --output trivy-grafana.txt grafana/grafana:13.3.3
             - cat trivy-grafana.txt
           artifacts:
             - trivy-*.txt

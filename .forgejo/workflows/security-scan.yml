@@ -117,9 +117,9 @@ jobs:
           # Format: "registry/image:tag" — use pinned tags for reproducibility.
           IMAGES: >-
             bunkerity/bunkerweb:1.6.20
-            prom/prometheus:v3.16.0-distroless
+            prom/prometheus:v3.17.0-distroless
             prom/alertmanager:v0.35.1
-            grafana/grafana:13.3.2
+            grafana/grafana:13.3.3
         run: |
           failed=""
           for image in $IMAGES; do
