@@ -47,7 +47,7 @@ ALLOW_UNUSED = {}
 SKIP_DIRS = {'.git', '.venv', 'collections', '.ansible', '.facts_cache', 'node_modules',
              'design'}  # docs/design: proposals, not live code
 # CHANGELOG.md names retired secrets in its rename entries: history, not use.
-SKIP_FILES = {EXAMPLE, 'vault/secrets.yml', 'REVIEW-FINDINGS.md', 'CHANGELOG.md',
+SKIP_FILES = {EXAMPLE, 'vault/secrets.yml', 'CHANGELOG.md',
               'ci/check-vault-example-sync.py'}
 TEXT_EXT = {'.yml', '.yaml', '.j2', '.md', '.sh', '.py', '.cfg', '.ini', '.hcl', '.txt', '.example', ''}
 

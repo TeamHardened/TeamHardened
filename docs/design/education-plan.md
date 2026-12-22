@@ -158,7 +158,7 @@ Diagrams are hand-drawn SVG files (E2): the layer map, the walkthroughs and the 
 - **Reviewable source.** Hand-written XML, one element per line, one commented group per component, coordinates on a 4-unit grid, the same words as the README. A diff then shows which box or label changed, and `grep` finds a setting's name in the diagrams too.
 - **Diagram types by purpose:** nested layers for structure, numbered left-to-right steps for walkthroughs, branching boxes for choices.
 
-The 11 Mermaid diagrams in the READMEs and docs/remote-access.md were redrawn in this style (done 2026-10-17). Design plans and REVIEW-FINDINGS.md are records and keep theirs.
+The 11 Mermaid diagrams in the READMEs and docs/remote-access.md were redrawn in this style (done 2026-10-17). Design plans are records and keep theirs.
 
 ## 8. Pace and practice
 
