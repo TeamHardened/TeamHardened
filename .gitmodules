@@ -28,9 +28,3 @@
 [submodule "samples/timescaledb"]
 	path = samples/timescaledb
 	url = https://codefloe.com/TeamHardened/timescaledb.git
-[submodule "samples/node-red"]
-	path = samples/node-red
-	url = https://codefloe.com/TeamHardened/node-red.git
-[submodule "samples/chirpstack"]
-	path = samples/chirpstack
-	url = https://codefloe.com/TeamHardened/chirpstack.git

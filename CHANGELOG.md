@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-23
+
+- **The Node-RED and ChirpStack samples are no longer submodules here.** They stay in their own repositories ([Node-RED 🡽](https://codefloe.com/TeamHardened/node-red), [ChirpStack 🡽](https://codefloe.com/TeamHardened/chirpstack)), and a projects entry that names one by URL works as before. This repository embeds only WordPress, the samples that secure and manage the servers, and TimescaleDB, which the monitoring server's tests use ([samples/README.md](samples/README.md#each-sample-is-its-own-repository)). Runs no longer warn when an entry holds Node-RED or ChirpStack at an older tag: read their CHANGELOG.md for new releases. In a clone you already have, `git pull` leaves `samples/node-red` and `samples/chirpstack` behind as untracked directories, and you can delete them.
+
 ## 2026-12-21
 
 - **Security: the monitoring server runs Grafana 13.3.3 and Prometheus 3.17.0** (the monitoring sample's v1.0.2). Grafana 13.3.3 fixes CVE-2026-88965, a privilege escalation in Grafana OSS, and CVE-2026-111006; Prometheus is built with Go fixes. Run the playbook: the monitoring server moves to the new pin, and the project updater replaces the containers, rolling back if one fails its health check. The **syslog collector sample's v1.0.3** brings syslog-ng 4.13.1, which fixes three advisories, among them a memory exhaustion that any sender reaching port 6514 can cause ([its changelog 🡽](https://codefloe.com/TeamHardened/syslog-collector/src/branch/main/CHANGELOG.md)). A log server that runs it as a projects entry following the default branch takes it at its next hourly update; an entry that names a tag needs `branch: v1.0.3` and a playbook run. A log server that runs it by hand needs `git pull` and `docker compose up -d`.

@@ -25,12 +25,15 @@ With no `branch`, the host follows the sample's default branch: each fix the sam
 | [mattermost](mattermost/README.md) | A self-hosted chat for the webhook alerts, instead of a third-party service | the hardened host | no |
 | [infisical](infisical/README.md) | A self-hosted secrets manager, instead of sharing the vault password among admins | a host of your choice | no |
 | [timescaledb](timescaledb/README.md) | TimescaleDB (PostgreSQL) for measurements, with a writer that may only insert, a read-only reader for Grafana, retention and daily dumps | the hardened host, or the monitoring host beside Grafana | no |
-| [node-red](node-red/README.md) | Node-RED as a network monitor: pings LAN segments and each WAN, polls and receives SNMPv3, stores LoRaWAN readings in TimescaleDB; the editor locked down | the hardened host | no |
-| [chirpstack](chirpstack/README.md) | A fork of chirpstack-docker: a LoRaWAN network server whose broker needs a login per client, with no default web login and no database superuser | the hardened host, near the gateways | no |
 
 A separate server can itself be a host this playbook provisions, running the sample as one of its projects; each README says how. The samples not yet tested as projects are written for Docker: on such a host, set `container_platform: docker` for it, or check the stack against [Writing Compose files for a rootless host](../roles/projects/README.md#writing-compose-files-for-a-rootless-host) first.
 
 ## Each sample is its own repository
+
+Only some samples are here as submodules: WordPress, as a popular example of a web service, and those that secure and manage the servers or that the playbook is tested with (the honeypot, backups, monitoring, logs, Wazuh, secrets, the chat for alerts, and TimescaleDB, which the monitoring server's tests chart). The others live only in their own repositories, released and pinned there, and a host clones them by URL the same way:
+
+- [Node-RED 🡽](https://codefloe.com/TeamHardened/node-red): a network monitor that pings LAN segments and each WAN, polls and receives SNMPv3, and stores LoRaWAN readings in the TimescaleDB sample, with the editor locked down.
+- [ChirpStack 🡽](https://codefloe.com/TeamHardened/chirpstack): a fork of chirpstack-docker, a LoRaWAN network server whose broker needs a login per client, with no default web login and no database superuser.
 
 Each directory here is a git submodule: a repository of its own under [TeamHardened on Codefloe 🡽](https://codefloe.com/TeamHardened), with its own license, CHANGELOG and released versions, so it also serves as a hardened starting point on any Compose host, with or without this playbook. [`samples_pinned`](../roles/common/vars/main.yml#L704 "§doc samples.pinned") names the release each submodule is pinned to, the one this playbook was tested with; `git submodule status` shows the same. [`samples_repo_base`](../roles/common/defaults/main/projects.yml#L97 "§doc projects.samples-base") is where the repositories are, for the first run's prompt and the monitoring server: point it at a mirror or your fork's group.
 

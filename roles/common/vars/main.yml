@@ -707,12 +707,10 @@ required_secrets:
 # server stays on its pin (monitoring_server_repo_branch), and every run
 # warns about a projects entry that names an older release of a sample.
 samples_pinned:
-  chirpstack: v1.0.0
   honeypot: v1.0.1
   infisical: v1.0.1
   mattermost: v1.0.1
   monitoring: v1.0.2
-  node-red: v1.0.1
   rest-server-backup: v1.0.0
   sftp-backup: v1.0.0
   syslog-collector: v1.0.3
