@@ -1,0 +1,25 @@
+# /etc/sysctl.d/97-exit-node.conf
+# Managed by Ansible (base role, tasks/forwarding.yml) — do not edit manually.
+#
+# This host is an exit node ({{ _base_exit_reasons | join(', ') }}): other
+# machines send their internet traffic through it, so the kernel must pass
+# packets from one interface to another. Every other host keeps the kernel's
+# default (no forwarding), so that it can never become a router by accident.
+#
+# Forwarding does not let anything through by itself: UFW's forward policy
+# is "drop", and the firewall role adds only what an exit node's clients
+# may do (out to the internet; never to private networks, link-local
+# addresses or the cloud's metadata service).
+net.ipv4.ip_forward = 1
+net.ipv6.conf.all.forwarding = 1
+
+# A forwarding host ignores IPv6 router advertisements (RFC 4861: routers
+# do not listen to other routers). On a host whose IPv6 address and route
+# come from them (SLAAC, as on Linode), turning forwarding on would lose the
+# IPv6 default route a few minutes later. 2 keeps accepting them while
+# forwarding. Where the base role refuses router advertisements
+# (98-ipv6-router-advertisements.conf, read after this file), that file's 0
+# still wins.
+net.ipv6.conf.all.accept_ra = 2
+net.ipv6.conf.default.accept_ra = 2
+net.ipv6.conf.*.accept_ra = 2

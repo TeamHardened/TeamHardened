@@ -22,6 +22,6 @@ case "$family" in
 *) echo "usage: $0 <4|6> <file>" >&2; exit 2 ;;
 esac
 exec unshare --net sh -c '
-    printf "*filter\n:%s-before-input - [0:0]\n:%s-before-output - [0:0]\nCOMMIT\n" "$2" "$2" | "$1"
+    printf "*filter\n:%s-before-input - [0:0]\n:%s-before-output - [0:0]\n:%s-before-forward - [0:0]\nCOMMIT\n" "$2" "$2" "$2" | "$1"
     "$1" --noflush "$3"
 ' validate "$restore" "$ufw" "$file"

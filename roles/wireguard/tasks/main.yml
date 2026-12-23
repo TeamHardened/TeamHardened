@@ -53,6 +53,39 @@
 - name: Load OS-family-specific variables
   ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
+# §doc wireguard.exit-checks — An exit node's settings checked first
+# exit_via names the host an admin's internet traffic leaves through. It
+# must be a host of this play that is an exit node, or the admin's client
+# config would send everything into a tunnel that forwards nothing.
+- name: Check the exit node settings
+  ansible.builtin.assert:
+    that:
+      - wireguard_exit_node is boolean
+      - wireguard_subnet6 is match('^fd[0-9a-f]{2}(:[0-9a-f]{1,4}){0,3}::/64$')
+      - _bad_exit_via | length == 0
+    fail_msg: >-
+      {% if wireguard_exit_node is not boolean %}wireguard_exit_node takes true or
+      false, got {{ wireguard_exit_node | to_json }}.
+      {% elif wireguard_subnet6 is not match('^fd[0-9a-f]{2}(:[0-9a-f]{1,4}){0,3}::/64$') %}wireguard_subnet6
+      must be a unique local prefix (fd..) ending in ::/64, got
+      {{ wireguard_subnet6 | to_json }}.
+      {% else %}These admin peers' exit_via does not name a host of this play
+      with wireguard_exit_node: true: {{ _bad_exit_via | join(', ') }}. Set
+      wireguard_exit_node: true on that host (host_vars or hosts.yml), or
+      fix the name.{% endif %}
+    quiet: true
+  vars:
+    _bad_exit_via: >-
+      {%- set out = [] -%}
+      {%- for p in wireguard_admin_peers if p.exit_via | default('') | length > 0 -%}
+        {%- if p.exit_via not in ansible_play_hosts_all
+              or not (hostvars[p.exit_via].wireguard_exit_node | default(false) | bool) -%}
+          {%- set _ = out.append(p.name ~ ' (' ~ p.exit_via ~ ')') -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+  when: wireguard_enabled | bool
+
 # =============================================================================
 # Removal path — wireguard_enabled is false
 #
@@ -92,6 +125,10 @@
 
 - name: Open WireGuard port and trust wg0 interface in UFW
   ansible.builtin.include_tasks: firewall.yml
+  when: wireguard_enabled | bool
+
+- name: Answer the exit node's clients' DNS lookups
+  ansible.builtin.include_tasks: exit.yml
   when: wireguard_enabled | bool
 
 # =============================================================================

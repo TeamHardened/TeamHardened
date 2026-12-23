@@ -1,0 +1,77 @@
+---
+# §doc wireguard.exit-dns — The exit node answers its clients' DNS
+# =============================================================================
+# An exit node's clients send all their traffic into the tunnel, DNS
+# lookups included, and their client config names this host as their DNS
+# server. systemd-resolved answers on the host's tunnel addresses too, and
+# sends the lookups on the way the host's own go (DNS over TLS to
+# dns_provider, the dns role): the network the admin sits on sees neither
+# the names nor the answers, and the lookups do not leave the tunnel to the
+# client's own, perhaps the café's, resolver.
+#
+# Only the tunnel's clients reach these addresses: they exist on wg0 alone.
+# Where systemd-resolved does not run (dns_provider: dhcp on a host whose
+# network manager does without it), the clients keep their own DNS, and
+# the run says so.
+# =============================================================================
+
+- name: Read which services run
+  ansible.builtin.service_facts:
+
+- name: Note this exit node's DNS addresses for its clients
+  ansible.builtin.set_fact:
+    wireguard_exit_dns: >-
+      {{ [wireguard_ip, wireguard_subnet6 | regex_replace('::/64$', '::') ~ wireguard_ip.split('.')[-1]]
+         if (wireguard_exit_node | bool
+             and (ansible_facts.services['systemd-resolved.service'] | default({})).state | default('') == 'running')
+         else [] }}
+
+- name: Warn that the exit node's clients keep their own DNS
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  systemd-resolved does not run on {{ inventory_hostname }}, so its
+      exit node clients keep their own DNS server: the network they sit on
+      sees the names they look up. Set a dns_provider (the dns role runs
+      systemd-resolved) to have this host answer them.
+  when:
+    - wireguard_exit_node | bool
+    - wireguard_exit_dns | length == 0
+
+- name: Create systemd-resolved's settings directory
+  ansible.builtin.file:
+    path: /etc/systemd/resolved.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: wireguard_exit_dns | length > 0
+
+- name: Answer DNS on the tunnel addresses (exit node)
+  ansible.builtin.copy:
+    dest: /etc/systemd/resolved.conf.d/wireguard-exit.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (wireguard role, tasks/exit.yml) — do not edit manually.
+      # This host is an exit node (wireguard_exit_node): its tunnel's clients
+      # ask it for names, and the lookups go on as the host's own do.
+      [Resolve]
+      {% for a in wireguard_exit_dns %}
+      DNSStubListenerExtra={{ ('[' ~ a ~ ']') if ':' in a else a }}
+      {% endfor %}
+  register: _wireguard_exit_dns_on
+  when: wireguard_exit_dns | length > 0
+
+- name: Stop answering DNS on the tunnel addresses (not an exit node)
+  ansible.builtin.file:
+    path: /etc/systemd/resolved.conf.d/wireguard-exit.conf
+    state: absent
+  register: _wireguard_exit_dns_off
+  when: wireguard_exit_dns | length == 0
+
+# try-restart: only if it runs (the dns role's way, roles/dns/tasks/main.yml).
+- name: Have systemd-resolved read the change
+  ansible.builtin.command: systemctl try-restart systemd-resolved.service # noqa: command-instead-of-module
+  changed_when: true
+  when: _wireguard_exit_dns_on is changed or _wireguard_exit_dns_off is changed

@@ -80,6 +80,55 @@ wireguard_admin_peers: []
 # - name: "bob-workstation"
 #   wireguard_ip: "10.100.0.201"
 #   public_key: "base64pubkeyhere=="
+#   exit_via: "web1"          # optional: all of Bob's internet traffic goes
+#                             # out through web1 (wireguard_exit_node below)
+
+# §doc wireguard.exit-setting — An exit node for the admins' internet traffic
+# -----------------------------------------------------------------------------
+# WireGuard exit node (set it per host, in host_vars/<host>/ or hosts.yml)
+#
+# true lets the admin workstations whose wireguard_admin_peers entry names
+# this host in exit_via send ALL their internet traffic through it: on a
+# café's or hotel's network, the network sees only encrypted WireGuard
+# packets to this host, not which sites the admin visits or what DNS
+# lookups they make. Their client config routes everything (0.0.0.0/0 and
+# ::/0) into the tunnel and asks this host's resolver for names, which
+# sends them on over DNS over TLS (the dns role).
+#
+# What it changes on this host: the kernel forwards packets between
+# interfaces (the base role), the tunnel's clients are hidden behind the
+# host's address (NAT), and the firewall lets their traffic out to the
+# internet but never to private networks, link-local addresses or the
+# cloud's metadata service (exit_node_blocked_networks): an exit node must
+# not become a way into the provider's internal network. The sites the
+# admins visit see this host's address, and its provider can see where the
+# traffic goes. Mind the bandwidth: it counts against this host's.
+# Learn: roles/wireguard/README.md#an-exit-node
+# -----------------------------------------------------------------------------
+wireguard_exit_node: false
+
+# §doc firewall.exit-blocked-setting — What an exit node's clients may not reach
+# Destinations an exit node (wireguard_exit_node) never forwards to: private
+# and shared address space (the provider's internal network, other
+# customers' private links, a Tailscale tailnet), link-local addresses
+# (169.254.169.254 is the metadata service of most clouds, which hands out
+# the host's credentials) and multicast. Clients get "administratively
+# prohibited". Remove an entry only to let the admins reach that network
+# through the exit on purpose. Read by the firewall role.
+# Learn: roles/wireguard/README.md#what-the-clients-may-reach
+exit_node_blocked_networks:
+  - 0.0.0.0/8          # "this network"
+  - 10.0.0.0/8         # private (RFC 1918)
+  - 100.64.0.0/10      # shared address space (carrier NAT, Tailscale)
+  - 169.254.0.0/16     # link-local, the cloud metadata service
+  - 172.16.0.0/12      # private (RFC 1918)
+  - 192.0.0.0/24       # IETF protocol assignments
+  - 192.168.0.0/16     # private (RFC 1918)
+  - 198.18.0.0/15      # benchmarking
+  - 224.0.0.0/3        # multicast and reserved
+  - fc00::/7           # unique local (also AWS's fd00:ec2::254 metadata)
+  - fe80::/10          # link-local
+  - ff00::/8           # multicast
 
 # §doc knockd.enable-setting — Port knocking on or off, and the sequence
 # -----------------------------------------------------------------------------
@@ -157,3 +206,11 @@ wireguard_port: 51820
 # to false switches Tailscale SSH off on an already-enrolled host on the next
 # run (`tailscale set --ssh=false`). See roles/tailscale/README.md before enabling.
 tailscale_ssh: false # tailscale set --ssh (read by the ssh role too)
+
+# §doc tailscale.exit-setting — An exit node for the tailnet
+# Advertise this host as a Tailscale exit node (VPN gateway for other tailnet
+# members). Requires approval in the Tailscale admin console. The base role
+# turns packet forwarding on for it, which an exit node needs to pass its
+# clients' traffic on.
+# Learn: roles/tailscale/README.md#exit-node-and-subnet-routes
+tailscale_advertise_exit_node: false # tailscale set --advertise-exit-node (read by the base role too)

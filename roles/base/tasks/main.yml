@@ -163,6 +163,13 @@
       tags: [sysctl, router_advertisements] # lets `--tags` reach the included tasks too
   tags: [sysctl, router_advertisements]
 
+- name: Forward packets on exit nodes only
+  ansible.builtin.include_tasks:
+    file: forwarding.yml
+    apply:
+      tags: [sysctl, forwarding] # lets `--tags` reach the included tasks too
+  tags: [sysctl, forwarding]
+
 # Before the roles whose long jobs record how long they took (AIDE, projects).
 - name: Install the job duration recorder
   ansible.builtin.include_tasks:

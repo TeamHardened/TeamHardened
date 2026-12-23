@@ -24,6 +24,17 @@
 # Admin workstations: .200–.254 (assign in wireguard_admin_peers)
 wireguard_subnet: "10.100.0.0/24"
 
+# IPv6 for an exit node (wireguard_exit_node) and the admin workstations
+# that leave through it (exit_via): without IPv6 in the tunnel, a client
+# whose network has IPv6 would send that part of its traffic outside the
+# tunnel, past the exit. Each address is this prefix and the last number of
+# the peer's IPv4 address (10.100.0.200 becomes fd7a:57a1:3c9e:100::200),
+# so nothing more needs assigning. A unique local prefix (fd00::/8, RFC
+# 4193): the exit node hides the clients behind its own address, as it does
+# for IPv4. Change it only if this one is in use on a network you reach;
+# it must end in ::/64.
+wireguard_subnet6: "fd7a:57a1:3c9e:100::/64"
+
 # MTU for the wg0 interface. WireGuard adds 60 bytes of overhead per packet
 # (IPv4). Subtract from the physical interface MTU:
 #   Standard Ethernet (1500) - 60 = 1420

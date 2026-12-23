@@ -571,7 +571,7 @@ A Wazuh manager container from [samples/wazuh-server](../samples/wazuh-server/RE
 
 ### `molecule/wireguard/` — a real WireGuard mesh (firewall + wireguard roles)
 
-Two servers, Debian 13 and Rocky Linux 10, converge the `firewall` role with egress filtering and the `wireguard` role, with one admin workstation peer. A third Debian 13 container is that workstation: prepare makes its key pair, and verify uses the client config the role wrote on the controller, with the private key pasted in as the README says. The containers share a Docker network so they reach each other by name. Needs the `wireguard` kernel module on the machine running the containers (`sudo modprobe wireguard` once on WSL2).
+Two servers, Debian 13 and Rocky Linux 10, converge the `firewall` role with egress filtering and the `wireguard` role, with one admin workstation peer; the Debian server is also an exit node (`wireguard_exit_node`, with the base role's forwarding task), and the workstation's `exit_via` names it. A third Debian 13 container is that workstation: prepare makes its key pair, and verify uses the client config the role wrote on the controller, with the private key pasted in as the README says. The containers share a Docker network so they reach each other by name. Needs the `wireguard` kernel module on the machine running the containers (`sudo modprobe wireguard` once on WSL2).
 
 | Assertion | Why it matters |
 |---|---|
@@ -579,6 +579,8 @@ Two servers, Debian 13 and Rocky Linux 10, converge the `firewall` role with egr
 | Each server pings the other's tunnel address | The mesh is built from the exchanged public keys, through egress filtering |
 | A test port answers over the tunnel and not on the other server's own address | `wg0` is trusted, the physical interface stays default-deny |
 | The workstation, with its generated client config, pings both servers | The admin path works as documented |
+| Through the exit node, the workstation reaches an internet address, and is refused at once the metadata address (169.254.169.254) and a private network; the exit node answers DNS on its tunnel address and IPv6 in the tunnel works | Everything goes into the tunnel, out to the internet only, and DNS stays inside it |
+| The exit node forwards, has its NAT rule, and its forward block counted both an accept and a refusal; the other server has no exit node settings | The traffic really took that path; no other host becomes a router |
 | `wireguard_enabled: false` on one server: `wg0` is gone, `/etc/wireguard` is empty, the tools are removed, and the other server no longer reaches it | Turning WireGuard off closes the tunnel and deletes the key |
 
 ### `molecule/tailscale/` — a Headscale tailnet (firewall + tailscale roles)

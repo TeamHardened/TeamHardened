@@ -10,7 +10,8 @@
 # no longer used is only something to steal: anyone holding it can
 # impersonate this host to every peer that still lists its public key.
 #
-# What is removed: the wg0 interface and its service, /etc/wireguard/wg0.conf,
+# What is removed: the wg0 interface and its service (and with it an exit
+# node's NAT rule), /etc/wireguard/wg0.conf,
 # wg0.key and wg0.pub, and wireguard-tools when no other WireGuard configuration is left
 # in /etc/wireguard. The three UFW rules carry [managed] and are no longer recorded, so the prune step
 # (playbook.yml post_tasks) deletes them on the same full run.
@@ -72,3 +73,15 @@
     name: "{{ wireguard_package }}"
     state: absent
   when: wireguard_remove_other.matched == 0
+
+# An exit node also answered DNS on its tunnel addresses (tasks/exit.yml).
+- name: Stop answering DNS on the tunnel addresses
+  ansible.builtin.file:
+    path: /etc/systemd/resolved.conf.d/wireguard-exit.conf
+    state: absent
+  register: _wireguard_remove_dns
+
+- name: Have systemd-resolved read the change
+  ansible.builtin.command: systemctl try-restart systemd-resolved.service # noqa: command-instead-of-module
+  changed_when: true
+  when: _wireguard_remove_dns is changed

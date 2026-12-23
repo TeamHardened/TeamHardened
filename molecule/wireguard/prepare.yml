@@ -34,6 +34,40 @@
         name: "{{ 'iputils-ping' if ansible_facts.os_family == 'Debian' else 'iputils' }}"
         state: present
 
+    # The exit node answers its clients' DNS through systemd-resolved, which
+    # the dns role runs on a real host.
+    - name: Install systemd-resolved (the exit node)
+      ansible.builtin.apt:
+        name: systemd-resolved
+        state: present
+      when: inventory_hostname == 'wg-debian13'
+
+    # Test-only: the containers reach each other by single-label names
+    # (wg-rockylinux10), which systemd-resolved does not send to DNS by
+    # default; installing it puts it first in nsswitch.conf.
+    - name: Create systemd-resolved's settings directory (the exit node)
+      ansible.builtin.file:
+        path: /etc/systemd/resolved.conf.d
+        state: directory
+        mode: "0755"
+      when: inventory_hostname == 'wg-debian13'
+
+    - name: Let systemd-resolved look up the containers' names (the exit node)
+      ansible.builtin.copy:
+        dest: /etc/systemd/resolved.conf.d/molecule-single-label.conf
+        mode: "0644"
+        content: |
+          [Resolve]
+          ResolveUnicastSingleLabel=yes
+      when: inventory_hostname == 'wg-debian13'
+
+    - name: Start systemd-resolved (the exit node)
+      ansible.builtin.systemd:
+        name: systemd-resolved
+        state: restarted
+        enabled: true
+      when: inventory_hostname == 'wg-debian13'
+
 # The workstation makes its key pair itself, as the README asks an admin to:
 # the playbook only ever sees the public key.
 - name: Prepare — the admin workstation
@@ -42,7 +76,9 @@
   tasks:
     - name: Install WireGuard tools and ping
       ansible.builtin.apt:
-        name: [wireguard-tools, iputils-ping, iproute2]
+        # openresolv: wg-quick sets the DNS line of an exit node's client
+        # config with resolvconf, as on an admin's Linux workstation.
+        name: [wireguard-tools, iputils-ping, iproute2, openresolv]
         update_cache: true
         cache_valid_time: 3600
 

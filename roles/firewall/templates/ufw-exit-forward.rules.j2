@@ -1,0 +1,35 @@
+{#- Block in /etc/ufw/before.rules ("4") and before6.rules ("6") on an exit
+    node, written by tasks/exit_forward.yml. Variables:
+      firewall_exit_family      "4" or "6"
+      firewall_exit_interfaces  the tunnels whose clients may leave (wg0)
+      exit_node_blocked_networks (common role)
+-#}
+{% set ufw = 'ufw6' if firewall_exit_family == '6' else 'ufw' %}
+{% set reject = 'icmp6-adm-prohibited' if firewall_exit_family == '6' else 'icmp-admin-prohibited' %}
+# The exit node's clients (the tunnels below) may send traffic on to the
+# internet, through this host's own uplink, and nowhere else: never to a
+# private network, a link-local address or the cloud's metadata service
+# (exit_node_blocked_networks), so that the exit is not a way into the
+# provider's internal network or to the credentials its metadata service
+# hands out. Nor from one client to another, or from the internet in: what
+# this block does not accept falls through to UFW's own forward rules,
+# whose policy drops it.
+*filter
+:ufw-exit-forward - [0:0]
+# First in UFW's own forward chain, which UFW recreates on every reload, so
+# the insert never piles up.
+-I {{ ufw }}-before-forward 1 -j ufw-exit-forward
+# Replies to what the clients opened: UFW's own rule accepts them.
+-A ufw-exit-forward -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+{% for i in firewall_exit_interfaces %}
+{%   for n in exit_node_blocked_networks if (':' in n) == (firewall_exit_family == '6') %}
+-A ufw-exit-forward -i {{ i }} -d {{ n }} -j REJECT --reject-with {{ reject }}
+{%   endfor %}
+# Not back into a tunnel: one client never reaches another this way.
+-A ufw-exit-forward -i {{ i }} -o {{ i }} -j RETURN
+{%   for o in firewall_exit_interfaces if o != i %}
+-A ufw-exit-forward -i {{ i }} -o {{ o }} -j RETURN
+{%   endfor %}
+-A ufw-exit-forward -i {{ i }} -m comment --comment "exit node: {{ i }} clients to the internet" -j ACCEPT
+{% endfor %}
+COMMIT

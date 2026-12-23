@@ -3,9 +3,17 @@
 # To regenerate: ansible-playbook playbook.yml --tags wireguard
 
 {# §doc wireguard.interface — This host's tunnel #}
+{% set v6 = wireguard_subnet6 | regex_replace('::/64$', '::') %}
+{% set exit = wireguard_exit_node | bool %}
 [Interface]
 # This host's WireGuard mesh IP (assigned in host_vars/{{ inventory_hostname }}.yml).
+{% if exit %}
+# And its IPv6 address in the tunnel, for the clients that leave through it
+# (wireguard_subnet6: the prefix and the IPv4 address's last number).
+Address    = {{ wireguard_ip }}/24, {{ v6 ~ wireguard_ip.split('.')[-1] }}/64
+{% else %}
 Address    = {{ wireguard_ip }}/24
+{% endif %}
 
 # UDP port this host listens on. UFW opens this port automatically.
 ListenPort = {{ wireguard_port }}
@@ -15,6 +23,23 @@ ListenPort = {{ wireguard_port }}
 # once the interface exists, so the key is never read by Ansible or copied
 # anywhere, not even into the controller's memory.
 PostUp = wg set %i private-key /etc/wireguard/wg0.key
+{% if exit %}
+{# §doc wireguard.exit-nat — The clients behind this host's address #}
+
+# Exit node (wireguard_exit_node): the clients' traffic leaves with this
+# host's address (NAT), which is the only one the internet can answer. The
+# rule lives exactly as long as the tunnel: added when wg0 comes up (once,
+# -C checks first), removed when it goes down. Not in UFW's before.rules:
+# UFW never empties the kernel's own nat chains on a reload, so a rule
+# written there would be added once more at each one.
+# "! -o %i": whichever interface the route out uses, never back into the
+# tunnel. What the clients may reach is the firewall role's forward block
+# (exit_forward.yml), not this rule's business.
+PostUp = iptables -w -t nat -C POSTROUTING -s {{ wireguard_subnet }} ! -o %i -j MASQUERADE 2>/dev/null || iptables -w -t nat -A POSTROUTING -s {{ wireguard_subnet }} ! -o %i -j MASQUERADE
+PostUp = ip6tables -w -t nat -C POSTROUTING -s {{ wireguard_subnet6 }} ! -o %i -j MASQUERADE 2>/dev/null || ip6tables -w -t nat -A POSTROUTING -s {{ wireguard_subnet6 }} ! -o %i -j MASQUERADE
+PostDown = iptables -w -t nat -D POSTROUTING -s {{ wireguard_subnet }} ! -o %i -j MASQUERADE || true
+PostDown = ip6tables -w -t nat -D POSTROUTING -s {{ wireguard_subnet6 }} ! -o %i -j MASQUERADE || true
+{% endif %}
 
 # MTU: physical MTU (typically 1500) minus WireGuard IPv4 overhead (60 bytes).
 # Prevents tunnel fragmentation, which degrades throughput significantly.
@@ -53,7 +78,12 @@ Endpoint   = {{ hostvars[host].ansible_host | default(hostvars[host].inventory_h
 # manually in wireguard_admin_peers in roles/common/defaults/main/access.yml.
 [Peer]
 PublicKey  = {{ peer.public_key }}
+{% if exit and peer.exit_via | default('') == inventory_hostname %}
+# Leaves through this host (exit_via): its IPv6 tunnel address too.
+AllowedIPs = {{ peer.wireguard_ip }}/32, {{ v6 ~ peer.wireguard_ip.split('.')[-1] }}/128
+{% else %}
 AllowedIPs = {{ peer.wireguard_ip }}/32
+{% endif %}
 
 # No Endpoint — admin workstations roam between networks (home, office, VPN).
 # WireGuard learns the current address from the first inbound handshake packet.

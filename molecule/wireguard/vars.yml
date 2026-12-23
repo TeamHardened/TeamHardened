@@ -22,3 +22,5 @@ wireguard_admin_peers:
   - name: molecule-admin
     public_key: "{{ hostvars[admin].admin_pub.content | b64decode | trim }}"
     wireguard_ip: 10.100.0.200
+    # All its internet traffic leaves through wg-debian13 (an exit node).
+    exit_via: wg-debian13

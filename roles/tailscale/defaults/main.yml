@@ -10,16 +10,16 @@
 tailscale_hostname: "{{ server_hostname }}"
 tailscale_tags: [] # e.g. ["tag:server"] — must be defined in Tailscale/Headscale admin console
 
-# §doc tailscale.settings — Exit node, routes, DNS, Tailscale SSH
+# §doc tailscale.settings — Routes, DNS, Tailscale SSH
 # =============================================================================
 # Tailscale — advanced options
 # (only active when tailscale_enabled: true)
 # Learn: roles/tailscale/README.md#settings-kept-in-step
 # =============================================================================
 
-# Advertise this host as a Tailscale exit node (VPN gateway for other tailnet
-# members). Requires approval in the Tailscale admin console.
-tailscale_advertise_exit_node: false # tailscale set --advertise-exit-node
+# The exit node (tailscale_advertise_exit_node) is a shared setting, in
+# roles/common/defaults/main/access.yml: the base role reads it too, to turn
+# packet forwarding on.
 
 # Accept subnet routes advertised by other tailnet peers.
 tailscale_accept_routes: false # tailscale set --accept-routes

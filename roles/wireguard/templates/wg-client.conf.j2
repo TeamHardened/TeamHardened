@@ -14,14 +14,33 @@
 # Your private key was generated on your workstation — the Ansible playbook
 # never sees it. Only your public key appears in this file.
 
+{# §doc wireguard.exit-client — A workstation's full tunnel to its exit node #}
+{% set exit_host = peer.exit_via | default('') %}
+{% set v6 = wireguard_subnet6 | regex_replace('::/64$', '::') %}
 [Interface]
 # Your WireGuard mesh IP — unique within {{ wireguard_subnet }}
+{% if exit_host %}
+# and your IPv6 one, for the traffic that leaves through {{ exit_host }}
+Address    = {{ peer.wireguard_ip }}/24, {{ v6 ~ peer.wireguard_ip.split('.')[-1] }}/64
+{% else %}
 Address    = {{ peer.wireguard_ip }}/24
+{% endif %}
 PrivateKey = PASTE_YOUR_PRIVATE_KEY_HERE
 
+{% if exit_host and hostvars[exit_host].wireguard_exit_dns | default([]) | length > 0 %}
+# Your DNS lookups go to {{ exit_host }} through the tunnel, which sends them on
+# over DNS over TLS: the network you sit on sees neither the names nor the
+# answers. (wg-quick on Linux needs resolvconf or systemd-resolved for this
+# line; the WireGuard apps handle it themselves.)
+DNS = {{ hostvars[exit_host].wireguard_exit_dns | join(', ') }}
+{% elif exit_host %}
+# {{ exit_host }} does not run systemd-resolved, so your DNS lookups go to your
+# own resolver, outside the tunnel: the network you sit on sees the names.
+{% else %}
 # Optional: uncomment to route DNS queries through the mesh.
 # Set to a server's WireGuard IP that runs a resolver (e.g. systemd-resolved).
 # DNS = {{ hostvars[ansible_play_hosts | sort | first].wireguard_ip }}
+{% endif %}
 
 {% for host in ansible_play_hosts | sort %}
 {% if hostvars[host].wireguard_ip is defined and hostvars[host].wireguard_public_key is defined %}
@@ -30,7 +49,14 @@ PrivateKey = PASTE_YOUR_PRIVATE_KEY_HERE
 # ---------------------------------------------------------------------------
 [Peer]
 PublicKey  = {{ hostvars[host].wireguard_public_key }}
+{% if host == exit_host %}
+# Everything else goes here too: {{ host }} is your exit node (exit_via), so
+# every address you send to that no other peer covers, IPv4 and IPv6,
+# enters the tunnel. Your network sees only encrypted packets to {{ host }}.
+AllowedIPs = 0.0.0.0/0, ::/0
+{% else %}
 AllowedIPs = {{ hostvars[host].wireguard_ip }}/32
+{% endif %}
 Endpoint   = {{ hostvars[host].ansible_host | default(hostvars[host].inventory_hostname) }}:{{ wireguard_port }}
 # Keepalive keeps the NAT mapping open so servers can reach your workstation.
 PersistentKeepalive = 25

@@ -1,7 +1,8 @@
 ---
 # =============================================================================
 # molecule/wireguard/converge.yml — firewall (egress filtering on) and
-# wireguard on the two servers, with the admin workstation as a peer
+# wireguard on the two servers, with the admin workstation as a peer that
+# sends all its internet traffic through wg-debian13 (an exit node)
 # =============================================================================
 
 - name: Converge — read the admin workstation's public key
@@ -18,6 +19,13 @@
   become: true
   vars_files:
     - vars.yml
+  # The base role's packet forwarding (an exit node's), without the rest of
+  # the base role.
+  pre_tasks:
+    - name: Forward packets on the exit node
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: forwarding.yml
   roles:
     - role: firewall
     - role: wireguard

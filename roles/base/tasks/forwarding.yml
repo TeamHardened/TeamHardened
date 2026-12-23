@@ -1,0 +1,55 @@
+---
+# §doc base.forwarding — Packet forwarding, on exit nodes only
+# =============================================================================
+# Packet forwarding
+#
+# The kernel passes packets between interfaces only on an exit node: a host
+# that admins' workstations send their internet traffic through
+# (wireguard_exit_node, tailscale_advertise_exit_node). A server that
+# forwards is a router, and a router by accident is a way around the
+# firewall's rules for everything behind it, so every other host keeps
+# the kernel's default, off. Kubernetes nodes are the one other case: the
+# hardening file (sysctl-hardening.conf.j2) turns it on for pod networking.
+#
+# Taken back to off when a host stops being an exit node, except where
+# Docker's root daemon or Kubernetes runs: they need forwarding themselves.
+# =============================================================================
+
+- name: Note why this host forwards packets
+  ansible.builtin.set_fact:
+    _base_exit_reasons: >-
+      {{ ([] if not (wireguard_enabled | bool and wireguard_exit_node | bool) else ['wireguard_exit_node'])
+         + ([] if not (tailscale_enabled | bool and tailscale_advertise_exit_node | bool)
+            else ['tailscale_advertise_exit_node']) }}
+
+- name: Turn packet forwarding on (exit node)
+  ansible.builtin.template:
+    src: sysctl-exit-node.conf.j2
+    dest: /etc/sysctl.d/97-exit-node.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: _base_forwarding_on
+  when: _base_exit_reasons | length > 0
+
+- name: Remove the exit node's forwarding settings (no longer an exit node)
+  ansible.builtin.file:
+    path: /etc/sysctl.d/97-exit-node.conf
+    state: absent
+  register: _base_forwarding_off
+  when: _base_exit_reasons | length == 0
+
+- name: Apply the change now
+  ansible.builtin.command: sysctl --system
+  changed_when: true
+  when: _base_forwarding_on is changed or _base_forwarding_off is changed
+
+# sysctl --system loads files; a key no file names anymore keeps its value
+# until a reboot, so the kernel is told directly. Not where Docker's root
+# daemon or Kubernetes run: they turned it on themselves and need it.
+- name: Turn packet forwarding back off now
+  ansible.builtin.command: sysctl -w net.ipv4.ip_forward=0 net.ipv6.conf.all.forwarding=0
+  changed_when: true
+  when:
+    - _base_forwarding_off is changed
+    - container_platform | default('podman') not in ['docker_root', 'kubernetes']

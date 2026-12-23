@@ -108,6 +108,119 @@
       delay: 2
       changed_when: false
 
+# The admin's client config sends everything into the tunnel to the exit
+# node (exit_via: wg-debian13). Through it the admin reaches the internet,
+# and nothing private: the metadata address and a private network are
+# refused by the exit node (exit_node_blocked_networks), not merely
+# unrouted. Its DNS answers on the tunnel address. Each check is a real
+# connection from the workstation.
+- name: Verify — the admin's internet traffic leaves through the exit node
+  hosts: wg_admins
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read where the workstation sends the internet, the metadata address and a private network
+      ansible.builtin.shell: |
+        for a in 9.9.9.9 169.254.169.254 192.168.255.1; do
+          ip -o route get "$a" | grep -o 'dev [^ ]*'
+        done
+      register: routes
+      changed_when: false
+
+    - name: Assert all three go into the tunnel
+      ansible.builtin.assert:
+        that: routes.stdout_lines == ['dev molecule-admin', 'dev molecule-admin', 'dev molecule-admin']
+        fail_msg: "{{ routes.stdout_lines }}"
+
+    # A refusal (REJECT) answers at once; a connection the exit node did
+    # not refuse but nobody answers would time out instead.
+    - name: Connect to an internet address, the metadata service and a private network
+      ansible.builtin.shell: |
+        c() {
+          out=$(timeout 6 bash -c "exec 3<>/dev/tcp/$1/$2" 2>&1) && { echo open; return; }
+          case "$out" in *"No route to host"*|*"refused"*|*"prohibited"*) echo refused ;; *) echo timeout ;; esac
+        }
+        echo "internet: $(c 9.9.9.9 443)"
+        echo "metadata: $(c 169.254.169.254 80)"
+        echo "private: $(c 192.168.255.1 80)"
+      args:
+        executable: /bin/bash
+      register: exit_reach
+      changed_when: false
+
+    - name: Assert the internet answers and the private destinations are refused
+      ansible.builtin.assert:
+        that: "exit_reach.stdout_lines == ['internet: open', 'metadata: refused', 'private: refused']"
+        fail_msg: "{{ exit_reach.stdout_lines }}"
+
+    - name: Ask the exit node's tunnel address for a name
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import socket
+            q = b'\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03com\x00\x00\x01\x00\x01'
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(5)
+            s.sendto(q, ('10.100.0.1', 53))
+            r = s.recv(512)
+            print('answered' if r[:2] == b'\x12\x34' else 'garbled')
+      register: exit_dns
+      changed_when: false
+
+    - name: Assert the exit node answers DNS in the tunnel
+      ansible.builtin.assert:
+        that: exit_dns.stdout == 'answered'
+        fail_msg: "{{ exit_dns.stdout }} {{ exit_dns.stderr }}"
+
+    - name: Ping the exit node's IPv6 tunnel address
+      ansible.builtin.command: ping -6 -c 2 -W 2 fd7a:57a1:3c9e:100::1
+      register: exit_ping6
+      until: exit_ping6.rc == 0
+      retries: 3
+      delay: 2
+      changed_when: false
+
+- name: Verify — the exit node passed the traffic on, behind its own address
+  hosts: wg-debian13
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read the forwarding settings, the NAT rule and the forward block's counters
+      ansible.builtin.shell: |
+        sysctl -n net.ipv4.ip_forward net.ipv6.conf.all.forwarding
+        iptables -w -t nat -S POSTROUTING | grep -c -- '-s 10.100.0.0/24 ! -o wg0 -j MASQUERADE'
+        iptables -w -v -x -n -L ufw-exit-forward | awk '/exit node: wg0 clients/ {print ($1 > 0) ? "accepted" : "none"}'
+        iptables -w -v -x -n -L ufw-exit-forward | awk '/169.254.0.0\/16/ {print ($1 > 0) ? "refused" : "none"}'
+      register: exit_state
+      changed_when: false
+
+    - name: Assert forwarding is on, NAT is in place, and the block both accepted and refused
+      ansible.builtin.assert:
+        that: exit_state.stdout_lines == ['1', '1', '1', 'accepted', 'refused']
+        fail_msg: "{{ exit_state.stdout_lines }}"
+
+- name: Verify — the other server does not forward
+  hosts: wg-rockylinux10
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read the forwarding setting and look for the forward block
+      ansible.builtin.shell: |
+        sysctl -n net.ipv4.ip_forward
+        test -f /etc/sysctl.d/97-exit-node.conf && echo "exit file" || echo "no exit file"
+        grep -c 'ufw-exit-forward' /etc/ufw/before.rules || true
+      register: not_exit
+      changed_when: false
+
+    # Docker's containers start with forwarding inherited from the machine
+    # running them, so only the files are checked: no exit node settings.
+    - name: Assert it has no exit node settings
+      ansible.builtin.assert:
+        that: not_exit.stdout_lines[1:] == ['no exit file', '0']
+        fail_msg: "{{ not_exit.stdout_lines }}"
+
 # Turning WireGuard off on one server: the interface goes down, the keys and
 # configuration are deleted, and the other server can no longer reach it.
 # firewall_ssh_public_enabled: false on wg-debian13: refused without a VPN

@@ -896,6 +896,13 @@
     _ip: '^([0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*$'
 
 # -----------------------------------------------------------------------------
+# Step 9e: On an exit node, its tunnels' clients out to the internet only
+# (wireguard_exit_node; taken out on every other host)
+# -----------------------------------------------------------------------------
+- name: Let an exit node's clients out to the internet, and nowhere private
+  ansible.builtin.include_tasks: exit_forward.yml
+
+# -----------------------------------------------------------------------------
 # Step 10: Enable UFW logging
 #
 # UFW logging writes DROP and REJECT events to the kernel log. The logging

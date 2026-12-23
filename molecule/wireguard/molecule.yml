@@ -130,6 +130,8 @@ provisioner:
       wg-debian13:
         ansible_python_interpreter: /usr/bin/python3
         wireguard_ip: 10.100.0.1
+        # The exit node the admin workstation's traffic leaves through.
+        wireguard_exit_node: true
       wg-rockylinux10:
         ansible_python_interpreter: /usr/bin/python3
         wireguard_ip: 10.100.0.2

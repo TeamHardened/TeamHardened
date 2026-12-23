@@ -27,6 +27,12 @@ Each server makes its own key pair. Its **private key** never leaves it; its **p
 
 Each server gets an address in `wireguard_subnet` (`10.100.0.0/24` by default) on the `wg0` interface. Only traffic for those addresses goes through the tunnel; internet traffic keeps using the normal interface. A service bound to a tunnel address (syslog to the collector, backups, metrics, a database replica) can then be reached by the other servers only, encrypted, without a firewall rule per port.
 
+### An exit node
+
+On a café's, hotel's or conference network, whoever runs the network sees where every packet goes, and can answer DNS lookups with addresses of its own choosing. An *exit node* is a server your workstation sends **all** its internet traffic to, through the tunnel: the network then sees only encrypted packets to that server, and the sites you visit see the server's address instead of yours. Set [`wireguard_exit_node: true`](../common/defaults/main/access.yml#L86 "§doc wireguard.exit-setting") on a host and `exit_via: <that host>` on your workstation's peer. The server then passes your packets on to the internet ([packet forwarding](../base/tasks/forwarding.yml#L2 "§doc base.forwarding"), off on every other host), behind its own address, and answers your DNS lookups itself, over DNS over TLS like its own.
+
+An exit node moves trust rather than removing it: the server's provider can see where your traffic goes, as the café's network could. Its other risk is to the server: a host that forwards is a router, and a router must not become a way into the networks behind it. So the clients reach the internet, and never a private network, a link-local address or the cloud's metadata service ([what the clients may reach](#what-the-clients-may-reach)).
+
 ### WireGuard vs Tailscale
 
 Unlike Tailscale there is no coordination server, so nothing outside your servers decides who joins. The price: peers are reached at fixed addresses (each server's `ansible_host`), adding a host means re-running the playbook on all of them, and a peer behind NAT must be the one that connects (admin workstations do, with a keepalive).
@@ -38,10 +44,13 @@ Unlike Tailscale there is no coordination server, so nothing outside your server
 | Threat | Mitigation in the code |
 |---|---|
 | Internal services exposed to the internet | services bound to [this host's tunnel address](templates/wg0.conf.j2#L5 "§doc wireguard.interface"); [the tunnel trusted, the rest default-deny](tasks/firewall.yml#L10 "§doc wireguard.firewall") |
-| Traffic between servers read or altered on the way | WireGuard's encryption, with [each peer pinned to its key and address](templates/wg0.conf.j2#L23 "§doc wireguard.peers") |
+| Traffic between servers read or altered on the way | WireGuard's encryption, with [each peer pinned to its key and address](templates/wg0.conf.j2#L48 "§doc wireguard.peers") |
 | A stolen private key | [made on the host, root-only, never copied](tasks/keys.yml#L25 "§doc wireguard.keys") |
-| A host left in the mesh after WireGuard is turned off | [interface down, keys deleted](tasks/remove.yml#L32 "§doc wireguard.disable") |
+| A host left in the mesh after WireGuard is turned off | [interface down, keys deleted](tasks/remove.yml#L33 "§doc wireguard.disable") |
 | A mesh built with peers missing | [every host in the play, or the run stops](tasks/main.yml#L38 "§doc wireguard.all-hosts") |
+| An admin's traffic read, or redirected, by the network they sit on | an [exit node](#an-exit-node): [everything into the tunnel](templates/wg-client.conf.j2#L17 "§doc wireguard.exit-client"), [DNS answered inside it](tasks/exit.yml#L2 "§doc wireguard.exit-dns") |
+| An exit node used to reach the provider's internal network or the metadata service | [private, link-local and metadata destinations refused](../firewall/tasks/exit_forward.yml#L2 "§doc firewall.exit-forward") |
+| A server forwarding packets by accident | [forwarding on for exit nodes only](../base/tasks/forwarding.yml#L2 "§doc base.forwarding") |
 
 ### Security measures in detail
 
@@ -52,7 +61,7 @@ Unlike Tailscale there is no coordination server, so nothing outside your server
 >
 > `AllowedIPs` is a `/32` per peer: a peer can neither send from another address nor receive traffic meant for one. Each peer's endpoint is its `ansible_host` on `wireguard_port` (UDP 51820). The interface's MTU is 1420 (Ethernet's 1500 minus WireGuard's overhead).
 >
-> **Configurable:** `wireguard_ip` (per host), `wireguard_subnet`, `wireguard_port`, `wireguard_mtu`. **In the code:** [this host's tunnel](templates/wg0.conf.j2#L5 "§doc wireguard.interface"), [the peers](templates/wg0.conf.j2#L23 "§doc wireguard.peers"), [the settings](defaults/main.yml#L10 "§doc wireguard.settings").
+> **Configurable:** `wireguard_ip` (per host), `wireguard_subnet`, `wireguard_port`, `wireguard_mtu`. **In the code:** [this host's tunnel](templates/wg0.conf.j2#L5 "§doc wireguard.interface"), [the peers](templates/wg0.conf.j2#L48 "§doc wireguard.peers"), [the settings](defaults/main.yml#L10 "§doc wireguard.settings").
 
 </details>
 
@@ -85,7 +94,20 @@ Unlike Tailscale there is no coordination server, so nothing outside your server
 >
 > `wireguard_admin_peers` lists each workstation's public key and tunnel address. The servers list it with no endpoint (it roams) and a 25-second keepalive; the client config the role writes on the controller (`wireguard-clients/<name>.conf`, ignored by git) lists every server, with `PASTE_YOUR_PRIVATE_KEY_HERE` where the workstation's own key goes.
 >
-> **Configurable:** `wireguard_admin_peers`, `wireguard_client_configs_dir`. **In the code:** [the servers' side](templates/wg0.conf.j2#L47 "§doc wireguard.admin-peers"), [the client configs](tasks/client_configs.yml#L11 "§doc wireguard.clients").
+> **Configurable:** `wireguard_admin_peers`, `wireguard_client_configs_dir`. **In the code:** [the servers' side](templates/wg0.conf.j2#L72 "§doc wireguard.admin-peers"), [the client configs](tasks/client_configs.yml#L11 "§doc wireguard.clients").
+
+</details>
+
+<details id="what-the-clients-may-reach">
+<summary><strong>An exit node's clients reach the internet, and nothing private</strong></summary>
+
+> **The firewall forwards the tunnel's traffic to the internet only, and hides the clients behind the host's address.**
+>
+> A block at the head of UFW's forward rules refuses every destination in [`exit_node_blocked_networks`](../common/defaults/main/access.yml#L110 "§doc firewall.exit-blocked-setting") with "administratively prohibited": the private ranges (the provider's internal network, other customers' private links, a Tailscale tailnet), link-local addresses (`169.254.169.254` hands out the host's cloud credentials on most clouds) and multicast. It forwards nothing from one tunnel client to another; the rest leaves through the uplink. UFW rebuilds the block on every reload, so the refusals always come before the accept. The NAT rule (`MASQUERADE`) [lives in `wg0.conf`](templates/wg0.conf.j2#L27 "§doc wireguard.exit-nat"): it exists exactly while the tunnel is up. Egress filtering limits what the host itself sends, not what it forwards: this block is what limits the clients.
+>
+> Inside the tunnel the exit node and its clients also have IPv6 addresses (`wireguard_subnet6`, a unique local prefix, each address its IPv4 one's last number), and the client sends `::/0` into the tunnel: a client on a network with IPv6 would otherwise send that half of its traffic outside the tunnel. A host whose own IPv6 comes from router advertisements keeps it while forwarding (`accept_ra = 2`).
+>
+> **Configurable:** `wireguard_exit_node` (per host), `exit_via` (per admin peer), `exit_node_blocked_networks`, `wireguard_subnet6`. **In the code:** [the settings checked](tasks/main.yml#L56 "§doc wireguard.exit-checks"), [the forward block](../firewall/tasks/exit_forward.yml#L2 "§doc firewall.exit-forward"), [NAT](templates/wg0.conf.j2#L27 "§doc wireguard.exit-nat"), [DNS for the clients](tasks/exit.yml#L2 "§doc wireguard.exit-dns"), [forwarding](../base/tasks/forwarding.yml#L2 "§doc base.forwarding").
 
 </details>
 
@@ -96,7 +118,7 @@ Unlike Tailscale there is no coordination server, so nothing outside your server
 >
 > It refuses to continue if Ansible itself connects through WireGuard. An unused private key is only something to steal: whoever holds it can pose as this host to every peer that still lists it, so it is deleted, and `wireguard-tools` is removed unless another tunnel remains. Run the playbook without `--limit` so the other servers drop this one from their peers; the firewall rules are deleted by [rule pruning](../firewall/README.md#rule-pruning). Delete the admin client configs on the controller yourself.
 >
-> **In the code:** [the removal](tasks/remove.yml#L32 "§doc wireguard.disable").
+> **In the code:** [the removal](tasks/remove.yml#L33 "§doc wireguard.disable").
 
 </details>
 
@@ -137,6 +159,16 @@ WireGuard works the same with Podman, Docker or Kubernetes. The firewall lets ev
 
    The port, and `wg0` in and out.
 
+5. **On an exit node, the clients go out and nowhere private:** from the workstation, with its tunnel up,
+
+   ```bash
+   ip route get 9.9.9.9                          # dev <your tunnel>
+   curl -s https://am.i.mullvad.net/ip           # the exit node's address, not yours
+   curl -m 5 http://169.254.169.254/ ; echo $?   # refused at once (7), never answered
+   ```
+
+   and on the exit node, `sudo iptables -v -n -L ufw-exit-forward` counts what it accepted and refused.
+
 ## Running it
 
 ### Enabling
@@ -151,12 +183,21 @@ WireGuard works the same with Podman, Docker or Kubernetes. The firewall lets ev
 2. Add `{name: <name>, public_key: <contents of wg0.pub>, wireguard_ip: 10.100.0.200}` to `wireguard_admin_peers` and run the playbook.
 3. Open `wireguard-clients/<name>.conf` on the controller, replace `PASTE_YOUR_PRIVATE_KEY_HERE` with the workstation's private key, and import it (`sudo wg-quick up ./<name>.conf`, or the WireGuard app).
 
+### Making a host an exit node
+
+1. On the host (in `host_vars/<host>/` or `hosts.yml`): `wireguard_exit_node: true`.
+2. On each workstation that should leave through it, in `wireguard_admin_peers`: `exit_via: <host>`.
+3. Run the playbook (all hosts), and import the workstation's new client config: it now routes everything into the tunnel and names the host as its DNS server. On a Linux workstation, `wg-quick` sets that DNS server through `resolvconf` (the `openresolv` package) or systemd-resolved.
+
+To stop, remove `exit_via` (the workstation's config goes back to the servers' addresses only) and set `wireguard_exit_node: false`: the host stops forwarding, and its forward block and NAT rule go.
+
 ## Where it lives in the code
 
-- **Settings you change:** [on or off, admin peers](../common/defaults/main/access.yml#L32 "§doc wireguard.enable-setting"); [port, subnet, MTU, client configs](defaults/main.yml#L10 "§doc wireguard.settings"); `wireguard_ip` (`host_vars`).
-- **The role:** [what it sets up](tasks/main.yml#L2 "§doc wireguard.overview") · [all hosts in the play](tasks/main.yml#L38 "§doc wireguard.all-hosts") · [the keys](tasks/keys.yml#L25 "§doc wireguard.keys") · [the firewall rules](tasks/firewall.yml#L10 "§doc wireguard.firewall") · [client configs](tasks/client_configs.yml#L11 "§doc wireguard.clients") · [turning it off](tasks/remove.yml#L32 "§doc wireguard.disable")
-- **`templates/wg0.conf.j2`:** [this host's tunnel](templates/wg0.conf.j2#L5 "§doc wireguard.interface") · [the server peers](templates/wg0.conf.j2#L23 "§doc wireguard.peers") · [admin workstations](templates/wg0.conf.j2#L47 "§doc wireguard.admin-peers")
-- **Tests:** the [wireguard scenario](../../molecule/README.md#moleculewireguard--a-real-wireguard-mesh-firewall--wireguard-roles) builds a mesh through egress filtering, joins an admin workstation with its generated config, and removes WireGuard from one server.
+- **Settings you change:** [on or off, admin peers](../common/defaults/main/access.yml#L32 "§doc wireguard.enable-setting"); [an exit node](../common/defaults/main/access.yml#L86 "§doc wireguard.exit-setting"), [what its clients may not reach](../common/defaults/main/access.yml#L110 "§doc firewall.exit-blocked-setting"); [port, subnet, MTU, client configs](defaults/main.yml#L10 "§doc wireguard.settings"); `wireguard_ip` (`host_vars`).
+- **The role:** [what it sets up](tasks/main.yml#L2 "§doc wireguard.overview") · [all hosts in the play](tasks/main.yml#L38 "§doc wireguard.all-hosts") · [the keys](tasks/keys.yml#L25 "§doc wireguard.keys") · [the firewall rules](tasks/firewall.yml#L10 "§doc wireguard.firewall") · [client configs](tasks/client_configs.yml#L11 "§doc wireguard.clients") · [turning it off](tasks/remove.yml#L33 "§doc wireguard.disable") · [exit node checks](tasks/main.yml#L56 "§doc wireguard.exit-checks") · [exit node DNS](tasks/exit.yml#L2 "§doc wireguard.exit-dns")
+- **`templates/wg0.conf.j2`:** [this host's tunnel](templates/wg0.conf.j2#L5 "§doc wireguard.interface") · [the server peers](templates/wg0.conf.j2#L48 "§doc wireguard.peers") · [admin workstations](templates/wg0.conf.j2#L72 "§doc wireguard.admin-peers") · [an exit node's NAT](templates/wg0.conf.j2#L27 "§doc wireguard.exit-nat")
+- **Elsewhere:** [packet forwarding](../base/tasks/forwarding.yml#L2 "§doc base.forwarding") (base role) · [the exit node's forward block](../firewall/tasks/exit_forward.yml#L2 "§doc firewall.exit-forward") (firewall role) · [a client's full tunnel](templates/wg-client.conf.j2#L17 "§doc wireguard.exit-client")
+- **Tests:** the [wireguard scenario](../../molecule/README.md#moleculewireguard--a-real-wireguard-mesh-firewall--wireguard-roles) builds a mesh through egress filtering, joins an admin workstation with its generated config, sends its internet traffic through an exit node (and is refused the metadata address and a private network), and removes WireGuard from one server.
 
 ## Trade-offs
 
@@ -164,6 +205,7 @@ WireGuard works the same with Podman, Docker or Kubernetes. The firewall lets ev
 - **Fixed addresses:** peers are reached at their `ansible_host`; a server that changes address needs a playbook run on all of them.
 - **No central revocation:** removing a host means re-running the playbook everywhere.
 - **Admin workstations** are trusted like servers once their key is listed; remove a lost laptop from `wireguard_admin_peers` and run the playbook.
+- **An exit node carries its clients' traffic**: it counts against the host's bandwidth, the sites they visit see the host's address (and may block a datacenter's), and the host's provider can see where the traffic goes. It hides an admin from the network they sit on, not from the provider.
 - **A change to the peers restarts `wg0`**, dropping tunnel traffic for about a second.
 
 ## Going further

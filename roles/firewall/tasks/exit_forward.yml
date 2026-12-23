@@ -1,0 +1,86 @@
+---
+# §doc firewall.exit-forward — An exit node's clients: out to the internet only
+# =============================================================================
+# firewall role — what an exit node forwards
+#
+# On an exit node (wireguard_exit_node) admins' workstations send all their
+# internet traffic through a tunnel to this host, which passes it on (the
+# base role turns packet forwarding on; the tunnel hides the clients behind
+# this host's address). UFW's forward policy drops everything (Step 2), so
+# a block in before.rules accepts what those clients may do: leave for the
+# internet, and never reach a private network, a link-local address or the
+# cloud's metadata service (exit_node_blocked_networks), nor each other.
+#
+# A block in before.rules, like the jump host's (jump_egress.yml), rather
+# than `ufw route` rules: its order is fixed (the refusals always come
+# before the accept), and UFW rebuilds it on every reload and at boot.
+# Egress filtering (firewall_egress_enabled) limits what this host itself
+# sends; forwarded traffic is the clients', and this block is what limits it.
+# Taken out on every other host.
+# =============================================================================
+
+- name: Note the tunnels whose clients leave through this host
+  ansible.builtin.set_fact:
+    _firewall_exit_interfaces: >-
+      {{ ['wg0'] if (wireguard_enabled | bool and wireguard_exit_node | bool) else [] }}
+
+- name: Check the exit node's block
+  when: _firewall_exit_interfaces | length > 0
+  block:
+    - name: Deploy the UFW block validator
+      ansible.builtin.copy:
+        src: ufw-block-validate.sh
+        dest: /usr/local/sbin/ufw-block-validate
+        owner: root
+        group: root
+        mode: "0750"
+
+    # Checked in a throwaway network namespace first: a block UFW cannot
+    # load would leave the host without its firewall at the next reload.
+    - name: Check the exit node's forward block for UFW
+      ansible.builtin.template:
+        src: ufw-exit-forward.rules.j2
+        dest: "/etc/ufw/exit-forward-v{{ item }}.rules.checked"
+        owner: root
+        group: root
+        mode: "0640"
+        validate: "/usr/local/sbin/ufw-block-validate {{ item }} %s"
+      vars:
+        firewall_exit_family: "{{ item }}"
+        firewall_exit_interfaces: "{{ _firewall_exit_interfaces }}"
+      loop: ["4", "6"]
+
+- name: Let the exit node's clients out (before.rules)
+  ansible.builtin.blockinfile:
+    path: "/etc/ufw/{{ item.file }}"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK — firewall role: an exit node's clients, out to the internet only"
+    insertafter: EOF
+    block: >-
+      {{ lookup('ansible.builtin.template', 'ufw-exit-forward.rules.j2',
+                template_vars={'firewall_exit_family': item.family,
+                               'firewall_exit_interfaces': _firewall_exit_interfaces})
+         if _firewall_exit_interfaces | length > 0 else '' }}
+    state: "{{ 'present' if _firewall_exit_interfaces | length > 0 else 'absent' }}"
+    owner: root
+    group: root
+    mode: "0640"
+  loop:
+    - { file: before.rules, family: "4" }
+    - { file: before6.rules, family: "6" }
+  loop_control:
+    label: "{{ item.file }}"
+  register: _firewall_exit_block
+
+- name: Remove the checked copies on a host that is not an exit node
+  ansible.builtin.file:
+    path: "/etc/ufw/exit-forward-v{{ item }}.rules.checked"
+    state: absent
+  loop: ["4", "6"]
+  when: _firewall_exit_interfaces | length == 0
+
+# Now, not in a handler: the refusals must be in force before the tunnel
+# starts forwarding (the wireguard role runs after this one).
+- name: Reload UFW so it loads the exit node's block
+  ansible.builtin.command: ufw reload
+  changed_when: true
+  when: _firewall_exit_block is changed
