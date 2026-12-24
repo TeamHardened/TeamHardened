@@ -10,6 +10,7 @@ runs"), and by hand:
   python3 ci/molecule-ci.py select changed --base <commit>
   python3 ci/molecule-ci.py select <spec> --contains ssh  # exit 0 if selected, 1 if not
   python3 ci/molecule-ci.py preflight ssh                 # before `molecule test -s ssh`
+  python3 ci/molecule-ci.py diagnose ssh                  # after it failed, containers still up
 
 `select` prints a JSON list of scenario names (what an Actions matrix
 reads) and, on stderr, why each was chosen.
@@ -48,6 +49,16 @@ runner that is also a workstation, they are someone's own Molecule run,
 which `molecule test` would take over and destroy. The exception: containers
 claimed by a CI job whose process is gone are its leftovers, and are removed.
 
+`diagnose` (ci/molecule-run.sh, after a failed test) prints what Molecule's
+own output leaves out: Ansible reports only that a service failed to start,
+not why. For each of the scenario's containers still running: its failed
+units with their status and journal, each project account's failed user
+units (rootless Podman and Docker run there) with that account's journal,
+and the journal's last lines. Then the runner's user-namespace settings and,
+on GitHub's own runners only, the AppArmor refusals its kernel logged (the
+containers share that kernel): a runner of your own may be someone's
+workstation, and a public repository's logs are public.
+
 `watch` (started by ci/molecule-run.sh) cleans up after a job the runner
 killed outright, as forgejo-runner does to a cancelled job: the job's bash
 traps cannot catch SIGKILL, and the ansible-playbook Molecule started runs
@@ -63,6 +74,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -352,7 +364,6 @@ def reap(work):
     its own and so outlives a job whose process group was killed. Matched by
     that directory's unique random name in the command line, nothing wider."""
     import signal
-    import time
     mine = {os.getpid(), os.getppid()}
     def matching():
         found = []
@@ -399,7 +410,6 @@ def watch(parent, work, scenario):
     is still there), the runner killed it outright (forgejo-runner does
     this to a cancelled job): end what it left running, remove the
     scenario's containers and networks, then its work directory."""
-    import time
     try:
         os.setsid()
     except OSError:
@@ -464,6 +474,145 @@ def preflight(scenario):
     print(f"Docker {info.stdout.strip()} is reachable; no container of '{scenario}' exists yet.")
 
 
+class LogGroup:
+    """A collapsed section of the job log where the CI system has one
+    (::group:: on GitHub, Forgejo and Gitea; section_start on GitLab), a
+    plain heading elsewhere."""
+    count = 0
+
+    def __init__(self, title):
+        self.title = title
+        LogGroup.count += 1
+        self.name = f"diagnose_{LogGroup.count}"
+
+    def __enter__(self):
+        if os.environ.get("GITHUB_ACTIONS"):
+            print(f"::group::{self.title}", flush=True)
+        elif os.environ.get("GITLAB_CI"):
+            print(f"\x1b[0Ksection_start:{int(time.time())}:{self.name}[collapsed=true]"
+                  f"\r\x1b[0K{self.title}", flush=True)
+        else:
+            print(f"===== {self.title}", flush=True)
+
+    def __exit__(self, *exc):
+        if os.environ.get("GITHUB_ACTIONS"):
+            print("::endgroup::", flush=True)
+        elif os.environ.get("GITLAB_CI"):
+            print(f"\x1b[0Ksection_end:{int(time.time())}:{self.name}\r\x1b[0K", flush=True)
+
+
+def run_text(argv, timeout=60):
+    """A command's output (stdout and stderr together), never an exception:
+    a diagnosis must go on when one of its commands fails."""
+    try:
+        r = subprocess.run(argv, text=True, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=timeout)
+        return r.stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"({' '.join(argv[:4])}...: {e})\n"
+
+
+# Ansible logs every module it runs, with its arguments, to the target's
+# journal: thousands of lines that say nothing Molecule's own output did not.
+ANSIBLE_LINE = re.compile(r"\sansible-[\w.]+\[\d+\]: ")
+
+# What the container's own processes logged. A privileged container's
+# journal also reads the kernel log, which is the RUNNER's: the kernel's
+# messages and whatever other containers on that machine wrote to it. On a
+# runner of your own, someone's workstation, that would go into the job
+# log, so the whole-journal tail reads only these transports. The kernel's
+# AppArmor refusals have a section of their own, on GitHub's own runners
+# only (diagnose).
+OWN_TRANSPORTS = ("_TRANSPORT=journal", "_TRANSPORT=stdout", "_TRANSPORT=syslog",
+                  "_TRANSPORT=driver")
+
+
+UNIT_NAME = re.compile(r"^[\w@:.\\-]+\.(service|socket|mount|timer|path|target|scope|swap)$")
+
+
+def first_words(listing):
+    """The unit names of a `systemctl --plain --no-legend` listing: each
+    line's first word, when it is one."""
+    return [line.split()[0] for line in listing.splitlines()
+            if line.strip() and UNIT_NAME.match(line.split()[0])]
+
+
+def journal_tail(container, *match, lines=150):
+    out = run_text(["docker", "exec", container, "journalctl", "-b", "--no-pager",
+                    "-o", "short-monotonic", "-n", str(lines * 4), *match])
+    kept = [line for line in out.splitlines() if not ANSIBLE_LINE.search(line)]
+    return "\n".join(kept[-lines:])
+
+
+def diagnose_container(c):
+    def sh(*argv, user=None):
+        pre = ["docker", "exec"]
+        if user is not None:
+            pre += ["-u", str(user), "-e", f"XDG_RUNTIME_DIR=/run/user/{user}"]
+        return run_text(pre + [c, *argv])
+
+    failed = first_words(sh("systemctl", "--failed", "--plain", "--no-legend", "--no-pager"))
+    with LogGroup(f"{c}: failed units ({len(failed)})"):
+        print(sh("systemctl", "--failed", "--no-legend", "--no-pager"))
+        for u in failed:
+            print(sh("systemctl", "status", "--no-pager", "-l", "-n", "0", u))
+            print(journal_tail(c, "-u", u, lines=100))
+            print()
+
+    managers = sh("systemctl", "list-units", "user@*.service", "--state=running",
+                  "--plain", "--no-legend", "--no-pager")
+    for uid in re.findall(r"^user@(\d+)\.service", managers, re.M):
+        if uid == "0":
+            continue
+        out = sh("systemctl", "--user", "--failed", "--plain", "--no-legend", "--no-pager",
+                 user=uid)
+        units = first_words(out)
+        if not units:
+            continue
+        name = sh("id", "-nu", uid).strip() or uid
+        with LogGroup(f"{c}: {name}'s failed user units ({len(units)})"):
+            print(sh("systemctl", "--user", "status", "--no-pager", "-l", "-n", "0", *units,
+                     user=uid))
+            print(f"--- the journal of {name} (UID {uid}), its last lines")
+            print(journal_tail(c, f"_UID={uid}", lines=150))
+
+    with LogGroup(f"{c}: the journal's last lines"):
+        print(journal_tail(c, *OWN_TRANSPORTS, lines=150))
+
+
+def diagnose(scenario):
+    names, _ = scenario_resources(ROOT, scenario)
+    running = []
+    for c in names:
+        state = run_text(["docker", "inspect", "-f", "{{.State.Running}}", c]).strip()
+        if state == "true":
+            running.append(c)
+    print(f"Diagnosing the failed '{scenario}': containers still running: "
+          f"{', '.join(running) or 'none'}", flush=True)
+    for c in running:
+        diagnose_container(c)
+
+    with LogGroup("The runner's kernel (the containers share it)"):
+        print(run_text(["uname", "-r"]).strip())
+        for key in ("kernel.apparmor_restrict_unprivileged_userns",
+                    "kernel.unprivileged_userns_clone", "user.max_user_namespaces"):
+            path = Path("/proc/sys") / key.replace(".", "/")
+            try:
+                print(f"{key} = {path.read_text().strip()}")
+            except OSError:
+                print(f"{key}: not in this kernel")
+        if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
+            log = run_text(["sudo", "-n", "dmesg"])
+            refused = [line for line in log.splitlines()
+                       if 'apparmor="DENIED"' in line or "apparmor: " in line.lower()]
+            print(f"AppArmor refusals in the kernel log: {len(refused)}, the last ones:")
+            print("\n".join(refused[-60:]) or "(none)")
+        else:
+            print("The kernel log is shown on GitHub's own runners only: a runner of "
+                  "your own may be someone's workstation, and a public repository's "
+                  "logs are public.")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -474,6 +623,8 @@ def main():
                    help="print nothing; exit 0 if SCENARIO is selected, 1 if not")
     p = sub.add_parser("preflight", help="check Docker and the scenario's container names")
     p.add_argument("scenario")
+    d = sub.add_parser("diagnose", help="(ci/molecule-run.sh) after a failed test: why units failed")
+    d.add_argument("scenario")
     w = sub.add_parser("watch", help="(ci/molecule-run.sh) clean up after a killed job")
     w.add_argument("parent", type=int)
     w.add_argument("work")
@@ -487,6 +638,8 @@ def main():
         print(json.dumps(chosen))
     elif a.cmd == "watch":
         watch(a.parent, a.work, a.scenario)
+    elif a.cmd == "diagnose":
+        diagnose(a.scenario)
     else:
         preflight(a.scenario)
 

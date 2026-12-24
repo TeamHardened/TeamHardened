@@ -18,9 +18,12 @@
 #      finds scenarios relative to the current directory), with Molecule's
 #      state in a directory of this job's own, so it cannot mix with
 #      another run's state for the same scenario on the same machine.
-#   5. Delete the virtualenv and the state, however the test ended; when
-#      the job is cancelled, first destroy the scenario's containers (a
-#      watcher does it when the runner kills the job outright).
+#   5. When the test failed, print why from the containers, which the test
+#      leaves running for this (ci/molecule-ci.py diagnose): Ansible's
+#      output says a service failed, its journal says why.
+#   6. Destroy the scenario's containers and delete the virtualenv and the
+#      state, however the test ended (a watcher does it when the runner
+#      kills the job outright).
 #
 # The test containers' anonymous volumes go with them (keep_volumes: false
 # in every molecule/*/molecule.yml), so a runner's disk does not fill up
@@ -72,6 +75,7 @@ owner="$owner_dir/$scenario.owner"
 # watcher below needs it after the job is gone.
 work="$(mktemp -d "${TMPDIR:-/tmp}/molecule-ci.XXXXXX")"
 molecule_pid=""
+containers=""
 # shellcheck disable=SC2317,SC2329  # called by the traps below (newer shellcheck: SC2329)
 cleanup() {
   local rc=$?
@@ -83,7 +87,13 @@ cleanup() {
     kill -TERM "$molecule_pid" 2>/dev/null || true
     wait "$molecule_pid" 2>/dev/null || true
     echo "Interrupted: destroying the scenario's containers."
-    molecule destroy -s "$scenario" || true
+  fi
+  if [ -n "$containers" ]; then
+    # The test leaves them (--destroy never, below): removed here, after a
+    # failure's diagnosis, a pass or an interruption alike. A destroy that
+    # fails fails the job, since the next job's preflight would refuse the
+    # containers left behind.
+    molecule destroy -s "$scenario" || { [ "$rc" -ne 0 ] || rc=1; }
   fi
   rm -f -- "$owner"
   rm -rf -- "${work:?}"
@@ -112,12 +122,18 @@ ansible-galaxy collection install -r requirements.yml
 
 export MOLECULE_EPHEMERAL_DIRECTORY="$work/state"
 export ANSIBLE_FORCE_COLOR=1
-# test runs dependency, create, converge, idempotence, verify and destroy;
-# destroy runs even when an earlier step fails. In the background, so that a
-# signal reaches the traps above at once rather than after the whole test.
-molecule test -s "$scenario" &
+# test runs dependency, create, converge, idempotence, verify; with
+# --destroy never it leaves the containers running, even after a failure,
+# so that diagnose can read their journals; the cleanup above destroys
+# them. In the background, so that a signal reaches the traps above at once
+# rather than after the whole test.
+containers=1
+molecule test -s "$scenario" --destroy never &
 molecule_pid=$!
 rc=0
 wait "$molecule_pid" || rc=$?
 molecule_pid=""
+if [ "$rc" -ne 0 ]; then
+  python3 ci/molecule-ci.py diagnose "$scenario" || true
+fi
 exit "$rc"
