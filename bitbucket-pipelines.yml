@@ -31,7 +31,7 @@
 #   secrets.<NAME>                    Repository variables: Repository settings →
 #                                      Pipelines → Repository variables
 #   hashicorp/setup-packer            Manual install via curl + unzip
-#   gitleaks/gitleaks-action          Run gitleaks Docker image directly
+#   gitleaks download + checksum      Run gitleaks Docker image directly
 #   aquasecurity/trivy-action         Run trivy Docker image directly
 #   concurrency: cancel-in-progress   Not natively supported (Bitbucket does not
 #                                      cancel in-progress pipelines automatically)
@@ -41,7 +41,6 @@
 #   1. Repository variables (Repository settings → Pipelines → Repository variables):
 #      - LINODE_TOKEN   (secured) — Linode API token for Packer builds
 #      - HCLOUD_TOKEN   (secured) — Hetzner Cloud API token for Packer builds
-#      - GITLEAKS_LICENSE (secured, optional) — only needed for private repositories
 #
 #   2. Scheduled pipelines (Repository settings → Pipelines → Schedules):
 #      - Create a schedule targeting the "main" branch
@@ -209,9 +208,6 @@ pipelines:
     # clone: depth: full ensures the full commit history is available — a
     # shallow clone would miss secrets introduced in earlier commits that were
     # not removed in subsequent ones.
-    #
-    # The free gitleaks tier works without a license for public repositories.
-    # For private repositories, add GITLEAKS_LICENSE to repository variables.
     # -----------------------------------------------------------------------
     - step:
         name: gitleaks secret scan
@@ -222,7 +218,9 @@ pipelines:
           # Run gitleaks against the full repository history.
           # --config points to the project's custom allowlist.
           # --source . scans the current working directory (the cloned repo).
-          - gitleaks detect --config .gitleaks.toml --source . --verbose
+          # --redact: a finding would otherwise print the secret it found in
+          # the step's log.
+          - gitleaks detect --config .gitleaks.toml --source . --redact --verbose
 
   # ===========================================================================
   # BRANCH-SPECIFIC PIPELINES

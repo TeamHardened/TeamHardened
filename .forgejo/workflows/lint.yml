@@ -241,8 +241,11 @@ jobs:
         if: ${{ !cancelled() && steps.packer.outcome == 'success' }}
         run: sh ci/check-packer.sh
 
-      # Manual install: gitleaks/gitleaks-action may not be available on
-      # self-hosted Forgejo/Gitea act_runner instances.
+      # The gitleaks program itself, its download checked against the sha256
+      # in the release's gitleaks_<version>_checksums.txt (change both
+      # together). Not gitleaks/gitleaks-action: that wrapper asks for a
+      # license key in every repository an organisation owns, and the
+      # program needs none.
       - name: Install gitleaks
         id: gitleaks
         if: ${{ !cancelled() && steps.arch.outcome == 'success' }}
@@ -250,22 +253,21 @@ jobs:
           GITLEAKS_VERSION="8.30.1"
           curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
             -o /tmp/gitleaks.tar.gz
-          tar -xzf /tmp/gitleaks.tar.gz -C /tmp/
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp/ gitleaks
           sudo mv /tmp/gitleaks /usr/local/bin/
           rm /tmp/gitleaks.tar.gz
           gitleaks version
 
+      # --redact: the log is public on a public repository, and a finding
+      # would otherwise print the secret it found.
       - name: gitleaks secret scan (full history)
         if: ${{ !cancelled() && steps.gitleaks.outcome == 'success' }}
         run: |
           gitleaks detect \
             --source . \
             --config .gitleaks.toml \
+            --redact \
             --report-format json \
             --report-path gitleaks-report.json \
             --verbose
-        env:
-          # GITLEAKS_LICENSE is optional for public repositories — the free
-          # tier works without it. For private repositories, add this secret
-          # in the Forgejo/Gitea repository settings.
-          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}

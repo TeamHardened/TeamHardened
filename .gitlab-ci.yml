@@ -22,7 +22,6 @@
 #                                     -> Pipeline schedules in the GitLab UI)
 #   secrets.LINODE_TOKEN            CI/CD variables (Settings -> CI/CD
 #                                     -> Variables: $LINODE_TOKEN, $HCLOUD_TOKEN)
-#   secrets.GITLEAKS_LICENSE        CI/CD variable $GITLEAKS_LICENSE (masked)
 #   SARIF upload to Security tab    GitLab security report artifact
 #                                     (artifacts: reports: container_scanning:)
 #   actions/cache@v4                cache: directive with key/paths
@@ -41,7 +40,6 @@
 #      Settings -> CI/CD -> Variables:
 #        - LINODE_TOKEN   (masked, protected) — Linode API token for Packer builds
 #        - HCLOUD_TOKEN   (masked, protected) — Hetzner Cloud API token
-#        - GITLEAKS_LICENSE (masked, optional) — required for private repos only
 #
 #   3. Container registry — ensure the project's container registry is enabled
 #      if you want to store built images there.
@@ -220,8 +218,8 @@ packer-validate:
 # clone would miss secrets introduced in earlier commits that were not
 # removed in subsequent ones.
 #
-# The free gitleaks tier works without a license for public repositories.
-# For private repositories, add GITLEAKS_LICENSE as a CI/CD variable.
+# --redact: a finding would otherwise print the secret it found in the job
+# log, which anyone can read on a public project.
 # ---------------------------------------------------------------------------
 gitleaks:
   stage: lint
@@ -234,7 +232,7 @@ gitleaks:
     GIT_DEPTH: 0
   interruptible: true
   script:
-    - gitleaks detect --source . --config .gitleaks.toml --verbose
+    - gitleaks detect --source . --config .gitleaks.toml --redact --verbose
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'

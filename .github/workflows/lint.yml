@@ -195,14 +195,33 @@ jobs:
         if: ${{ !cancelled() && steps.packer.outcome == 'success' }}
         run: sh ci/check-packer.sh
 
-      - name: gitleaks secret scan (full history)
+      # The gitleaks program itself, its download checked against the sha256
+      # in the release's gitleaks_<version>_checksums.txt (change both
+      # together). Not gitleaks/gitleaks-action: that wrapper asks for a
+      # license key in every repository an organisation owns, and the
+      # program needs none.
+      - name: Install gitleaks
+        id: gitleaks
         if: ${{ !cancelled() }}
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          # The action has no `config` input — the config path is passed via
-          # this environment variable (a `with: config:` would be ignored).
-          GITLEAKS_CONFIG: .gitleaks.toml
-          # GITLEAKS_LICENSE is optional for public repositories — the free
-          # tier works without it. For private repositories, add this secret
-          # at: GitHub repo → Settings → Secrets → Actions → New secret.
-          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+        run: |
+          GITLEAKS_VERSION="8.30.1"
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            -o /tmp/gitleaks.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp/ gitleaks
+          sudo mv /tmp/gitleaks /usr/local/bin/
+          rm /tmp/gitleaks.tar.gz
+          gitleaks version
+
+      # --redact: the log is public on a public repository, and a finding
+      # would otherwise print the secret it found.
+      - name: gitleaks secret scan (full history)
+        if: ${{ !cancelled() && steps.gitleaks.outcome == 'success' }}
+        run: |
+          gitleaks detect \
+            --source . \
+            --config .gitleaks.toml \
+            --redact \
+            --report-format json \
+            --report-path gitleaks-report.json \
+            --verbose
