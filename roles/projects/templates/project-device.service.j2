@@ -1,0 +1,33 @@
+{#- The device's link, /dev/projects/<project>/<name>, as the name of its
+    systemd device unit (systemd-escape --path): "-" becomes \x2d, then
+    "/" becomes "-". -#}
+{%- set _device_unit = (projects_devices_link_dir ~ '/' ~ item.project ~ '/' ~ item.name)[1:]
+                       | replace('-', '\\x2d') | replace('/', '-') ~ '.device' -%}
+# /etc/systemd/system/project-device@{{ item.project }}:{{ item.name }}.service
+# Managed by Ansible (projects role) — do not edit manually.
+#
+# Follows device {{ item.name }} of project {{ item.project }}, which its service
+# {{ item.service }} opens at {{ item.path }}. udev starts this unit when the
+# device appears (its rule's SYSTEMD_WANTS, {{ projects_devices_rules }}), at
+# boot too, and systemd stops it when the device goes (BindsTo=).
+#   Started:  if the project runs, the services that use the device are
+#             recreated with it (a container keeps the node it was created
+#             with, which is gone once the device was unplugged).
+#   Stopped:  if the device was removed, an alert. The service keeps
+#             running without it until it is plugged in again.
+
+[Unit]
+Description=Device {{ item.name }} of project {{ item.project }} (service {{ item.service }})
+Documentation=file://{{ projects_devices_rules }}
+BindsTo={{ _device_unit }}
+After={{ _device_unit }}
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={{ projects_helper }} device-attached {{ item.project }} {{ item.name }}
+ExecStop={{ projects_helper }} device-detached {{ item.project }} {{ item.name }}
+# It waits for a start or an update of the project that is under way
+# (projectctl runs one at a time), which may take as long as a start.
+TimeoutStartSec={{ (projects_start_timeout_effective_minutes | int) * 60 }}
+SyslogIdentifier=project-{{ item.project }}

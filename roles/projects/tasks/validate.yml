@@ -392,6 +392,113 @@
   loop_control:
     label: "{{ item.name }}"
 
+# §doc projects.devices-check — Host devices, checked
+# devices: the host devices a project's services may open (devices.yml).
+# A device found by its udev properties (match) becomes the project
+# account's alone; a node (node) is passed as it is, with its own
+# permissions. Each value is matched exactly: no wildcards, so a match
+# names one device, and each must be a string (an unquoted 0525 is a YAML
+# number, 341). Two projects matching the same properties would each
+# take the device from the other. The rest (the service exists) is
+# checked against the Compose files (inspect.yml).
+- name: Validate each project's host devices
+  ansible.builtin.assert:
+    that:
+      - _devices is sequence and _devices is not string and _devices is not mapping
+      - _devices | reject('mapping') | list | length == 0
+      - _devices | map('list') | flatten
+        | difference(['name', 'service', 'path', 'match', 'subsystem', 'user', 'node']) | length == 0
+      - _devices | rejectattr('name', 'defined') | list | length == 0
+      - _devices | map(attribute='name') | map('string') | reject('match', '^[a-z][a-z0-9_]{0,22}$') | list | length == 0
+      - _devices | map(attribute='name') | unique | length == _devices | length
+      - _devices | rejectattr('service', 'defined') | list | length == 0
+      - _devices | map(attribute='service') | map('string') | reject('match', '^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$') | list | length == 0
+      - _devices | selectattr('match', 'defined') | selectattr('node', 'defined') | list | length == 0
+      - _devices | rejectattr('match', 'defined') | rejectattr('node', 'defined') | list | length == 0
+      - _paths | reject('match', '^/dev(/(?!\.\.?(/|$))[A-Za-z0-9_.+-]{1,64}){1,4}$') | list | length == 0
+      - _pairs | unique | length == _pairs | length
+      - _matched | map(attribute='match') | reject('mapping') | list | length == 0
+      - _matched | map(attribute='match') | select('equalto', {}) | list | length == 0
+      - _match_items | map(attribute='key') | map('string') | reject('match', '^[A-Z][A-Z0-9_]{0,63}$') | list | length == 0
+      - _match_items | map(attribute='value') | reject('string') | list | length == 0
+      - _match_items | map(attribute='value') | reject('match', '^[A-Za-z0-9_.:+/@-]{1,200}$') | list | length == 0
+      - _matched | map(attribute='subsystem', default='tty') | map('string') | reject('match', '^[a-z0-9_]{1,32}$') | list | length == 0
+      - _matched | map(attribute='user', default=0) | reject('integer') | list | length == 0
+      - _matched | map(attribute='user', default=0) | select('integer') | select('lt', 0) | list | length == 0
+      - _matched | map(attribute='user', default=0) | select('integer') | select('gt', projects_subid_count | int) | list | length == 0
+      - _nodes | map(attribute='node') | map('string')
+        | reject('match', '^/dev(/(?!\.\.?(/|$))[A-Za-z0-9_.+-]{1,64}){1,4}$') | list | length == 0
+      - _nodes | map(attribute='node') | map('string') | select('match', '^/dev/projects(/|$)') | list | length == 0
+      - _nodes | selectattr('user', 'defined') | list | length == 0
+      - _nodes | selectattr('subsystem', 'defined') | list | length == 0
+    fail_msg: >-
+      projects entry '{{ item.name }}': devices is a list of {name: <a-z, 0-9
+      and _, at most 23>, service: <the service that opens it>, path: <in
+      the container, under /dev; default /dev/<name>, or the node's own
+      path>} entries, each either found by its udev properties, match:
+      {ID_SERIAL: "<value>", ...}
+      (quoted strings, matched exactly), with subsystem (default tty) and
+      user (the container user that opens it, 0 to {{ projects_subid_count }};
+      default 0, the container's root), or a node passed as it is, node:
+      /dev/net/tun. Names are unique, and so is each path in its service
+      (roles/projects/README.md#host-devices). Got
+      {{ _devices | to_json }}.
+    quiet: true
+  vars:
+    _devices: "{{ item.devices | default([]) }}"
+    _ok: >-
+      {{ _devices is sequence and _devices is not string and _devices is not mapping
+         and _devices | reject('mapping') | list | length == 0 }}
+    _list: "{{ _devices if _ok else [] }}"
+    # Each entry's path in the container (default /dev/<name>, or a node's
+    # own path), and with its service, which may have one device at each
+    # path.
+    _paths: >-
+      {%- set out = [] -%}
+      {%- for d in _list -%}
+        {%- set _ = out.append((d.path | default(d.node if d.node is defined else '/dev/' ~ (d.name | default('')))) | string) -%}
+      {%- endfor -%}
+      {{ out }}
+    _pairs: >-
+      {%- set out = [] -%}
+      {%- for d in _list -%}
+        {%- set _ = out.append((d.service | default('') | string) ~ ' ' ~ _paths[loop.index0]) -%}
+      {%- endfor -%}
+      {{ out }}
+    _matched: "{{ _list | selectattr('match', 'defined') | list }}"
+    _nodes: "{{ _list | selectattr('node', 'defined') | list }}"
+    _match_items: >-
+      {{ _matched | map(attribute='match') | select('mapping') | map('dict2items') | flatten }}
+  loop: "{{ host_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# A device matched by two entries would go to whichever rule came last.
+- name: Refuse a device matched by two projects
+  ansible.builtin.assert:
+    that: _dupes | length == 0
+    fail_msg: >-
+      These devices are matched by more than one devices entry on
+      {{ inventory_hostname }}: {{ _dupes | join('; ') }}. A device belongs
+      to one project's service: give each entry a match that is its own
+      (ID_SERIAL tells devices of the same model apart).
+    quiet: true
+  vars:
+    _keys: >-
+      {%- set out = [] -%}
+      {%- for p in host_projects -%}
+        {%- for d in p.devices | default([]) if d.match is defined -%}
+          {%- set _ = out.append((d.subsystem | default('tty')) ~ ' ' ~ (d.match | dictsort | map('join', '=') | join(' '))) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+    _dupes: >-
+      {%- set out = [] -%}
+      {%- for k in _keys | unique if _keys | select('equalto', k) | list | length > 1 -%}
+        {%- set _ = out.append(k) -%}
+      {%- endfor -%}
+      {{ out }}
+
 # §doc projects.keep-data-check — Kept data checked
 # keep_data_on_removal keeps a removed project's account and home (volumes,
 # secrets). Kept data belongs to the engine that wrote it: a project added

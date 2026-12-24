@@ -31,6 +31,26 @@
         name: [git, curl, python3, acl, sudo]
         state: present
 
+    # Test-only: a real host runs udev, which the projects role relies on
+    # for host devices. These images have none; it is installed with its
+    # daemon masked: in a privileged container it would see the
+    # workstation kernel's device events, and a trigger would reach the
+    # workstation's own devices. verify.yml stands in for udev.
+    - name: Mask udev's daemon (test container only)
+      ansible.builtin.shell: |
+        set -e
+        for u in systemd-udevd.service systemd-udevd-control.socket systemd-udevd-kernel.socket \
+                 systemd-udev-trigger.service systemd-udev-settle.service; do
+          ln -sf /dev/null /etc/systemd/system/$u
+        done
+        systemctl daemon-reload
+      changed_when: false
+
+    - name: Install udev (test container only)
+      ansible.builtin.package:
+        name: "{{ 'systemd-udev' if ansible_facts.os_family == 'RedHat' else 'udev' }}"
+        state: present
+
     # Test-only: systemd makes / a shared mount at boot on a real host. A
     # container's / is private, and rootless Podman then warns and cannot
     # propagate its mounts.
@@ -140,6 +160,10 @@
                 image: docker.io/library/busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
                 command: ["sleep", "infinity"]
                 secrets: [token, given]
+                # The radio as the file asks for it anywhere: the host's
+                # entry lists that path, so its mount takes the place of
+                # this device (which this host does not have).
+                devices: ["/dev/ttyUSB0:/dev/ttyRADIO"]
               # A second service on the project's own network: links (F2)
               # keep Compose networks, so probe reaches it by name too.
               peer:

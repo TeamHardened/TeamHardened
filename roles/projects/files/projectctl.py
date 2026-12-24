@@ -44,6 +44,13 @@
 #   projectctl signal <project> <service> HUP|USR1|USR2
 #   projectctl restart <project> <service>
 #                                       apply a changed configuration file
+#   projectctl device-attached <project> <device>
+#   projectctl device-detached <project> <device>
+#                                       a host device appeared or went (its
+#                                       unit, project-device@, runs these)
+#   projectctl devices-apply [--rules-changed]
+#                                       apply the devices' udev rules and
+#                                       give running projects their devices
 #
 # Python standard library only, -I (isolated mode): no user site-packages or
 # environment variables can change which modules this root program loads.
@@ -99,6 +106,11 @@ ENGINE_SOCKET = S.get("engine_socket", "podman/podman.sock")  # under /run/user/
 # settings); on rootless Docker RootlessKit's gateway, which the account's
 # daemon maps to the host's loopback.
 HOST_LOOPBACK = {"podman": S.get("podman_host_loopback", "169.254.1.3"), "docker": "10.0.2.2"}
+# Host devices (the projects role's devices.yml): udev links each listed
+# device here as <project>/<name>. What the override last gave each project
+# is kept until the next boot (device numbers are a boot's own).
+DEVICES_LINK_DIR = S.get("devices_link_dir", "/dev/projects")
+DEVICES_RECORD_DIR = "/run/projects-devices"
 
 
 class Failure(Exception):
@@ -405,6 +417,7 @@ def write_override(name, images, services, cfg):
     and readable by the project account only (root:ct-<project> 0640).
     """
     out = {"services": {}}
+    devices_seen = {}
     for svc in cfg.get("x-ignored", []):
         out["services"][svc] = {"profiles": [IGNORED_PROFILE]}
     for svc in services:
@@ -429,6 +442,30 @@ def write_override(name, images, services, cfg):
         # mount, which keeps the old file until the container is recreated.
         vols = [{"type": "bind", "source": configs_dir(name, svc), "target": c["mount"], "read_only": True}
                 for c in project(name).get("configs") or [] if c["service"] == svc]
+        # §doc projects.devices-override — A device mounted where the service expects it
+        # Host devices (devices): what the device's link points to now,
+        # mounted at the entry's path, and in its place the file's own
+        # devices entries (!reset below), which could name any device.
+        # Mounted, not passed with `devices`: rootless Docker's runc reads a
+        # device from the container's path on the host, so only a mount
+        # works on both engines (F6 of docs/design/host-devices-plan.md). A
+        # label holds the node's identity, so a node that changed (the
+        # device was plugged in again) changes the service's configuration
+        # and Compose recreates it; a device that is not there leaves the
+        # service without it, and its label says so.
+        devs = [d for d in project(name).get("devices") or [] if d["service"] == svc]
+        if devs:
+            seen = devices_seen.setdefault(svc, {})
+            labels = {}
+            for d in devs:
+                node, ident = device_node(name, d)
+                seen[d["name"]] = ident
+                labels["projects.device." + d["name"]] = ident
+                if node:
+                    vols.append({"type": "bind", "source": node, "target": d["path"]})
+                else:
+                    log("  %s: device %s is not connected; %s starts without it" % (name, d["name"], svc))
+            entry["labels"] = labels
         if vols:
             entry["volumes"] = vols
         # A secret the entry mounts into this service (secrets: {name, var,
@@ -483,12 +520,20 @@ def write_override(name, images, services, cfg):
 
     def service_text(svc):
         text = json.dumps(out["services"][svc], sort_keys=True)
-        if svc not in dropped:
+        tags = []
+        if svc in dropped:
+            # The model's depends_on without the ignored services. Compose
+            # merges an override's depends_on with the file's, so the YAML tag
+            # !override replaces it instead (Compose reads every file as YAML,
+            # JSON included).
+            tags.append('"depends_on": !override ' + json.dumps(dropped[svc]))
+        if svc in devices_seen:
+            # The file's own devices entries go (!reset): the mounts above
+            # take their place.
+            tags.append('"devices": !reset []')
+        if not tags:
             return text
-        # The model's depends_on without the ignored services. Compose merges
-        # an override's depends_on with the file's, so the YAML tag !override
-        # replaces it instead (Compose reads every file as YAML, JSON included).
-        return text[:-1] + (", " if text != "{}" else "") + '"depends_on": !override ' + json.dumps(dropped[svc]) + "}"
+        return text[:-1] + (", " if text != "{}" else "") + ", ".join(tags) + "}"
     text = '{"services": {\n' + ",\n".join("  %s: %s" % (json.dumps(svc), service_text(svc))
                                             for svc in sorted(out["services"])) + "\n}"
     # The project's generated secrets (accounts.yml, "Generated secrets"):
@@ -508,6 +553,46 @@ def write_override(name, images, services, cfg):
     os.chown(tmp, 0, gid)
     os.chmod(tmp, 0o640)
     os.replace(tmp, path)
+    record_devices(name, devices_seen)
+
+
+def device_node(name, dev):
+    """(the node to mount, its identity), or ("", "absent") when it is not
+    there. A device found by its properties is reached through its udev
+    link; the node is what the link points to now."""
+    path = dev.get("node") or os.path.join(DEVICES_LINK_DIR, name, dev["name"])
+    node = os.path.realpath(path)
+    try:
+        st = os.stat(node)
+    except OSError:
+        return "", "absent"
+    if not (stat.S_ISCHR(st.st_mode) or stat.S_ISBLK(st.st_mode)):
+        return "", "absent"
+    return node, "%d:%d-%d" % (os.major(st.st_rdev), os.minor(st.st_rdev), st.st_ino)
+
+
+def device_record_path(name):
+    return os.path.join(DEVICES_RECORD_DIR, name + ".json")
+
+
+def load_device_record(name):
+    """What the last override gave each service ({service: {device:
+    identity}}), or None when none was written since the last boot."""
+    try:
+        with open(device_record_path(name), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def record_devices(name, seen):
+    if not seen and load_device_record(name) is None:
+        return
+    os.makedirs(DEVICES_RECORD_DIR, mode=0o700, exist_ok=True)
+    tmp = device_record_path(name) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(seen, f, sort_keys=True)
+    os.replace(tmp, device_record_path(name))
 
 
 # §doc projects.image-supply — Pull, build, hand over, verify
@@ -764,6 +849,19 @@ def published_covers(published, port):
 
 # A network_mode a project may use: none of them with options.
 NETWORK_MODE_RE = re.compile(r"^(bridge|none|pasta|slirp4netns|(service|container):[A-Za-z0-9_.-]+)$")
+# Nodes under /dev a Compose file may bind-mount (the projects role's
+# projects_dev_binds_allowed is the same list): they reach no driver.
+DEV_BINDS_ALLOWED = ("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom")
+
+
+def compose_device_target(entry):
+    """A Compose devices entry's path in the container: {source, target,
+    permissions} from newer Compose releases, "source[:target[:permissions]]"
+    from older ones."""
+    if isinstance(entry, dict):
+        return str(entry.get("target") or entry.get("source") or "")
+    parts = str(entry).split(":")
+    return parts[1] if len(parts) > 1 else parts[0]
 
 
 # §doc projects.compose-checks — What no Compose file may do
@@ -792,6 +890,21 @@ def compose_problems(name, cfg):
             src = str(vol.get("source") or "") if isinstance(vol, dict) else ""
             if src.endswith(("docker.sock", "podman.sock")):
                 problems.append("%s: mounts a container-engine socket (%s)" % (svc, src))
+            if (isinstance(vol, dict) and vol.get("type") == "bind" and (src == "/dev" or src.startswith("/dev/"))
+                    and src not in DEV_BINDS_ALLOWED):
+                # A device mounted as a file would go around the entry's list.
+                problems.append("%s: mounts %s from the host (a device comes from the projects "
+                                "entry's devices)" % (svc, src))
+        if scfg.get("privileged") is True:
+            # Every device the account can open, and no seccomp filter or
+            # SELinux/AppArmor confinement (the projects role's inspect.yml).
+            problems.append("%s: privileged: true (list a device in the projects entry's devices, "
+                            "a capability in cap_add)" % svc)
+        listed = {d["path"] for d in project(name).get("devices") or [] if d["service"] == svc}
+        for dev in scfg.get("devices") or []:
+            if compose_device_target(dev) not in listed:
+                problems.append("%s: passes the host device %s, which the projects entry does not list "
+                                "for it (devices)" % (svc, dev.get("source") if isinstance(dev, dict) else dev))
         for port in scfg.get("ports") or []:
             pub = str(port.get("published") or "") if isinstance(port, dict) else ""
             low = pub.split("-")[0]
@@ -2274,6 +2387,177 @@ def cmd_restart(name, svc):
     log("%s: restarted %s" % (name, svc))
 
 
+# §doc projects.devices-follow — A device plugged in, unplugged, and the rules applied
+# =============================================================================
+# Host devices: each device's unit (project-device@<project>:<name>) runs
+# device-attached when udev sees the device appear and device-detached when
+# it goes; the playbook runs devices-apply after it changed the rules.
+# =============================================================================
+
+def unit_active(name):
+    return subprocess.run(["systemctl", "is-active", "--quiet", "project-%s.service" % name],
+                          check=False).returncode == 0
+
+
+def project_device(name, dev_name):
+    """The entry's device, or None: no longer listed (the playbook is
+    stopping its unit)."""
+    entry = CFG["projects"].get(name) or {}
+    return next((d for d in entry.get("devices") or [] if d["name"] == dev_name), None)
+
+
+def recreate_service(name, svc, cfg):
+    """Recreate one service for its devices. A container whose device was
+    unplugged may fail to stop cleanly, though it does stop (Podman:
+    "conmon exited prematurely", found in testing), so it is stopped and
+    removed first, and the services in its network namespace before it
+    (Podman refuses to remove it while they exist)."""
+    log("  %s: recreating %s for its devices" % (name, svc))
+    deps = remove_netns_dependents(name, cfg, [svc])
+    compose(name, "stop", svc, check=False)
+    compose(name, "rm", "--force", "--stop", svc, check=False)
+    res = compose_up(name, "--no-deps", svc)
+    if res.returncode != 0:
+        log("    %s failed to start: %s" % (svc, " | ".join(res.stderr.strip().splitlines()[-3:])))
+    for dep in deps:
+        compose_up(name, "--no-deps", dep)
+    return res.returncode == 0 and wait_healthy(name, svc, project(name)["rollback_wait_seconds"])
+
+
+def give_devices(name):
+    """A running project's override written again, and the services whose
+    devices changed since the last one recreated. True if any was."""
+    if not unit_active(name):
+        return False
+    st = load_state(name)
+    if not st["current"]:
+        return False
+    before = load_device_record(name) or {}
+    cfg, problems = checked_config(name)
+    if problems:
+        raise Failure("%s was not given its devices: its Compose file is refused: %s"
+                      % (name, "; ".join(problems)))
+    write_override(name, st["current"], list(cfg["services"]), cfg)
+    after = load_device_record(name) or {}
+    changed = [s for s in service_order(cfg) if before.get(s) != after.get(s)]
+    failed = [svc for svc in changed if not recreate_service(name, svc, cfg)]
+    if failed:
+        raise Failure("%s: %s did not come back after being recreated for its devices"
+                      % (name, ", ".join(failed)))
+    return bool(changed)
+
+
+def cmd_device_attached(name, dev_name):
+    dev = project_device(name, dev_name)
+    if dev is None:
+        log("%s: device %s connected, but the project no longer lists it" % (name, dev_name))
+        return
+    node, _ = device_node(name, dev)
+    log("%s: device %s connected (%s)" % (name, dev_name, node or "gone again"))
+    with locked():
+        if not unit_active(name):
+            log("  %s is not running; it gets the device when it starts" % name)
+            return
+        try:
+            give_devices(name)
+        except Failure as exc:
+            alert(name, "%s: device %s connected, but not given to %s" % (name, dev_name, dev["service"]),
+                  "%s\n\nSee: journalctl -u project-device@%s:%s\n" % (exc, name, dev_name))
+            raise
+
+
+def cmd_device_detached(name, dev_name):
+    dev = project_device(name, dev_name)
+    if dev is None:
+        return
+    if os.path.lexists(os.path.join(DEVICES_LINK_DIR, name, dev_name)):
+        # Its unit was stopped (shutdown, the playbook), the device is still there.
+        log("%s: device %s is no longer followed" % (name, dev_name))
+        return
+    log("%s: device %s disconnected" % (name, dev_name))
+    alert(name, "%s: device %s disconnected" % (name, dev_name),
+          "Device %s of project %s (service %s, %s in the container) was disconnected\n"
+          "from %s at %s.\n\n"
+          "The service keeps running without it. When the device is connected again,\n"
+          "the service is recreated with it. If nobody unplugged it, look at its cable\n"
+          "and hub, and at the kernel's messages: journalctl -k | grep -i usb\n"
+          % (dev_name, name, dev["service"], dev["path"], S.get("hostname", ""),
+             datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+
+
+def held_nodes():
+    """{node: ["project/name", ...]}: what udev's links point to now."""
+    out = {}
+    if not os.path.isdir(DEVICES_LINK_DIR):
+        return out
+    for proj in sorted(os.listdir(DEVICES_LINK_DIR)):
+        pdir = os.path.join(DEVICES_LINK_DIR, proj)
+        if os.path.islink(pdir) or not os.path.isdir(pdir):
+            continue
+        for dev in sorted(os.listdir(pdir)):
+            link = os.path.join(pdir, dev)
+            if os.path.islink(link):
+                out.setdefault(os.path.realpath(link), []).append("%s/%s" % (proj, dev))
+    return out
+
+
+def apply_device_rules():
+    """udev applies the changed rules to the devices they name and to those
+    the projects held before; a node no rule gives a project any more goes
+    back to root. True if any node changed hands."""
+    before = held_nodes()
+    subprocess.run(["udevadm", "control", "--reload"], check=True)
+    # `add` runs every rule for the device again, the distribution's too:
+    # the group, mode and label come back, but not the owner, which no rule
+    # of the distribution's sets (found in testing), so it is given back
+    # below. A device is triggered by each of its entry's properties: one
+    # that more devices share only has their rules run again.
+    for entry in CFG["projects"].values():
+        for d in entry.get("devices") or []:
+            for key, value in sorted((d.get("match") or {}).items()):
+                subprocess.run(["udevadm", "trigger", "--action=add",
+                                "--subsystem-match=" + (d.get("subsystem") or "tty"),
+                                "--property-match=%s=%s" % (key, value)], check=False)
+    if before:
+        subprocess.run(["udevadm", "trigger", "--action=add"] + sorted(before), check=False)
+    subprocess.run(["udevadm", "settle", "--timeout=60"], check=False)
+    after = held_nodes()
+    for node in sorted(set(before) - set(after)):
+        with contextlib.suppress(OSError):
+            os.chown(node, 0, -1)
+            log("device %s (%s until now) is root's again" % (node, ", ".join(before[node])))
+    doubles = sorted((node, links) for node, links in after.items() if len(links) > 1)
+    if doubles:
+        raise Failure("these devices are matched by more than one devices entry: %s. Give each "
+                      "entry a match of its own (ID_SERIAL tells devices of one model apart)"
+                      % "; ".join("%s: %s" % (node, ", ".join(links)) for node, links in doubles))
+    return before != after
+
+
+def cmd_devices_apply(rules_changed):
+    changed, failed = False, []
+    with locked():
+        if rules_changed and subprocess.run(["systemctl", "is-active", "--quiet", "systemd-udevd.service"],
+                                            check=False).returncode == 0:
+            changed = apply_device_rules()
+        for name in sorted(CFG["projects"]):
+            if not CFG["projects"][name].get("devices") and load_device_record(name) is None:
+                continue
+            try:
+                changed = give_devices(name) or changed
+            except Failure as exc:
+                log("ERROR: %s" % exc)
+                failed.append(name)
+        # Projects removed since: their records go.
+        for f in os.listdir(DEVICES_RECORD_DIR) if os.path.isdir(DEVICES_RECORD_DIR) else []:
+            if f.endswith(".json") and f[:-5] not in CFG["projects"]:
+                os.unlink(os.path.join(DEVICES_RECORD_DIR, f))
+    if changed:
+        print("changed")
+    if failed:
+        raise Failure("the devices of %s were not given to them (above)" % ", ".join(failed))
+
+
 def main(argv):
     if os.geteuid() != 0:
         raise SystemExit("projectctl must run as root")
@@ -2299,11 +2583,18 @@ def main(argv):
         cmd_signal(*args)
     elif cmd == "restart" and len(args) == 2:
         cmd_restart(*args)
+    elif cmd == "device-attached" and len(args) == 2:
+        cmd_device_attached(*args)
+    elif cmd == "device-detached" and len(args) == 2:
+        cmd_device_detached(*args)
+    elif cmd == "devices-apply" and args in ([], ["--rules-changed"]):
+        cmd_devices_apply(bool(args))
     else:
         raise SystemExit("usage: projectctl {start NAME|stop NAME|update [NAME...]|gc"
                          "|subid-ensure ACCOUNT|exec NAME SERVICE COMMAND..."
                          "|check NAME SERVICE FILE -- COMMAND...|signal NAME SERVICE SIG"
-                         "|restart NAME SERVICE}")
+                         "|restart NAME SERVICE|device-attached NAME DEVICE"
+                         "|device-detached NAME DEVICE|devices-apply [--rules-changed]}")
 
 
 if __name__ == "__main__":

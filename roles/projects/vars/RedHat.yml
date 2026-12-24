@@ -1,0 +1,13 @@
+---
+# projects role — Rocky Linux and AlmaLinux (tasks/main.yml reads the
+# file of the host's family; docs/distributions.md#which-files-belong-to-a-distribution).
+
+# Host devices (tasks/devices.yml): the SELinux label udev gives a listed
+# device's node. A container runs as container_t, which container-selinux
+# lets open character devices labelled container_file_t, the label of the
+# files mounted into containers; a serial port keeps tty_device_t
+# otherwise, which containers are refused. This is narrower than the
+# container_use_devices boolean, which would let every container on the
+# host open every device its account can (F6 of
+# docs/design/host-devices-plan.md, tested on Rocky 10.3).
+projects_device_seclabel: "system_u:object_r:container_file_t:s0"

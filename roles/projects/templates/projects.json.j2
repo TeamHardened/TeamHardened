@@ -28,7 +28,8 @@
         'host_services': p.host_services,
         'vpn_ports': p.vpn_ports | map('community.general.dict_kv', 'port')
                      | map('combine', {'address': p.vpn_address}) | list,
-        'admin_ports': p.admin_ports
+        'admin_ports': p.admin_ports,
+        'devices': p.devices
       }}) -%}
 {%- endfor -%}
 {{ {
@@ -51,6 +52,8 @@
     'secrets_subdir': projects_secrets_subdir,
     'configs_subdir': projects_configs_subdir,
     'podman_host_loopback': projects_podman_host_loopback,
+    'devices_link_dir': projects_devices_link_dir,
+    'devices_rules': projects_devices_rules,
     'backup': {
       'enabled': backup_enabled | default(false) | bool,
       'env_file': '/etc/restic/env',

@@ -725,3 +725,8 @@
         fail_msg: >-
           CrowdSec banned an address from lines another user wrote under the
           WAF's container name: {{ forged_ban.stdout }}
+
+- name: Verify — host devices
+  ansible.builtin.import_playbook: ../projects_podman/devices.yml
+  vars:
+    engine: docker

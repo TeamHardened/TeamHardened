@@ -1,0 +1,191 @@
+---
+# =============================================================================
+# molecule/projects_podman/devices.yml — host devices (projects[].devices),
+# imported by this scenario's verify.yml and by projects_docker's, each
+# with its engine
+#
+# No udev runs in the test containers (prepare.yml), so the device's node,
+# owner, mode and link are made here as udev's rule would make them, and
+# projectctl is run as the device's unit would run it. What udev itself
+# does with the rule was tested on real hosts (F6 of
+# docs/design/host-devices-plan.md).
+#   - The rule and the unit: rendered and checked (udevadm verify).
+#   - second's probe asks for /dev/ttyUSB0 at /dev/ttyRADIO in its Compose
+#     file; it starts without it (the radio is not connected), the host's
+#     mount in its place.
+#   - The radio connected: probe is recreated with it; the container's
+#     root (the account) opens it, its user 1000 does not.
+#   - Unplugged and plugged in again under a new node: an alert, then
+#     probe recreated with the new node.
+#   - Podman: a device for container user 1000, owned by the ID it maps to.
+#   - A node passed as it is (/dev/net/tun) reaches peer.
+#   - Podman: the settings the role refuses.
+# =============================================================================
+
+- name: Verify — host devices
+  hosts: all
+  become: true
+  vars:
+    cli: "{{ engine }}"
+    # The container's ID, to tell a recreated one.
+    _id: >-
+      molecule-as ct-second {{ cli }} container inspect second-probe-1
+      | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["Id"])'
+  tasks:
+    - name: Read the devices' rule and unit, and what second's services have
+      ansible.builtin.shell: |
+        echo "== rules"; cat /etc/udev/rules.d/70-project-devices.rules
+        echo "== unit"; systemctl show -p LoadState -p BindsTo 'project-device@second:radio.service'
+        printf 'uid: %s\n' "$(id -u ct-second)"
+        printf 'gps-owner: %s\n' "$(( $(awk -F: '$1 == "ct-second" { print $2 }' /etc/subuid) + 999 ))"
+        printf 'project: %s\n' "$(systemctl is-active project-second.service)"
+        printf 'probe-radio: %s\n' "$(molecule-as ct-second {{ cli }} exec second-probe-1 sh -c 'test -e /dev/ttyRADIO && echo present || echo absent')"
+        printf 'peer-tun: %s\n' "$(molecule-as ct-second {{ cli }} exec second-peer-1 sh -c 'test -c /dev/net/tun && echo present || echo absent')"
+        printf 'host-tun: %s\n' "$(test -c /dev/net/tun && echo present || echo absent)"
+        printf 'apply: %s\n' "$(/usr/local/sbin/projectctl devices-apply | grep -c '^changed$')"
+      register: dev0
+      changed_when: false
+
+    - name: Assert the rule gives the radio to second's account, and probe started without it
+      ansible.builtin.assert:
+        that:
+          - _radio | length == 1
+          - _radio[0] is search('^SUBSYSTEM=="tty", ACTION!="remove", ')
+          - _radio[0] is search('ENV\{ID_SERIAL\}=="Molecule_Test_Radio_0001"')
+          - _radio[0] is search('OWNER="' ~ _v.uid ~ '", MODE="0600"')
+          - _radio[0] is search('SYMLINK\+="projects/second/radio"')
+          - _radio[0] is search('ENV\{ID_MM_DEVICE_IGNORE\}="1", TAG\+="systemd", ENV\{SYSTEMD_WANTS\}\+="project-device@second:radio.service"$')
+          # No SELinux in the containers: no label.
+          - "'SECLABEL' not in _radio[0]"
+          - engine != 'podman' or (_gps | length == 1 and _gps[0] is search('OWNER="' ~ _v['gps-owner'] ~ '"'))
+          - "'LoadState=loaded' in dev0.stdout_lines"
+          - "'BindsTo=dev-projects-second-radio.device' in dev0.stdout_lines"
+          # The Compose file's own /dev/ttyUSB0 was replaced: it started.
+          - _v.project == 'active'
+          - _v['probe-radio'] == 'absent'
+          - _v['peer-tun'] == _v['host-tun']
+          - _v.apply == '0'
+        fail_msg: "{{ dev0.stdout }}"
+      vars:
+        _v: >-
+          {%- set out = {} -%}
+          {%- for line in dev0.stdout_lines if line is match('^[a-z0-9-]+: ') -%}
+            {%- set _ = out.update({line.split(': ', 1)[0]: line.split(': ', 1)[1]}) -%}
+          {%- endfor -%}
+          {{ out }}
+        _radio: "{{ dev0.stdout_lines | select('search', 'projects/second/radio') | list }}"
+        _gps: "{{ dev0.stdout_lines | select('search', 'projects/second/gps') | list }}"
+
+    # /dev/null's numbers: what probe writes goes nowhere.
+    - name: Connect the radio as udev would, then run what its unit runs
+      ansible.builtin.shell: |
+        set -e
+        before=$({{ _id }})
+        mknod -m 0600 /dev/ttyMOLECULE0 c 1 3
+        chown ct-second /dev/ttyMOLECULE0
+        mkdir -p /dev/projects/second
+        ln -sfn ../../ttyMOLECULE0 /dev/projects/second/radio
+        /usr/local/sbin/projectctl device-attached second radio
+        printf 'recreated: %s\n' "$([ "$before" != "$({{ _id }})" ] && echo yes || echo no)"
+        printf 'root: %s\n' "$(molecule-as ct-second {{ cli }} exec second-probe-1 sh -c 'echo x > /dev/ttyRADIO && echo opened' 2>&1 || true)"
+        printf 'user1000: %s\n' "$(molecule-as ct-second {{ cli }} exec -u 1000 second-probe-1 sh -c 'echo x > /dev/ttyRADIO && echo opened' 2>&1 || true)"
+        printf 'again: %s\n' "$(/usr/local/sbin/projectctl devices-apply | grep -c '^changed$' || true)"
+      register: dev1
+      changed_when: true
+
+    - name: Assert probe was recreated with the radio, which only its root opens
+      ansible.builtin.assert:
+        that:
+          - "'recreated: yes' in dev1.stdout_lines"
+          - "'root: opened' in dev1.stdout_lines"
+          - >-
+            dev1.stdout is search('user1000: .*(Permission denied|can.t create)')
+          # Nothing changed since: devices-apply leaves it.
+          - "'again: 0' in dev1.stdout_lines"
+        fail_msg: "{{ dev1.stdout }}"
+
+    - name: Unplug the radio, then plug it in again under a new node
+      ansible.builtin.shell: |
+        set -e
+        before=$({{ _id }})
+        rm -f /dev/projects/second/radio /dev/ttyMOLECULE0
+        /usr/local/sbin/projectctl device-detached second radio
+        mknod -m 0600 /dev/ttyMOLECULE1 c 1 3
+        chown ct-second /dev/ttyMOLECULE1
+        ln -sfn ../../ttyMOLECULE1 /dev/projects/second/radio
+        /usr/local/sbin/projectctl device-attached second radio
+        printf 'recreated: %s\n' "$([ "$before" != "$({{ _id }})" ] && echo yes || echo no)"
+        printf 'root: %s\n' "$(molecule-as ct-second {{ cli }} exec second-probe-1 sh -c 'echo x > /dev/ttyRADIO && echo opened' 2>&1 || true)"
+        tail -n 30 /var/log/project-updates.log
+      register: dev2
+      changed_when: true
+
+    - name: Assert the unplugged radio raised an alert, and probe got the new node
+      ansible.builtin.assert:
+        that:
+          - dev2.stdout is search('second. device radio disconnected')
+          - dev2.stdout is search('alert raised. second. device radio disconnected')
+          - "'recreated: yes' in dev2.stdout_lines"
+          - "'root: opened' in dev2.stdout_lines"
+        fail_msg: "{{ dev2.stdout }}"
+
+    # The rule makes the ID that container user 1000 maps to its owner.
+    - name: Connect the device for container user 1000 (Podman)
+      ansible.builtin.shell: |
+        set -e
+        mknod -m 0600 /dev/ttyMOLECULE2 c 1 3
+        chown $(( $(awk -F: '$1 == "ct-second" { print $2 }' /etc/subuid) + 999 )) /dev/ttyMOLECULE2
+        ln -sfn ../../ttyMOLECULE2 /dev/projects/second/gps
+        /usr/local/sbin/projectctl device-attached second gps
+        printf 'user1000: %s\n' "$(molecule-as ct-second {{ cli }} exec -u 1000 second-probe-1 sh -c 'echo x > /dev/gps && echo opened' 2>&1 || true)"
+        printf 'owner: %s\n' "$(molecule-as ct-second {{ cli }} exec second-probe-1 stat -c %u /dev/gps)"
+      register: dev3
+      changed_when: true
+      when: engine == 'podman'
+
+    - name: Assert container user 1000 opens its device, which it owns
+      ansible.builtin.assert:
+        that:
+          - "'user1000: opened' in dev3.stdout_lines"
+          - "'owner: 1000' in dev3.stdout_lines"
+        fail_msg: "{{ dev3.stdout }}"
+      when: engine == 'podman'
+
+- name: Verify — device settings the projects role refuses (Podman)
+  hosts: all
+  become: true
+  tasks:
+    - name: Start the list of refusals
+      ansible.builtin.set_fact:
+        _refused: []
+
+    - name: Run the projects role's checks with each refused setting
+      ansible.builtin.include_tasks: devices-refused.yml
+      loop:
+        - name: an unquoted number
+          devices: [{name: radio, service: probe, match: {ID_VENDOR_ID: 341}}]
+        - name: a wildcard
+          devices: [{name: radio, service: probe, match: {ID_SERIAL: "Molecule*"}}]
+        - name: both match and node
+          devices: [{name: radio, service: probe, match: {ID_SERIAL: "x"}, node: /dev/net/tun}]
+        - name: a path outside /dev
+          devices: [{name: radio, service: probe, path: /dev/../etc/shadow, match: {ID_SERIAL: "x"}}]
+        - name: a node under the projects' links
+          devices: [{name: radio, service: probe, node: /dev/projects/webtest/radio}]
+        - name: one device for two projects
+          devices: [{name: radio, service: probe, match: {ID_SERIAL: "x"}}]
+          webtest_devices: [{name: radio, service: web, match: {ID_SERIAL: "x"}}]
+      loop_control:
+        loop_var: case
+        label: "{{ case.name }}"
+      when: engine == 'podman'
+
+    - name: Assert each setting was refused, by the devices checks
+      ansible.builtin.assert:
+        that:
+          - _refused | length == 6
+          - >-
+            _refused | reject('search', ": (Validate each project's host devices|Refuse a device matched by two projects)$")
+            | list | length == 0
+        fail_msg: "{{ _refused }}"
+      when: engine == 'podman'

@@ -1,0 +1,197 @@
+---
+# §doc projects.devices — Host devices: one project's, and followed
+# =============================================================================
+# projects role — host devices a project's services open (projects[].devices)
+#
+# A LoRa radio on USB (an RNode), a serial adapter, a Zigbee stick: a
+# project lists the device in its entry, found by its udev properties
+# (match: {ID_SERIAL: ...}), and udev hands the device's node to the
+# project's account whenever it appears, mode 0600 (F6 of
+# docs/design/host-devices-plan.md):
+#   - Owner, not group: a rootless container keeps its account's own UID,
+#     but not its supplementary groups (dialout, say), so only the node's
+#     owner can open it from inside. The owner is the account itself for a
+#     service that runs as the container's root (user 0), or the host ID
+#     that a container user N maps to (the account's first subordinate ID
+#     + N - 1). No other account, project or admin opens it: a device's
+#     driver is kernel code, and what the radio sends is the project's.
+#   - On SELinux hosts the node is labelled container_file_t, which
+#     containers may open (vars/RedHat.yml says why that is narrower than
+#     the container_use_devices boolean).
+#   - A link, /dev/projects/<project>/<name>, points to it: projectctl
+#     mounts what it points to into the service, at the entry's path.
+#   - ModemManager is told to leave it alone (ID_MM_DEVICE_IGNORE), or it
+#     would probe a serial radio as if it were a modem.
+# A node passed as it is (node: /dev/net/tun) keeps its own owner and
+# permissions; nothing here changes it.
+#
+# A container keeps the node it was created with. Unplugged and plugged in
+# again, the device has a new node, and the running container's mount
+# points to the old one (found in testing). So each device has a unit,
+# project-device@<project>:<name>.service, which udev starts when the
+# device appears and systemd stops when it goes: started, it recreates the
+# services that use it (projectctl device-attached); stopped by the
+# device's removal, it raises an alert (device-detached). The services keep
+# running without it meanwhile.
+#
+# A device's properties are what it says about itself: anything plugged in
+# that claims the same serial number gets the same access. The match keeps
+# devices apart; it does not authenticate one (see the README).
+# =============================================================================
+
+- name: List the devices the projects use
+  ansible.builtin.set_fact:
+    _projects_devices_all: >-
+      {%- set out = [] -%}
+      {%- for p in projects_running -%}
+        {%- for d in p.devices -%}
+          {%- set _ = out.append(d | combine({'project': p.name, 'account': p.account})) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
+# Where projectctl keeps what it last gave each running project (until the
+# next boot): there if a project had devices since, which devices-apply
+# below may have to take back.
+- name: Check whether projects were given devices since the last boot
+  ansible.builtin.stat:
+    path: /run/projects-devices
+  register: _projects_device_records
+
+# udev gives a listed device to its project: every supported distribution
+# runs it, but a host in a container (an LXC guest) may have none, and
+# could not hand a device to anyone.
+- name: Check that udev is installed (projects with devices)
+  ansible.builtin.command:
+    argv: [udevadm, --version]
+  register: _projects_udevadm
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: _projects_devices_all | selectattr('node', 'equalto', '') | list | length > 0
+
+- name: Require udev for devices found by their properties
+  ansible.builtin.assert:
+    that: _projects_udevadm.rc | default(0) == 0
+    fail_msg: >-
+      {{ _projects_devices_all | selectattr('node', 'equalto', '') | map(attribute='project') | unique | join(', ') }}
+      list devices found by their properties (match), which udev hands to
+      the project, but udevadm is not installed on {{ inventory_hostname }}
+      ({{ _projects_udevadm.msg | default('') }}). Install udev (Debian,
+      Ubuntu, openSUSE: udev; Rocky, AlmaLinux: systemd-udev); a host
+      without it, such as a container, cannot pass a device to a project.
+    quiet: true
+
+- name: Read the subordinate ID ranges (a device for a container user other than root)
+  ansible.builtin.slurp:
+    src: /etc/subuid
+  register: _projects_subuid
+  when: _projects_devices_all | selectattr('user', 'gt', 0) | list | length > 0
+
+# Who owns each device on the host: the account for the container's root,
+# or the subordinate ID that the container user maps to. Ranges come from
+# projectctl subid-ensure (accounts.yml), one per account.
+- name: Work out the host owner of each device
+  ansible.builtin.set_fact:
+    _projects_udev_devices: >-
+      {%- set ranges = {} -%}
+      {%- for line in (_projects_subuid.content | default('') | b64decode).splitlines()
+            if line.split(':') | length == 3 -%}
+        {%- set _ = ranges.update({line.split(':')[0]: line.split(':')[1] | int}) -%}
+      {%- endfor -%}
+      {%- set out = [] -%}
+      {%- for d in _projects_devices_all if d.node == '' -%}
+        {%- set _ = out.append(d | combine({'owner': ansible_facts.getent_passwd[d.account][1] | int if d.user == 0
+                                                     else ranges[d.account] + d.user - 1})) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Deploy a unit that follows each device
+  ansible.builtin.template:
+    src: project-device.service.j2
+    dest: "/etc/systemd/system/project-device@{{ item.project }}:{{ item.name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ _projects_udev_devices }}"
+  loop_control:
+    label: "{{ item.project }}: {{ item.name }}"
+  register: _projects_device_units
+
+- name: Find the units of devices no longer listed
+  ansible.builtin.find:
+    paths: /etc/systemd/system
+    patterns: "project-device@*.service"
+    file_type: file
+  register: _projects_device_units_found
+
+# Stopped first: a unit file deleted under a running unit leaves systemd
+# with a unit it can no longer load. Its device is still there, so
+# device-detached raises no alert; the node goes back to root below.
+- name: Stop the units of devices no longer listed
+  ansible.builtin.systemd:
+    name: "{{ item | basename }}"
+    state: stopped
+  loop: "{{ _projects_device_units_stale }}"
+  vars:
+    _wanted: >-
+      {%- set out = [] -%}
+      {%- for d in _projects_udev_devices -%}
+        {%- set _ = out.append('/etc/systemd/system/project-device@' ~ d.project ~ ':' ~ d.name ~ '.service') -%}
+      {%- endfor -%}
+      {{ out }}
+    _projects_device_units_stale: "{{ _projects_device_units_found.files | map(attribute='path') | reject('in', _wanted) | list }}"
+  register: _projects_device_units_stopped
+
+- name: Remove the units of devices no longer listed
+  ansible.builtin.file:
+    path: "{{ item.item }}"
+    state: absent
+  loop: "{{ _projects_device_units_stopped.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item | basename }}"
+  register: _projects_device_units_removed
+
+# Before the rules: udev starts a device's unit the moment its rule sees
+# the device.
+- name: Load the device units
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: _projects_device_units is changed or _projects_device_units_removed is changed
+
+# §doc projects.device-rules — The udev rule of a device
+- name: Write the udev rules of the projects' devices
+  ansible.builtin.template:
+    src: project-devices.rules.j2
+    dest: "{{ projects_devices_rules }}"
+    owner: root
+    group: root
+    mode: "0644"
+    # Refused before it is put in place if udev cannot read it.
+    validate: udevadm verify --no-summary %s
+  when: _projects_udev_devices | length > 0
+  register: _projects_device_rules
+
+- name: Remove the udev rules when no project lists a device
+  ansible.builtin.file:
+    path: "{{ projects_devices_rules }}"
+    state: absent
+  when: _projects_udev_devices | length == 0
+  register: _projects_device_rules_removed
+
+# projectctl devices-apply (files/projectctl.py, "Devices applied"): with
+# changed rules, udev applies them to the devices they name and to those
+# the projects held before (whose nodes go back to root), then each running
+# project whose devices changed has those services recreated. Without udev
+# running (a container), only the second step.
+- name: Apply the device rules and give each running project its devices
+  ansible.builtin.command:
+    argv: >-
+      {{ [projects_helper, 'devices-apply']
+         + (['--rules-changed'] if _projects_device_rules is changed or _projects_device_rules_removed is changed else []) }}
+  register: _projects_devices_applied
+  changed_when: "'changed' in _projects_devices_applied.stdout_lines"
+  when:
+    - not ansible_check_mode
+    - _projects_devices_all | length > 0 or _projects_device_rules_removed is changed
+      or _projects_device_records.stat.isdir | default(false)

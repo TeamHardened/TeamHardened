@@ -1,0 +1,22 @@
+---
+# One device setting the projects role refuses (devices.yml): its settings
+# checks must stop at one of the devices checks. Two entries stand in for
+# the converged ones (webtest, second).
+- name: Check a refused setting
+  block:
+    - name: Run the projects role's settings checks
+      ansible.builtin.include_role:
+        name: projects
+        tasks_from: validate.yml
+      vars:
+        projects:
+          - { name: webtest, repo: "file:///srv/webtest", devices: "{{ case.webtest_devices | default([]) }}" }
+          - { name: second, repo: "file:///srv/second", devices: "{{ case.devices }}" }
+
+    - name: Note that it was accepted
+      ansible.builtin.set_fact:
+        _refused: "{{ _refused + [case.name ~ ': accepted'] }}"
+  rescue:
+    - name: Note which check refused it
+      ansible.builtin.set_fact:
+        _refused: "{{ _refused + [case.name ~ ': ' ~ ansible_failed_task.name] }}"

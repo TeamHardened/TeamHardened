@@ -136,7 +136,12 @@
   ansible.builtin.shell: |
     sed -i '/^  probe:$/a\    network_mode: host' /srv/webtest/docker-compose.yml
     sed -i '/^  app:$/a\    network_mode: "pasta:-T,18099"' /srv/webtest/docker-compose.yml
-    set -- "probe: host networking, app: a pasta option"
+    # Devices the entry does not list: privileged, a device the file asks
+    # for, a device node mounted as a file.
+    sed -i '/^  probe:$/a\    privileged: true' /srv/webtest/docker-compose.yml
+    sed -i '/^  probe:$/a\    volumes: ["/dev/fuse:/dev/fuse"]' /srv/webtest/docker-compose.yml
+    sed -i '/^  app:$/a\    devices: ["/dev/net/tun"]' /srv/webtest/docker-compose.yml
+    set -- "probe: host networking, privileged, /dev/fuse; app: a pasta option, /dev/net/tun"
     {{ _commit }}
     /usr/local/sbin/projectctl update webtest
   register: c6_out
@@ -157,6 +162,9 @@
       - "'REFUSED commit' in c6_out.stdout"
       - "'network_mode: host' in c6_out.stdout"
       - "'app: network_mode: pasta:-T,18099' in c6_out.stdout"
+      - "'probe: privileged: true' in c6_out.stdout"
+      - "'probe: mounts /dev/fuse from the host' in c6_out.stdout"
+      - "'app: passes the host device /dev/net/tun, which the projects entry does not list' in c6_out.stdout"
       - "'alert raised: Project update REFUSED' in c6_out.stdout"
       - "'updating' not in c6_out.stdout"
       - _c.state.held_commit == _c.origin

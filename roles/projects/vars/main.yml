@@ -63,6 +63,16 @@ projects_podman_host_loopback: 169.254.1.3
 # NETWORK_MODE_RE is the same): none with options.
 projects_network_mode_re: '^(bridge|none|pasta|slirp4netns|(service|container):[A-Za-z0-9_.-]+)$'
 
+# Nodes under /dev a Compose file may bind-mount: they reach no driver and
+# hold nothing (inspect.yml, "Devices only as the entry lists them";
+# projectctl.py's DEV_BINDS_ALLOWED is the same list). Any other device
+# comes from the entry's devices.
+projects_dev_binds_allowed: [/dev/null, /dev/zero, /dev/full, /dev/random, /dev/urandom]
+# Host devices (devices.yml): udev links each listed device here, as
+# <project>/<name>; projectctl mounts what the link points to.
+projects_devices_link_dir: /dev/projects
+projects_devices_rules: /etc/udev/rules.d/70-project-devices.rules
+
 # A projects entry's repo: a Git repository's URL, cloned on the host
 # (project_repos.yml).
 projects_repo_url_re: '^(https://|ssh://|git@|file:///)'

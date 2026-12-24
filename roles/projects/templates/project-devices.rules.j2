@@ -1,0 +1,40 @@
+# {{ projects_devices_rules }}
+# Managed by Ansible (projects role) — do not edit manually.
+#
+# The host devices that projects list (projects[].devices, found by their
+# udev properties): each becomes its project account's alone whenever it
+# appears. The role's tasks/devices.yml explains the whole path.
+#
+# Numbered 70: after the distribution's rules that read a device's
+# properties (60-serial.rules sets ID_SERIAL, ID_PATH and the
+# /dev/serial/by-id links) and give a serial port its group (50-udev-default,
+# dialout), so this rule's owner and mode are the last word.
+#
+# On each line:
+#   SUBSYSTEM, ENV{...}  the device: its kind (tty for a serial port) and
+#                        the entry's properties, each matched exactly. See a
+#                        device's with `udevadm info /dev/ttyACM0`.
+#   OWNER, MODE="0600"   only the owner opens it: the project's account (a
+#                        service that runs as the container's root), or the
+#                        host ID its container user maps to. A rootless
+#                        container keeps its account's own ID but not its
+#                        groups, so group access would reach no container,
+#                        and would let every other dialout member in.
+{% if projects_device_seclabel and ansible_facts.selinux.status | default('disabled') == 'enabled' %}
+#   SECLABEL{selinux}    the label containers may open (container_file_t);
+#                        a serial port's own, tty_device_t, is refused them.
+{% endif %}
+#   SYMLINK              {{ projects_devices_link_dir }}/<project>/<name>, which projectctl mounts
+#                        into the service: the kernel's name (ttyACM0) can
+#                        change each time the device is plugged in.
+#   ID_MM_DEVICE_IGNORE  ModemManager leaves it alone: it would otherwise
+#                        probe a serial radio as a modem, sending it AT
+#                        commands it does not understand.
+#   TAG, SYSTEMD_WANTS   systemd follows the device: its unit,
+#                        project-device@<project>:<name>.service, starts
+#                        when it appears and stops when it goes.
+{% for d in _projects_udev_devices | sort(attribute='project') %}
+
+# Project {{ d.project }}, device {{ d.name }}: service {{ d.service }}, at {{ d.path }} in the container{{ (', as container user ' ~ d.user) if d.user > 0 else '' }}.
+SUBSYSTEM=="{{ d.subsystem }}", ACTION!="remove", {% for k, v in d.match | dictsort %}{{ 'ENV{' ~ k ~ '}' }}=="{{ v }}", {% endfor %}OWNER="{{ d.owner }}", MODE="0600", {% if projects_device_seclabel and ansible_facts.selinux.status | default('disabled') == 'enabled' %}SECLABEL{selinux}="{{ projects_device_seclabel }}", {% endif %}SYMLINK+="{{ (projects_devices_link_dir | regex_replace('^/dev/', '')) ~ '/' ~ d.project ~ '/' ~ d.name }}", ENV{ID_MM_DEVICE_IGNORE}="1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="project-device@{{ d.project }}:{{ d.name }}.service"
+{% endfor %}

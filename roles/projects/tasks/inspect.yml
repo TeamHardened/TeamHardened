@@ -66,7 +66,17 @@
       {%- for r in _projects_compose_models.results -%}
         {%- set m = r.stdout | from_json -%}
         {%- set ns = namespace(build=false, low=[], host=[], sock=[], published=[], loopback=[],
-                               services=[], netopts=[], wp='') -%}
+                               services=[], netopts=[], wp='', privileged=[], dev_binds=[],
+                               dev_unlisted=[]) -%}
+        {#- The entry's devices, with their defaults (validate.yml checked them). -#}
+        {%- set devices = [] -%}
+        {%- for d in r.item.devices | default([]) -%}
+          {%- set _ = devices.append({'name': d.name, 'service': d.service,
+                                      'path': d.path | default(d.node if d.node is defined else '/dev/' ~ d.name),
+                                      'node': d.node | default(''), 'match': d.match | default({}),
+                                      'subsystem': d.subsystem | default('tty') if d.match is defined else '',
+                                      'user': d.user | default(0) | int}) -%}
+        {%- endfor -%}
         {#- BunkerWeb's own services (its documentation's examples include
             them) are ignored on this host, which runs its own WAF (the
             internal project bunkerweb, which runs those images): never
@@ -81,9 +91,25 @@
                    and not (s.network_mode | string) is match(projects_network_mode_re) -%}
             {%- set ns.netopts = ns.netopts + [svc ~ ': ' ~ s.network_mode] -%}
           {%- endif -%}
+          {%- if s.privileged | default(false) | bool -%}{%- set ns.privileged = ns.privileged + [svc] -%}{%- endif -%}
+          {#- A Compose device ({source, target}, or "source:target" from an
+              older Compose) at a path the entry gives this service is
+              replaced by the host's (projectctl's override); any other is
+              refused. -#}
+          {%- for dv in s.devices | default([]) -%}
+            {%- set target = (dv.target | default(dv.source | default(''))) if dv is mapping
+                             else (dv | string).split(':')[1 if ':' in (dv | string) else 0] -%}
+            {%- if target not in (devices | selectattr('service', 'equalto', svc) | map(attribute='path')) -%}
+              {%- set ns.dev_unlisted = ns.dev_unlisted + [svc ~ ': ' ~ ((dv.source | default('')) if dv is mapping else (dv | string))] -%}
+            {%- endif -%}
+          {%- endfor -%}
           {%- for v in s.volumes | default([]) -%}
             {%- if (v.source | default('')) is search('(docker|podman)\.sock$') -%}
               {%- set ns.sock = ns.sock + [svc] -%}
+            {%- endif -%}
+            {%- if v.type | default('') == 'bind' and (v.source | default('') | string) is match('/dev(/|$)')
+                   and (v.source | string) not in projects_dev_binds_allowed -%}
+              {%- set ns.dev_binds = ns.dev_binds + [svc ~ ': ' ~ v.source] -%}
             {%- endif -%}
             {#- The WordPress sample's installer (samples.yml), in it or in a fork. -#}
             {%- if v.target | default('') == projects_wordpress_installer -%}
@@ -131,6 +157,10 @@
           'host_network': ns.host,
           'socket_mounts': ns.sock,
           'network_mode_options': ns.netopts,
+          'privileged': ns.privileged,
+          'dev_binds': ns.dev_binds,
+          'devices_unlisted': ns.dev_unlisted,
+          'devices': devices,
           'published': ns.published,
           'loopback_published': ns.loopback,
           'waf': r.item.waf | default({}),
@@ -258,6 +288,66 @@
       ({{ item.socket_mounts | join(', ') }}). Giving a container its
       account's engine socket would let it start containers with any
       setting, and no root socket exists on this host. Remove the mount.
+    quiet: true
+  loop: "{{ projects_running }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# §doc projects.no-privileged — No privileged containers
+# A rootless container is never root on the host, but privileged: true
+# still hands it every device its account can open (/dev/kvm, /dev/fuse,
+# /dev/net/tun: the kernel's code behind each is attack surface), and turns
+# off its seccomp filter and its SELinux or AppArmor confinement. No project
+# needs that: a device is listed in the entry (devices), a capability in
+# the service's cap_add.
+- name: Refuse privileged containers
+  ansible.builtin.assert:
+    that: item.privileged | length == 0
+    fail_msg: >-
+      Project '{{ item.name }}' runs {{ item.privileged | join(', ') }} with
+      privileged: true, which would give its containers every device the
+      account can open and turn off their seccomp filter and SELinux or
+      AppArmor confinement. Remove it: list a device the service needs in
+      the projects entry's devices, and a capability in its cap_add.
+    quiet: true
+  loop: "{{ projects_running }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# §doc projects.devices-model — Devices only as the entry lists them
+# A project's services get the host devices its entry lists (devices), and
+# no other: the kernel driver behind each device is code a container could
+# attack, and a listed device is its project's alone. A Compose devices:
+# entry at a path the entry gives that service is replaced by the host's
+# own (projectctl's override); any other is refused, and so is a bind
+# mount of anything under /dev but the harmless nodes (/dev/null,
+# /dev/zero, /dev/full, /dev/random, /dev/urandom), which would pass a
+# device around the list.
+- name: Require each device's service in the Compose files
+  ansible.builtin.assert:
+    that: item.1.service in item.0.services
+    fail_msg: >-
+      projects entry '{{ item.0.name }}': device '{{ item.1.name }}' is for
+      service '{{ item.1.service }}', which its Compose files do not have
+      ({{ item.0.services | join(', ') }}).
+    quiet: true
+  loop: "{{ projects_running | subelements('devices') }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1.name }}"
+
+- name: Refuse devices the projects entry does not list
+  ansible.builtin.assert:
+    that:
+      - item.devices_unlisted | length == 0
+      - item.dev_binds | length == 0
+    fail_msg: >-
+      Project '{{ item.name }}' passes host devices its entry does not list:
+      {{ (item.devices_unlisted + item.dev_binds) | join('; ') }}. A
+      project's services get only the devices listed in its projects entry
+      (devices: [{name, service, path, match: {ID_SERIAL: ...}} or {name,
+      service, path, node: /dev/net/tun}]); a Compose devices: entry is
+      accepted at a path the entry lists for that service. See
+      roles/projects/README.md#host-devices .
     quiet: true
   loop: "{{ projects_running }}"
   loop_control:

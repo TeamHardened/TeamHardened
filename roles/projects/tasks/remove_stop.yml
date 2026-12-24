@@ -16,13 +16,17 @@
     patterns: "project-*.service"
   register: _projects_units
 
+# A project's name has no "@" (validate.yml), so a unit file with one is a
+# template or an instance of the role's own (project-notify@.service, and
+# project-device@<project>:<device>.service, which tasks/devices.yml keeps),
+# never a project's unit.
 - name: Select the stale project units
   ansible.builtin.set_fact:
     _projects_stale_units: >-
       {{ _projects_units.files | map(attribute='path') | map('basename')
          | reject('in', ((projects_running | map(attribute='name') | list) + (projects_check_uncloned | default([])))
                         | map('regex_replace', '^(.*)$', 'project-\1.service') | list)
-         | reject('equalto', 'project-notify@.service')
+         | reject('search', '@')
          | list }}
 
 - name: Stop and disable removed projects

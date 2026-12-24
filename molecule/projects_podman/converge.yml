@@ -170,6 +170,21 @@
         # Mounted into probe, whose Compose file does not name it.
         - { name: added, var: molecule_second_added, services: [probe] }
       keep_data_on_removal: true
+      # Host devices: a radio for probe, found by its properties (no udev
+      # runs in the test containers: verify.yml makes its node and link as
+      # udev would), one for probe's user 1000, and a node passed as it
+      # is. The Compose file asks for the radio itself (devices:), which
+      # the host's mount replaces.
+      devices:
+        - name: radio
+          service: probe
+          path: /dev/ttyRADIO
+          match: { ID_SERIAL: "Molecule_Test_Radio_0001", ID_USB_INTERFACE_NUM: "00" }
+        - name: gps
+          service: probe
+          match: { ID_SERIAL: "Molecule_Test_GPS_0002" }
+          user: 1000
+        - { name: tun, service: peer, node: /dev/net/tun }
       # Reaches webtest's second loopback port (F2), as webtest:20003, and
       # linked on Rocky: over the hosts' addresses from Debian (F6), on
       # loopback on Rocky itself (loopback first).

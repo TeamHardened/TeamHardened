@@ -1,0 +1,8 @@
+---
+# projects role — openSUSE Leap (tasks/main.yml reads the
+# file of the host's family; docs/distributions.md#which-files-belong-to-a-distribution).
+
+# Host devices (tasks/devices.yml): the SELinux label udev gives a listed
+# device's node, as on Rocky (vars/RedHat.yml says why). Leap 16 uses the
+# same container-selinux policy; not yet tested there with a device.
+projects_device_seclabel: "system_u:object_r:container_file_t:s0"

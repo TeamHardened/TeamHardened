@@ -167,6 +167,17 @@ projects: []
 #   admin_ports: [3000]                # 127.0.0.1 ports its admins reach through an SSH tunnel:
 #                                      # only superusers and its project-admins get through
 #                                      # (roles/projects/README.md, "Admin ports through an SSH tunnel").
+#   devices:                           # host devices its services open (a USB radio):
+#     - name: rnode                    # the project's account owns it whenever it is
+#       service: radio                 # plugged in, and the service gets it at path
+#       path: /dev/ttyRNODE            # (default /dev/<name>); found by its udev
+#       match:                         # properties, matched exactly (`udevadm info
+#         ID_SERIAL: "RAK_Wireless_RAK4631_0123456789ABCDEF"   # /dev/ttyACM0`), quoted
+#       # subsystem: tty               # default tty (a serial port)
+#       # user: 0                      # the container user that opens it; default 0
+#     - { name: tun, service: vpn, node: /dev/net/tun }   # or a node passed as it is,
+#                                      # at its own path unless path says otherwise
+#                                      # (roles/projects/README.md, "Host devices")
 #   exposed_to_attackers: false       # true for a honeypot: warned when it shares a host
 #   crowdsec: cowrie                   # a honeypot's events feed CrowdSec bans
 #   log_alerts: {mode: immediate, source_field: src_host}   # alerts from its JSON events

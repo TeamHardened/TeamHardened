@@ -1,0 +1,7 @@
+---
+# projects role — Debian and Ubuntu (tasks/main.yml reads the
+# file of the host's family; docs/distributions.md#which-files-belong-to-a-distribution).
+
+# Host devices (tasks/devices.yml): AppArmor confines containers by
+# profile, not by a label on the device node, so the node needs none.
+projects_device_seclabel: ""

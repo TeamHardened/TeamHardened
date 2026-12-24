@@ -21,6 +21,9 @@
 # container starts.
 # =============================================================================
 
+- name: Read this distribution's settings for projects
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
+
 - name: Validate the projects configuration
   ansible.builtin.include_tasks: validate.yml
 
@@ -46,6 +49,11 @@
 
 - name: Create the project, builder and pull accounts
   ansible.builtin.include_tasks: accounts.yml
+
+# After the accounts and their ID ranges exist (a device belongs to one of
+# them) and projects.json lists the devices, before the projects start.
+- name: Give projects the host devices their entries list
+  ansible.builtin.include_tasks: devices.yml
 
 # After the checkouts and the secrets exist, before anything starts.
 - name: Label the files project containers read (SELinux)

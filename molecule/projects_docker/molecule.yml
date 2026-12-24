@@ -13,11 +13,15 @@
 # image hand-off is ID-checked, public 80 reaches the project only through
 # the WAF, with the client's real address, the WAF's account reaches nothing
 # on loopback but its upstream, and a project-admin drives exactly
-# their own project's daemon. side_effect.yml then runs a failing update
-# (rollback + hold), good ones (cleanup) and the removal of a project.
+# their own project's daemon; a host device reaches its service, as the
+# project's account's alone, and comes back after it was unplugged
+# (../projects_podman/devices.yml). side_effect.yml then runs a failing
+# update (rollback + hold), good ones (cleanup) and the removal of a project.
 #
 # Test-only adjustments (prepare.yml), none needed on a real host: / made a
-# shared mount; Rocky's newuidmap/newgidmap file capabilities restored;
+# shared mount; udev installed with its daemon masked (it would see the
+# workstation's own devices), its rule's effect made by verify; Rocky's
+# newuidmap/newgidmap file capabilities restored;
 # /var/lib/project-accounts an anonymous volume (the daemons' overlay stores
 # cannot stack on the outer container's overlayfs); Docker Hub through
 # mirror.gcr.io (projects_docker_registry_mirrors).

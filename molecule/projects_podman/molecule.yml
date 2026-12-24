@@ -12,8 +12,11 @@
 # hand-off is ID-checked, public 80 reaches the project only through the WAF
 # (which keeps the client address and blocks attacks), the project's
 # upstream port refuses every other account, the UFW hooks survive
-# reloads, and a project-admin can drive
-# exactly their own project's Podman. side_effect.yml then runs a failing
+# reloads, a project-admin can drive
+# exactly their own project's Podman, and a host device reaches its service,
+# as the project's account's alone, and comes back after it was unplugged
+# (devices.yml, which also tries the device settings the role refuses).
+# side_effect.yml then runs a failing
 # update (rollback + hold), three good ones (cleanup of old images) and the
 # removal of a project. The two hosts act as each other's "internet".
 #
@@ -21,6 +24,9 @@
 # real host:
 #   * / is made a shared mount (rootless Podman expects it; systemd does
 #     this at boot on a real host)
+#   * udev is installed with its daemon masked: in a privileged container
+#     it would see the workstation's own devices. devices.yml makes what
+#     its rule would (a device node and its link)
 #   * Rocky: newuidmap/newgidmap get their file capabilities back — rpm
 #     cannot set them inside a container image build
 #   * /var/lib/project-accounts is an anonymous volume: the accounts'
