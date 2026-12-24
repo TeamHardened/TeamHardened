@@ -156,7 +156,15 @@ ssh -L 7000:localhost:7000 admin@your-server.example.com   # then open http://lo
 
 ## On your runtime
 
-On every runtime the WAF is the only way in to a protected site: public 80/443 reach BunkerWeb and nothing else, client addresses reach it unchanged (so bans and rate limits hit the real visitor), its processes run as an unprivileged user (UID 101) with every capability dropped, no WAF container holds a container-engine socket, and its outbound traffic is limited to DNS and tcp/443 (Let's Encrypt, rule and blocklist updates, CrowdSec), plus the database server with `external`. How each runtime achieves that differs:
+On every runtime:
+
+- the WAF is the only way in to a protected site: public 80/443 reach BunkerWeb and nothing else;
+- client addresses reach it unchanged, so bans and rate limits hit the real visitor;
+- its processes run as an unprivileged user (UID 101) with every capability dropped;
+- no WAF container holds a container-engine socket;
+- its outbound traffic is limited to DNS and tcp/443 (Let's Encrypt, rule and blocklist updates, CrowdSec), plus the database server with `external`.
+
+How each runtime achieves that differs:
 
 <details>
 <summary><strong>Compose hosts</strong> (Podman or Docker, rootless) — its own account and network namespace</summary>

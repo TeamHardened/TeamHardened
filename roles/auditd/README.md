@@ -218,7 +218,13 @@ The rules for the container runtime follow `container_platform`:
 <details>
 <summary><strong>Compose hosts</strong> (Podman or Docker, rootless) — project files, ID ranges, the engine's configuration, and the engine run by people</summary>
 
-Rootless projects have no root daemon and no socket that grants root. What could break a project's isolation, or run code as root, is recorded instead ([the rules](templates/audit.rules.j2#L547 "§doc auditd.rules-projects")): changes to the project definitions and the WAF's files (`/etc/projects`), to the root-run `projectctl` helpers, to the subordinate ID ranges that keep projects apart (`/etc/subuid`, `/etc/subgid`) and to the records of verified images; to the engine's own configuration (Podman's `/etc/containers`, or the launchers of Docker's rootless daemons); and every `podman` or `docker` command run by a person, including project-admins through `sudo -u ct-<project>`. Runs started by systemd (updates, health checks) are not recorded, so the log stays readable.
+Rootless projects have no root daemon and no socket that grants root. What could break a project's isolation, or run code as root, is recorded instead ([the rules](templates/audit.rules.j2#L547 "§doc auditd.rules-projects")):
+
+- changes to the project definitions and the WAF's files (`/etc/projects`), to the root-run `projectctl` helpers, to the subordinate ID ranges that keep projects apart (`/etc/subuid`, `/etc/subgid`) and to the records of verified images;
+- changes to the engine's own configuration (Podman's `/etc/containers`, or the launchers of Docker's rootless daemons);
+- every `podman` or `docker` command run by a person, including project-admins through `sudo -u ct-<project>`.
+
+Runs started by systemd (updates, health checks) are not recorded, so the log stays readable.
 
 </details>
 

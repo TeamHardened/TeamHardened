@@ -265,7 +265,13 @@ The order keeps a first run safe. Bootstrap puts admin accounts, key + TOTP SSH 
 >
 > One `projects` list serves all three, with the same `name`, `project_admins`, `waf:`, `public_ports` and `peer_ports` everywhere, so a project moves between runtimes by gaining a section, not by being rewritten: on Podman and Docker hosts it is also the same account, directory (`projects_dir`), service (`project-<name>`), groups and log command (`project-logs`). A root Docker daemon runs only on Kubernetes nodes, `container_platform: docker_root` hosts (Docker CE only, for containers you manage yourself) and the monitoring server. A host's engine cannot change under its projects, since each engine keeps its own volumes ([Changing a host's engine](roles/projects/README.md#changing-a-hosts-engine)).
 >
-> The hardening roles (base, users, SSH, firewall policy, IDS, scanning, logging) run identically on all three. The roles that touch containers adapt to the runtime, and each explains how in its **On your runtime** section: for example, [auditd](roles/auditd/README.md#on-your-runtime) records changes to the project accounts and configuration, every use of a root Docker socket, or containerd and the cluster PKI; [sbom_scan](roles/sbom_scan/README.md#on-your-runtime) scans each project's images through its own account, each container on a root Docker daemon, or every pod from a control-plane node; and [BunkerWeb](roles/bunkerweb/README.md#on-your-runtime) runs as its own account, on the host's network, or in the cluster. What else changes with scale is the infrastructure that connects the hosts:
+> The hardening roles (base, users, SSH, firewall policy, IDS, scanning, logging) run identically on all three. The roles that touch containers adapt to the runtime, and each explains how in its **On your runtime** section. For example:
+>
+> - [auditd](roles/auditd/README.md#on-your-runtime) records changes to the project accounts and configuration, every use of a root Docker socket, or containerd and the cluster PKI;
+> - [sbom_scan](roles/sbom_scan/README.md#on-your-runtime) scans each project's images through its own account, each container on a root Docker daemon, or every pod from a control-plane node;
+> - [BunkerWeb](roles/bunkerweb/README.md#on-your-runtime) runs as its own account, on the host's network, or in the cluster.
+>
+> What else changes with scale is the infrastructure that connects the hosts:
 >
 > **Single host (the default).** One entry in `hosts.yml` . The firewall opens only SSH; no VPN, cross-host rules, or external management services are required.
 >

@@ -25,7 +25,13 @@ The kernel settings fall into three groups. Local exploits are made harder to ai
 
 ![What the kernel settings change](diagrams/kernel.svg)
 
-The Linux kernel has hundreds of switches (*sysctls*) whose defaults favour compatibility over safety. This role turns nearly forty of them towards safety, in three groups. **Local exploits** become harder to aim: an attacker who can already run a program cannot easily learn where the kernel's code and data are in memory, inspect other processes, load programs into the kernel, or use the kernel features that make races easy to win (userfaultfd) or that most filters and audit rules do not see (io_uring, off for every process); and one who became root cannot swap in a kernel of their own (kexec). **Network tricks** are refused: forged source addresses, redirections from other machines and floods of half-open connections. **Leaks and misuse** are blocked: a crashing program cannot write its memory (possibly holding keys and passwords) to disk. Each can be changed on its own, by the kernel's own name, in `sysctl` (`kernel.sysrq: 176`); every run warns about each one a deployment turns down.
+The Linux kernel has hundreds of switches (*sysctls*) whose defaults favour compatibility over safety. This role turns nearly forty of them towards safety, in three groups:
+
+- **Local exploits** become harder to aim. An attacker who can already run a program cannot easily learn where the kernel's code and data are in memory, inspect other processes, load programs into the kernel, or use the kernel features that make races easy to win (userfaultfd) or that most filters and audit rules do not see (io_uring, off for every process); and one who became root cannot swap in a kernel of their own (kexec).
+- **Network tricks** are refused: forged source addresses, redirections from other machines and floods of half-open connections.
+- **Leaks and misuse** are blocked: a crashing program cannot write its memory (possibly holding keys and passwords) to disk.
+
+Each can be changed on its own, by the kernel's own name, in `sysctl` (`kernel.sysrq: 176`); every run warns about each one a deployment turns down.
 
 ### SELinux or AppArmor, always enforcing
 

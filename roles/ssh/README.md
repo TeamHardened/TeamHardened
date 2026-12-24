@@ -279,7 +279,11 @@ The measures are applied in the order listed. Expand each to read what it does a
 
 > **Every run makes sure sshd runs the settings written for it, and checks what it actually offers.**
 >
-> sshd reads its configuration, its PAM stack and its host keys only when it starts or reloads. A file on disk proves nothing about the daemon: a run that wrote the hardened `sshd_config` and then failed in a later role, before its handlers ran, used to leave sshd on the installer's settings (password logins, no TOTP), and the next run, finding the file already as written, changed nothing and reported success. Now the role applies its changes before it ends, so a later failure cannot hold them back; at the start of each run it restarts sshd when any of those files is newer than the last time sshd applied them, which also mends a host a run left in that state; and at the end it asks sshd, from the host itself, which login methods it offers before a key is accepted. The answer must be `publickey` alone, or the run stops and says how to restart sshd safely.
+> sshd reads its configuration, its PAM stack and its host keys only when it starts or reloads. A file on disk proves nothing about the daemon: a run that wrote the hardened `sshd_config` and then failed in a later role, before its handlers ran, used to leave sshd on the installer's settings (password logins, no TOTP), and the next run, finding the file already as written, changed nothing and reported success. Now the role:
+>
+> - applies its changes before it ends, so a later failure cannot hold them back;
+> - at the start of each run, restarts sshd when any of those files is newer than the last time sshd applied them, which also mends a host a run left in that state;
+> - at the end, asks sshd, from the host itself, which login methods it offers before a key is accepted. The answer must be `publickey` alone, or the run stops and says how to restart sshd safely.
 >
 > **Configurable:** nothing; it follows the settings above. **In the code:** [the check before anything is written](tasks/main.yml#L195 "§doc ssh.applied-check"), [applied and checked before the role ends](tasks/main.yml#L798 "§doc ssh.apply-now").
 
@@ -444,7 +448,15 @@ The server side is sshd's built-in `internal-sftp`, which logs every file it ope
 
 ### The SSH client on the server
 
-Connections that leave the server (a git pull of a project's repository, a backup over SFTP, an admin hopping to another host) use the `ssh` client, which the distribution ships with broad defaults. The role [gives it the server's own rules](templates/ssh_client_config.j2#L2 "§doc ssh.client"): the same restricted algorithms as sshd, so nobody in the network path can talk a connection down to a weak one; hosts remembered as hashes in `known_hosts`, so a stolen account's file is not a list of where else to try its keys; the agent never forwarded, so the far side cannot use it to log in elsewhere as you; no password sent, as logins from here go by key (git pulls and backups use keys, or HTTPS tokens), and a password would go to whatever answers at that address; and a question before trusting a host seen for the first time. Keyboard-interactive stays on: that is how a server such as this one asks for its TOTP code. The file sorts before the distribution's own, so it wins over their defaults and Rocky's system-wide crypto policy, and every run checks with `ssh -G` that the client uses it.
+Connections that leave the server (a git pull of a project's repository, a backup over SFTP, an admin hopping to another host) use the `ssh` client, which the distribution ships with broad defaults. The role [gives it the server's own rules](templates/ssh_client_config.j2#L2 "§doc ssh.client"):
+
+- the same restricted algorithms as sshd, so nobody in the network path can talk a connection down to a weak one;
+- hosts remembered as hashes in `known_hosts`, so a stolen account's file is not a list of where else to try its keys;
+- the agent never forwarded, so the far side cannot use it to log in elsewhere as you;
+- no password sent: logins from here go by key (git pulls and backups use keys, or HTTPS tokens), and a password would go to whatever answers at that address;
+- a question before trusting a host seen for the first time.
+
+Keyboard-interactive stays on: that is how a server such as this one asks for its TOTP code. The file sorts before the distribution's own, so it wins over their defaults and Rocky's system-wide crypto policy, and every run checks with `ssh -G` that the client uses it.
 
 A destination with a very old SSH server may offer none of these algorithms and refuse with "no matching key exchange method". Add what it needs for that host alone, in the connecting account's `~/.ssh/config`, which is read first:
 
