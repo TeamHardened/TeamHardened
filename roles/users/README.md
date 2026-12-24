@@ -417,5 +417,6 @@ This role is tagged `bootstrap` and runs second, after `base` and before `ssh`: 
 
 - [sudo documentation 🡽](https://www.sudo.ws/docs/man/sudoers.man/): the rules and `log_input`/`log_output`; `sudoreplay` plays a recorded session back.
 - [sudo-rs 🡽](https://github.com/trifectatechfoundation/sudo-rs): sudo rewritten in Rust; its README lists what it does not support.
+- [Sharing the work](../../docs/running-a-server.md#sharing-the-work): superusers, project-admins and developers, side by side.
 - [The ssh role](../ssh/README.md): how these accounts log in.
 - [The auditd role](../auditd/README.md): how root actions are attributed to the admin who logged in.

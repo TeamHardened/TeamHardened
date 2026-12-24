@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" width="800" role="img" aria-labelledby="title desc">
+  <title id="title">A server's routine</title>
+  <desc id="desc">A server's routine, by how often each task comes. On each alert: read its summary; most say what to do, such as reboot, restart a service or look at a login. Every week: read the digests of logins, bans and scans, and make a dry run, whose diff shows anything that drifted. Every month: pull the playbook, read the changelog since your last run, make a dry run and then the run, and check who has access. Every three months: restore a backup to prove it works, replace the secrets that are due, and check that your recovery codes still work. Every year: renew the domain, check each distribution's end of life, and read your profile again: are its threats still yours?</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="419" rx="12"/>
+  <!-- On each alert -->
+  <rect class="neutral" x="24" y="24" width="168" height="64" rx="8"/>
+  <text class="ink title" x="40" y="62">On each alert</text>
+  <rect class="alert" x="216" y="24" width="560" height="64" rx="8"/>
+  <text class="ink" x="232" y="51">read its summary: most say what to do,</text>
+  <text class="ink" x="232" y="71">such as reboot, restart, or look at a login</text>
+  <!-- Every week -->
+  <rect class="neutral" x="24" y="104" width="168" height="64" rx="8"/>
+  <text class="ink title" x="40" y="142">Every week</text>
+  <rect class="control" x="216" y="104" width="560" height="64" rx="8"/>
+  <text class="ink" x="232" y="131">read the digests: logins, bans, scans;</text>
+  <text class="ink" x="232" y="151">a dry run (--check --diff) shows any drift</text>
+  <!-- Every month -->
+  <rect class="neutral" x="24" y="184" width="168" height="64" rx="8"/>
+  <text class="ink title" x="40" y="222">Every month</text>
+  <rect class="control" x="216" y="184" width="560" height="64" rx="8"/>
+  <text class="ink" x="232" y="211">pull the playbook, read the changelog, dry run,</text>
+  <text class="ink" x="232" y="231">then run; check who has access</text>
+  <!-- Every 3 months -->
+  <rect class="neutral" x="24" y="264" width="168" height="64" rx="8"/>
+  <text class="ink title" x="40" y="302">Every 3 months</text>
+  <rect class="protected" x="216" y="264" width="560" height="64" rx="8"/>
+  <text class="ink" x="232" y="291">restore a backup to prove it works; replace</text>
+  <text class="ink" x="232" y="311">secrets that are due; test recovery codes</text>
+  <!-- Every year -->
+  <rect class="neutral" x="24" y="344" width="168" height="64" rx="8"/>
+  <text class="ink title" x="40" y="382">Every year</text>
+  <rect class="neutral" x="216" y="344" width="560" height="64" rx="8"/>
+  <text class="ink" x="232" y="371">renew the domain; check each distribution's</text>
+  <text class="ink" x="232" y="391">end of life; are the profile's threats still yours?</text>
+</svg>

@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 288" width="800" role="img" aria-labelledby="title desc">
+  <title id="title">Setting up a server, step by step</title>
+  <desc id="desc">Setting up a server takes six steps, in order. One: accounts, each with two-factor login: the hosting provider, the domain registrar and the mail relay that sends alerts. Two: your workstation, with an SSH key, Ansible, a password manager and an authenticator app. Three: the first run, as the provider's account, which asks for what it needs and creates your deployment directory. Four: each admin's first login, which sets up their one-time code and, for superusers, a sudo password. Five: proof that it works: a test alert reaches you, and a file comes back from a backup. Six: from then on, the routine: runs as your own account, after pulling a new version and reading the changelog.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="287" rx="12"/>
+  <!-- Row 1: before and during the first run -->
+  <rect class="neutral" x="24" y="24" width="240" height="88" rx="8"/>
+  <text class="ink title" x="40" y="50">1. Accounts</text>
+  <text class="muted small" x="40" y="70">provider, registrar, mail relay,</text>
+  <text class="muted small" x="40" y="86">each with two-factor login</text>
+  <rect class="neutral" x="280" y="24" width="240" height="88" rx="8"/>
+  <text class="ink title" x="296" y="50">2. Your workstation</text>
+  <text class="muted small" x="296" y="70">an SSH key, Ansible, a password</text>
+  <text class="muted small" x="296" y="86">manager, an authenticator app</text>
+  <rect class="control" x="536" y="24" width="240" height="88" rx="8"/>
+  <text class="t-control title" x="552" y="50">3. The first run</text>
+  <text class="muted small" x="552" y="70">as the provider's account; it</text>
+  <text class="muted small" x="552" y="86">asks, then writes your settings</text>
+  <path class="line" d="M264 68H276" marker-end="url(#arrow)"/>
+  <path class="line" d="M520 68H532" marker-end="url(#arrow)"/>
+  <!-- Row 2: after the first run -->
+  <rect class="control" x="24" y="176" width="240" height="88" rx="8"/>
+  <text class="t-control title" x="40" y="202">4. First login</text>
+  <text class="muted small" x="40" y="222">each admin: one-time codes,</text>
+  <text class="muted small" x="40" y="238">and a sudo password (superusers)</text>
+  <rect class="alert" x="280" y="176" width="240" height="88" rx="8"/>
+  <text class="t-alert title" x="296" y="202">5. Prove it works</text>
+  <text class="muted small" x="296" y="222">a test alert reaches you;</text>
+  <text class="muted small" x="296" y="238">a file comes back from backup</text>
+  <rect class="protected" x="536" y="176" width="240" height="88" rx="8"/>
+  <text class="t-protected title" x="552" y="202">6. The routine</text>
+  <text class="muted small" x="552" y="222">runs as yourself; read the</text>
+  <text class="muted small" x="552" y="238">changelog before each update</text>
+  <path class="line" d="M656 112V144H144V172" marker-end="url(#arrow)"/>
+  <path class="line" d="M264 220H276" marker-end="url(#arrow)"/>
+  <path class="line" d="M520 220H532" marker-end="url(#arrow)"/>
+</svg>

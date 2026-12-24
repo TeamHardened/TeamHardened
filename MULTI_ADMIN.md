@@ -1,6 +1,6 @@
 # Collaborative administration guide
 
-This guide covers how a team of two to six administrators can use this repository together to manage shared hosts. It focuses on the workflows that only matter when more than one person has access: how to coordinate changes, how to share secrets safely, how to add and remove people, and how to avoid stepping on each other during deployments.
+This guide covers how a team of two to six administrators can use this repository together to manage shared hosts. It focuses on the workflows that only matter when more than one person has access: how to coordinate changes, how to share secrets safely, how to add and remove people, and how to avoid stepping on each other during deployments. For the overview (superusers, project-admins and developers, and what each may do), start with [Sharing the work](docs/running-a-server.md#sharing-the-work).
 
 ---
 

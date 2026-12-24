@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 480" width="800" role="img" aria-labelledby="title desc">
+  <title id="title">Who does what on a server</title>
+  <desc id="desc">Three kinds of people change a server, each by their own path. A superuser, with full sudo behind their own password, proposes a change to the deployment repository (settings.yml) as a pull request, which a second superuser reviews; once merged, ansible-playbook, run as that superuser, applies it to the whole host, every root command recorded under their name. A project-admin, named in a project's project_admins, logs in with their key and one-time code and reaches their own projects only, through scoped sudo commands: logs, restart, the .env file, updating now, the WAF's log and unbans. A developer needs no account on the host: they push to the project's repository, and the host fetches each new commit, checks it, backs the project up, applies it, and rolls it back if its health check fails. Every alert goes to the security list, and a project's own alerts to its project-admins too.</desc>
+  <style>
+    /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
+    .panel { fill: #f8fafc; stroke: #d0d7de; }
+    .ink { fill: #1f2933; }
+    .muted { fill: #52606d; }
+    .untrusted { fill: #fdecea; stroke: #b42318; stroke-width: 1.5; }
+    .control { fill: #e6f1f6; stroke: #1f6a86; stroke-width: 1.5; }
+    .protected { fill: #e3f1e8; stroke: #2c7a4b; stroke-width: 1.5; }
+    .detection { fill: #efeaf8; stroke: #66509c; stroke-width: 1.5; }
+    .alert { fill: #fbefe2; stroke: #a8530b; stroke-width: 1.5; }
+    .neutral { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+    .layer1 { fill: #edf2f6; stroke: #9fb3c3; }
+    .layer2 { fill: #e2eaf1; stroke: #9fb3c3; }
+    .layer3 { fill: #d7e2ec; stroke: #9fb3c3; }
+    .layer4 { fill: #ccdbe7; stroke: #9fb3c3; }
+    .t-untrusted { fill: #b42318; }
+    .t-control { fill: #1f6a86; }
+    .t-protected { fill: #2c7a4b; }
+    .t-detection { fill: #66509c; }
+    .t-alert { fill: #a8530b; }
+    .line { fill: none; stroke: #52606d; stroke-width: 1.5; }
+    .line-watch { fill: none; stroke: #66509c; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .head { fill: #52606d; }
+    .head-watch { fill: #66509c; }
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .small { font-size: 12px; }
+    @media (prefers-color-scheme: dark) {
+      .panel { fill: #161b22; stroke: #30363d; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #9aa7b4; }
+      .untrusted { fill: #3a1f1f; stroke: #f47067; }
+      .control { fill: #12303b; stroke: #62b2cf; }
+      .protected { fill: #173226; stroke: #6cc290; }
+      .detection { fill: #2a2340; stroke: #a893de; }
+      .alert { fill: #3a2a14; stroke: #eea34c; }
+      .neutral { fill: #1c2128; stroke: #444c56; }
+      .layer1 { fill: #1b2129; stroke: #3d4b5a; }
+      .layer2 { fill: #202833; stroke: #3d4b5a; }
+      .layer3 { fill: #26303d; stroke: #3d4b5a; }
+      .layer4 { fill: #2c3847; stroke: #3d4b5a; }
+      .t-untrusted { fill: #f47067; }
+      .t-control { fill: #62b2cf; }
+      .t-protected { fill: #6cc290; }
+      .t-detection { fill: #a893de; }
+      .t-alert { fill: #eea34c; }
+      .line { stroke: #9aa7b4; }
+      .line-watch { stroke: #a893de; }
+      .head { fill: #9aa7b4; }
+      .head-watch { fill: #a893de; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0L10 5L0 10z"/>
+    </marker>
+    <marker id="arrow-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head-watch" d="M0 0L10 5L0 10z"/>
+    </marker>
+  </defs>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="479" rx="12"/>
+  <!-- Superuser: settings through review, then the playbook -->
+  <rect class="alert" x="24" y="24" width="168" height="72" rx="8"/>
+  <text class="t-alert title" x="40" y="50">Superuser</text>
+  <text class="muted small" x="40" y="70">full sudo, behind</text>
+  <text class="muted small" x="40" y="86">their own password</text>
+  <rect class="neutral" x="288" y="24" width="184" height="72" rx="8"/>
+  <text class="ink title" x="304" y="50">Deployment repo</text>
+  <text class="muted small" x="304" y="70">settings.yml; a second</text>
+  <text class="muted small" x="304" y="86">superuser reviews it</text>
+  <rect class="protected" x="584" y="24" width="192" height="72" rx="8"/>
+  <text class="t-protected title" x="600" y="50">The whole host</text>
+  <text class="muted small" x="600" y="70">every role, one run;</text>
+  <text class="muted small" x="600" y="86">root commands recorded</text>
+  <path class="line" d="M192 60H284" marker-end="url(#arrow)"/>
+  <text class="muted small" x="240" y="52" text-anchor="middle">pull request</text>
+  <path class="line" d="M472 60H580" marker-end="url(#arrow)"/>
+  <text class="muted small" x="528" y="52" text-anchor="middle">the playbook</text>
+  <!-- Project-admin: their own projects only -->
+  <rect class="alert" x="24" y="152" width="168" height="72" rx="8"/>
+  <text class="t-alert title" x="40" y="178">Project-admin</text>
+  <text class="muted small" x="40" y="198">named in a project's</text>
+  <text class="muted small" x="40" y="214">project_admins</text>
+  <rect class="protected" x="584" y="152" width="192" height="88" rx="8"/>
+  <text class="t-protected title" x="600" y="178">Their projects only</text>
+  <text class="muted small" x="600" y="198">logs, restart, .env,</text>
+  <text class="muted small" x="600" y="214">update now,</text>
+  <text class="muted small" x="600" y="230">WAF log and unbans</text>
+  <path class="line" d="M192 188H580" marker-end="url(#arrow)"/>
+  <text class="muted small" x="388" y="176" text-anchor="middle">SSH: key and one-time code,</text>
+  <text class="muted small" x="388" y="208" text-anchor="middle">then only their scoped sudo commands</text>
+  <!-- Developer: git only -->
+  <rect class="alert" x="24" y="280" width="168" height="72" rx="8"/>
+  <text class="t-alert title" x="40" y="306">Developer</text>
+  <text class="muted small" x="40" y="326">no account</text>
+  <text class="muted small" x="40" y="342">on the host</text>
+  <rect class="neutral" x="288" y="280" width="184" height="72" rx="8"/>
+  <text class="ink title" x="304" y="306">Project repo</text>
+  <text class="muted small" x="304" y="326">the Compose file</text>
+  <text class="muted small" x="304" y="342">and the code</text>
+  <rect class="protected" x="584" y="280" width="192" height="88" rx="8"/>
+  <text class="t-protected title" x="600" y="306">The project</text>
+  <text class="muted small" x="600" y="326">checked, backed up,</text>
+  <text class="muted small" x="600" y="342">applied; rolled back</text>
+  <text class="muted small" x="600" y="358">if it turns unhealthy</text>
+  <path class="line" d="M192 316H284" marker-end="url(#arrow)"/>
+  <text class="muted small" x="240" y="308" text-anchor="middle">git push</text>
+  <path class="line" d="M472 316H580" marker-end="url(#arrow)"/>
+  <text class="muted small" x="528" y="308" text-anchor="middle">the host fetches</text>
+  <!-- Alerts back to people -->
+  <rect class="alert" x="288" y="400" width="488" height="56" rx="8"/>
+  <text class="t-alert title" x="304" y="422">Alerts</text>
+  <text class="muted small" x="304" y="442">every one to the security list; a project's own to its admins too</text>
+  <path class="line" d="M680 368V396" marker-end="url(#arrow)"/>
+</svg>

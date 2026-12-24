@@ -51,6 +51,8 @@ The [diagram style guide](docs/diagrams/README.md) explains how to draw one.
 3. A feature's README, linked from each layer above and from [Security measures](#security-measures): what the feature is for, how it is hardened, and how to check it.
 4. The code itself. Each README ends with "Where it lives in the code": links to the settings' defaults and to the templates and tasks that implement each measure, whose comments explain every line.
 
+**New to running a server?** [Running a server](docs/running-a-server.md) walks through the first day, the routine after it, and who may do what. [If you've always done it another way](docs/coming-from.md) sets familiar habits beside what replaces them, and what each extra step buys. [Tools that help](docs/tools.md) suggests phone apps, hardware keys and registrars, and the [glossary](docs/glossary.md) explains the words.
+
 ---
 Expand (▶) sections below to read what each does and why it matters.
 
