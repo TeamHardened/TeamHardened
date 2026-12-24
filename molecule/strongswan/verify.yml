@@ -110,14 +110,20 @@
       register: _up
       changed_when: true
 
+    # The internet and the metadata address are tried over TCP, not ping:
+    # some networks drop ICMP to the internet (GitHub's runners do), which
+    # would read as a tunnel that does not forward.
     - name: Read the tunnel from the client's side
       ansible.builtin.shell: |
         set -u
+        tcp() { timeout 5 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null; }
         swanctl --list-sas | sed 's/^/sa: /'
         echo "vip: $(ip -4 -o addr show | grep -oE '10\.102\.0\.[0-9]+' | head -n1)"
         ping -c 2 -W 3 10.102.0.1 >/dev/null && echo "server: yes" || echo "server: no"
-        ping -c 2 -W 3 9.9.9.9 >/dev/null && echo "internet: yes" || echo "internet: no"
-        ping -c 1 -W 3 169.254.169.254 >/dev/null && echo "metadata: yes" || echo "metadata: no"
+        tcp 9.9.9.9 443 && echo "internet: yes" || echo "internet: no"
+        tcp 169.254.169.254 80 && echo "metadata: yes" || echo "metadata: no"
+      args:
+        executable: /bin/bash
       register: _alice
       changed_when: false
 
