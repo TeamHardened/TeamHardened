@@ -35,6 +35,13 @@ cd "$(dirname "$0")/.."
 # The samples are git submodules (samples/<name>): fetch them where the
 # checkout did not (Bitbucket never does). Nothing to do where they are.
 git submodule update --init --quiet
+# Their whole history: the scenarios that deploy a sample rebuild its
+# repository from the pinned commit and tag (molecule/first_site/
+# sample-repos.yml), and git refuses to push from a shallow copy, which is
+# what most CI checkouts make (GitHub's fetches one commit of each).
+# shellcheck disable=SC2016  # expanded by git submodule foreach, not here
+git submodule foreach --quiet \
+  'if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --quiet --unshallow --tags; fi'
 
 if [ -n "${MOLECULE_SCENARIOS:-}" ]; then
   if ! python3 ci/molecule-ci.py select "$MOLECULE_SCENARIOS" \
