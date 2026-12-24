@@ -1,6 +1,6 @@
 # Plan: host devices for projects
 
-**Status:** built (2026-12-24). The projects role gives a project the host devices its entry lists (`projects[].devices`), so a Reticulum node can reach a LoRa radio (an RNode) on USB. Tested by `molecule/projects_podman` and `molecule/projects_docker` (`devices.yml`, with the device made by hand, since udev doesn't run in their containers), and on lab VMs with udev and a real USB serial device (F6, section 3). How it works for users: [Host devices](../../roles/projects/README.md#host-devices).
+**Status:** built (2026-12-24). The projects role gives a project the host devices its entry lists (`projects[].devices`), so a Reticulum node can reach a LoRa radio (an RNode) on USB. Tested by `molecule/projects_podman` and `molecule/projects_docker` (`devices.yml`, with the device made by hand, since udev doesn't run in their containers), and on lab VMs with udev and a real USB serial device (F6, section 3), and the role itself on Ubuntu (section 3a). How it works for users: [Host devices](../../roles/projects/README.md#host-devices).
 
 ## 1. Why
 
@@ -17,7 +17,9 @@ Two more things were missing:
 - **Mounted, not passed.** projectctl's override bind-mounts the node the link points to at the entry's path. It replaces the Compose file's own `devices:` (`!reset []`), so a file can ask for the device the way it would anywhere else.
 - **Followed.** A unit per device (`project-device@<project>:<name>.service`) is started by udev when the device appears (`SYSTEMD_WANTS`) and stopped by systemd when it goes (`BindsTo=` its device unit).
   - **Started:** if the project runs, projectctl writes the override again. A label holds the node's identity (major:minor and inode), so a changed node changes the service's configuration, and the services whose devices changed are recreated.
-  - **Stopped:** if the link is gone (the device was unplugged, not the unit stopped), projectctl raises an alert.
+  - **Stopped:** if the link is gone (the device was unplugged, not the unit stopped), projectctl raises an alert. It does too if the link points to a node other than the one the service was given: the device came back before systemd stopped its unit, which a quick replug does (found on Ubuntu, section 3a).
+  - **Unplugged while starting:** the unit's start recreates the service, which takes seconds, and systemd skips `ExecStop` for a unit that did not finish starting. So projectctl's `device-detached` is `ExecStopPost`, and `device-attached` finishes what it began when asked to stop (`KillMode=mixed`: the Compose commands it runs are not signalled), so the service is not left stopped. A failed start (it alerted already) is not followed further.
+  - **Checked again:** systemd drops udev's request to start the unit while its stop is still queued, so a device back that soon would not be followed until the next run of the playbook. When the unit stops, projectctl sets a timer for 5 seconds later (`device-recheck`), which starts the unit if systemd sees the device and the unit is not running.
   - The services keep running meanwhile. A device absent at the start is left out and given to the service when it appears.
 - **Applied by the playbook.** `projectctl devices-apply` reloads udev's rules and triggers `add` for the devices the rules name and for those the projects held before. It gives a node no rule claims any more back to root, refuses a node linked from two entries, then gives each running project its devices. What the override last gave each project is kept in `/run/projects-devices` until the next boot.
 - **Refused.**
@@ -56,8 +58,20 @@ Two more things were missing:
 
 **Compose** (docker-compose 2.26.1 on Debian, 5.8.1): `config --format json` gives `devices` as `{source, target, permissions}`. An override's entries merge with the file's by target path, and `!reset []` removes them.
 
+## 3a. The playbook on Ubuntu 26.04 (2026-12-24)
+
+The projects role on a lab VM made from the Ubuntu golden image (kernel 7.0.0-48, Podman 5.7.0, docker-compose 2.40.3), with a project whose Compose file asks for `/dev/ttyUSB0` and whose entry gives it a device. Ubuntu's kernel has no `dummy_hcd`, and the gadget over USB/IP on loopback (`usbip-vudc`, `vhci-hcd`) attached but never enumerated, so the VM's second serial port stood in (`match: {DEVPATH: ...}`). Unbinding and binding the `serial8250` platform device removed its ports and made them again under new nodes, which stood in for unplugging and replugging.
+
+- **The rule:** the node became the account's (mode 0600), with the link and the unit. Another account was refused. The container's root opened the node at `/dev/ttyRADIO`, the Compose file's own entry was gone (`!reset`), and AppArmor denied nothing.
+- **Replugging** found three gaps, each fixed and tested again:
+  - **Back before the unit stopped:** `device-detached` saw the link and took it for a plain stop, with no alert. It now compares the link's node with the one the service was given.
+  - **Back while the unit was stopping:** systemd dropped udev's start ("Transaction ... is destructive", "Failed to enqueue SYSTEMD_WANTS job"), and the device was not followed again. `device-recheck` now starts the unit 5 seconds later.
+  - **Gone while the unit was starting:** systemd stopped `device-attached` mid-recreate, skipped `ExecStop`, and left the service stopped, with no alert. It is now `ExecStopPost`, and `device-attached` finishes first (`KillMode=mixed`).
+  - After the fixes, four cycles each ended with the unit active, the service on the new node and the container opening it, including an unplug 3 seconds into a recreate.
+- **Removal:** with the device dropped from the Compose file and the entry, the run removed the rule, the unit and the link, the node went back to `root:dialout` 0660, and no alert was raised. Removing the project left nothing behind.
+
 ## 4. Not covered yet
 
-- **Ubuntu 26.04 and openSUSE Leap 16.1 are untested with a device.** Leap uses the same container-selinux policy as Rocky.
+- **openSUSE Leap 16.1 is untested with a device.** It uses the same container-selinux policy as Rocky. On Ubuntu a serial port stood in for USB (section 3a).
 - **`user:` assumes the default user namespace.** A service with `userns_mode: keep-id` maps its IDs differently.
-- **The match is not authentication.** Anything that claims the same serial number gets the same access. USBGuard limits which devices the kernel accepts at all; it isn't part of this role.
+- **The match is not authentication.** Anything that claims the same serial number gets the same access. USBGuard (the base role's `usbguard_enabled`) limits which devices the kernel accepts at all, and blocks a project's device plugged in after it was switched on until an admin allows it.

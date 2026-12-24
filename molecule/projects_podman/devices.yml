@@ -17,6 +17,8 @@
 #     root (the account) opens it, its user 1000 does not.
 #   - Unplugged and plugged in again under a new node: an alert, then
 #     probe recreated with the new node.
+#   - Its unit stopped with the radio there: no alert; replugged before
+#     the unit stopped: an alert.
 #   - Podman: a device for container user 1000, owned by the ID it maps to.
 #   - A node passed as it is (/dev/net/tun) reaches peer.
 #   - Podman: the settings the role refuses.
@@ -128,6 +130,54 @@
           - "'recreated: yes' in dev2.stdout_lines"
           - "'root: opened' in dev2.stdout_lines"
         fail_msg: "{{ dev2.stdout }}"
+
+    # The unit stopped with the radio still there (the playbook, a
+    # shutdown): no alert. Then a quick replug: the new node's link is
+    # there before systemd stops the unit, as found on Ubuntu.
+    - name: Stop the radio's unit with the radio connected, then replug it at once
+      ansible.builtin.shell: |
+        set -e
+        log=/var/log/project-updates.log
+        n=$(wc -l < "$log")
+        # projectctl prints what it logs: only the lines of the log are shown.
+        /usr/local/sbin/projectctl device-detached second radio > /dev/null
+        echo "== stopped"; tail -n +$((n + 1)) "$log"
+        n=$(wc -l < "$log")
+        before=$({{ _id }})
+        mknod -m 0600 /dev/ttyMOLECULE3 c 1 3
+        chown ct-second /dev/ttyMOLECULE3
+        ln -sfn ../../ttyMOLECULE3 /dev/projects/second/radio
+        rm -f /dev/ttyMOLECULE1
+        /usr/local/sbin/projectctl device-detached second radio > /dev/null
+        printf 'recheck: %s\n' "$(systemctl list-timers --all --no-legend 'project-device-recheck-second-radio.timer' | wc -l)"
+        /usr/local/sbin/projectctl device-attached second radio > /dev/null
+        printf 'recreated: %s\n' "$([ "$before" != "$({{ _id }})" ] && echo yes || echo no)"
+        printf 'root: %s\n' "$(molecule-as ct-second {{ cli }} exec second-probe-1 sh -c 'echo x > /dev/ttyRADIO && echo opened' 2>&1 || true)"
+        # The timer ran (no udev here, so systemd sees no device: it does
+        # nothing) and is gone, so the next unplug can set it again.
+        sleep 8
+        printf 'recheck-after: %s\n' "$(systemctl list-units --all --no-legend 'project-device-recheck-second-radio.*' | wc -l)"
+        echo "== replugged"; tail -n +$((n + 1)) "$log"
+      register: dev3
+      changed_when: true
+
+    - name: Assert only the quick replug raised an alert, and probe got the new node
+      ansible.builtin.assert:
+        that:
+          - _stopped is search('second. device radio is no longer followed')
+          - "'alert raised' not in _stopped"
+          - _replugged is search('second. device radio disconnected and connected again')
+          - _replugged is search('alert raised. second. device radio disconnected and connected again')
+          - "'recreated: yes' in dev3.stdout_lines"
+          - "'root: opened' in dev3.stdout_lines"
+          # device-detached set the recheck's timer; it was unloaded after it ran.
+          - "'recheck: 1' in dev3.stdout_lines"
+          - "'recheck-after: 0' in dev3.stdout_lines"
+          - "'following it' not in _replugged"
+        fail_msg: "{{ dev3.stdout }}"
+      vars:
+        _stopped: "{{ dev3.stdout.split('== replugged')[0].split('== stopped')[1] | default('') }}"
+        _replugged: "{{ dev3.stdout.split('== replugged')[1] | default('') }}"
 
     # The rule makes the ID that container user 1000 maps to its owner.
     - name: Connect the device for container user 1000 (Podman)

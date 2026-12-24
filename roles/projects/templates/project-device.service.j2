@@ -26,7 +26,15 @@ After={{ _device_unit }}
 Type=oneshot
 RemainAfterExit=yes
 ExecStart={{ projects_helper }} device-attached {{ item.project }} {{ item.name }}
-ExecStop={{ projects_helper }} device-detached {{ item.project }} {{ item.name }}
+# ExecStopPost, not ExecStop: systemd runs ExecStop only for a unit that
+# finished starting, and a device unplugged while its service is being
+# recreated for it must raise its alert too (found in testing).
+ExecStopPost={{ projects_helper }} device-detached {{ item.project }} {{ item.name }}
+# Unplugged while starting: device-attached finishes what it began, so a
+# service it is recreating is not left stopped. Only projectctl is asked
+# to stop (mixed), not the Compose commands it runs.
+KillMode=mixed
+TimeoutStopSec={{ (projects_start_timeout_effective_minutes | int) * 60 }}
 # It waits for a start or an update of the project that is under way
 # (projectctl runs one at a time), which may take as long as a start.
 TimeoutStartSec={{ (projects_start_timeout_effective_minutes | int) * 60 }}

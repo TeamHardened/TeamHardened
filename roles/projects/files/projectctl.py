@@ -48,6 +48,10 @@
 #   projectctl device-detached <project> <device>
 #                                       a host device appeared or went (its
 #                                       unit, project-device@, runs these)
+#   projectctl device-recheck <project> <device>
+#                                       follow a device that came back while
+#                                       its unit was stopping (a timer that
+#                                       device-detached sets runs this)
 #   projectctl devices-apply [--rules-changed]
 #                                       apply the devices' udev rules and
 #                                       give running projects their devices
@@ -65,6 +69,7 @@ import os
 import pwd
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -111,6 +116,8 @@ HOST_LOOPBACK = {"podman": S.get("podman_host_loopback", "169.254.1.3"), "docker
 # is kept until the next boot (device numbers are a boot's own).
 DEVICES_LINK_DIR = S.get("devices_link_dir", "/dev/projects")
 DEVICES_RECORD_DIR = "/run/projects-devices"
+# How long after a device's unit stopped it is checked again (device-recheck).
+DEVICE_RECHECK_SECONDS = 5
 
 
 class Failure(Exception):
@@ -2448,6 +2455,11 @@ def give_devices(name):
 
 
 def cmd_device_attached(name, dev_name):
+    # Unplugged while this runs, systemd stops the unit (SIGTERM). A
+    # service recreated halfway would be left stopped, so this finishes
+    # first; device-detached runs after it (ExecStopPost). The handler
+    # does nothing: one that wrote the log could interrupt a write.
+    signal.signal(signal.SIGTERM, lambda *_: None)
     dev = project_device(name, dev_name)
     if dev is None:
         log("%s: device %s connected, but the project no longer lists it" % (name, dev_name))
@@ -2466,15 +2478,69 @@ def cmd_device_attached(name, dev_name):
             raise
 
 
+def recheck_device_later(name, dev_name):
+    """systemd drops udev's request to start a device's unit while the
+    unit's stop is still queued ("Transaction ... is destructive", found
+    on Ubuntu with a device replugged at once), and the device would not
+    be followed again until the next run of the playbook. So when the unit
+    stops, a timer checks again a few seconds later (device-recheck). It
+    is unloaded once it ran, so the next unplug can set it again."""
+    subprocess.run(["systemd-run", "--quiet", "--collect", "--on-active=%d" % DEVICE_RECHECK_SECONDS,
+                    "--timer-property=AccuracySec=1s", "--timer-property=RemainAfterElapse=no",
+                    "--unit=project-device-recheck-%s-%s" % (name, dev_name),
+                    os.path.realpath(__file__), "device-recheck", name, dev_name],
+                   check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def cmd_device_recheck(name, dev_name):
+    """The device's unit started again if systemd sees the device and the
+    unit is not running: it then gives the device to the service."""
+    if project_device(name, dev_name) is None:
+        return
+    link = os.path.join(DEVICES_LINK_DIR, name, dev_name)
+    dev_unit = subprocess.run(["systemd-escape", "--path", "--suffix=device", link],
+                              capture_output=True, text=True, check=False).stdout.strip()
+    plugged = subprocess.run(["systemctl", "show", "-p", "SubState", "--value", dev_unit],
+                             capture_output=True, text=True, check=False).stdout.strip() == "plugged"
+    unit = "project-device@%s:%s.service" % (name, dev_name)
+    if plugged and subprocess.run(["systemctl", "is-active", "--quiet", unit], check=False).returncode != 0:
+        log("%s: device %s is connected again; following it" % (name, dev_name))
+        subprocess.run(["systemctl", "--no-block", "start", unit], check=False)
+
+
 def cmd_device_detached(name, dev_name):
     dev = project_device(name, dev_name)
     if dev is None:
         return
+    result = os.environ.get("SERVICE_RESULT", "success")
+    if result != "success":
+        # device-attached failed (it raised its own alert): checking again
+        # would only fail again.
+        log("%s: device %s is not followed: its unit failed (%s)" % (name, dev_name, result))
+        return
     if os.path.lexists(os.path.join(DEVICES_LINK_DIR, name, dev_name)):
-        # Its unit was stopped (shutdown, the playbook), the device is still there.
-        log("%s: device %s is no longer followed" % (name, dev_name))
+        # The link is there: either its unit was stopped (shutdown, the
+        # playbook) with the device still connected, or the device came
+        # back before systemd stopped its unit (a quick replug, or a loose
+        # cable: found in testing), under a node other than the service's.
+        _, now = device_node(name, dev)
+        given = ((load_device_record(name) or {}).get(dev["service"]) or {}).get(dev_name)
+        if given in (None, "absent", now):
+            log("%s: device %s is no longer followed" % (name, dev_name))
+            return
+        log("%s: device %s disconnected and connected again" % (name, dev_name))
+        recheck_device_later(name, dev_name)
+        alert(name, "%s: device %s disconnected and connected again" % (name, dev_name),
+              "Device %s of project %s (service %s, %s in the container) was disconnected\n"
+              "from %s and connected again at once, at %s.\n\n"
+              "The service is recreated with it. If nobody replugged it, look at its cable\n"
+              "and hub (a loose connection does this), and at the kernel's messages:\n"
+              "journalctl -k | grep -i usb\n"
+              % (dev_name, name, dev["service"], dev["path"], S.get("hostname", ""),
+                 datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
         return
     log("%s: device %s disconnected" % (name, dev_name))
+    recheck_device_later(name, dev_name)
     alert(name, "%s: device %s disconnected" % (name, dev_name),
           "Device %s of project %s (service %s, %s in the container) was disconnected\n"
           "from %s at %s.\n\n"
@@ -2587,6 +2653,8 @@ def main(argv):
         cmd_device_attached(*args)
     elif cmd == "device-detached" and len(args) == 2:
         cmd_device_detached(*args)
+    elif cmd == "device-recheck" and len(args) == 2:
+        cmd_device_recheck(*args)
     elif cmd == "devices-apply" and args in ([], ["--rules-changed"]):
         cmd_devices_apply(bool(args))
     else:
@@ -2594,7 +2662,8 @@ def main(argv):
                          "|subid-ensure ACCOUNT|exec NAME SERVICE COMMAND..."
                          "|check NAME SERVICE FILE -- COMMAND...|signal NAME SERVICE SIG"
                          "|restart NAME SERVICE|device-attached NAME DEVICE"
-                         "|device-detached NAME DEVICE|devices-apply [--rules-changed]}")
+                         "|device-detached NAME DEVICE|device-recheck NAME DEVICE"
+                         "|devices-apply [--rules-changed]}")
 
 
 if __name__ == "__main__":
