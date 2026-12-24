@@ -1,5 +1,6 @@
 ---
 # This file is identical to .forgejo/workflows/lint.yml — keep them in sync.
+# (ci/check-workflow-copies.py checks it; --fix rewrites it.)
 #
 # =============================================================================
 # Gitea Actions equivalent of .github/workflows/lint.yml
@@ -23,6 +24,15 @@
 #   Image tags in matrices are also recorded in ci/image-digests.lock and
 #   checked by ci/check-image-digests.sh , which also verifies the cosign
 #   signature of images whose publisher signs them (see ci/README.md).
+#
+# THE RUNNER:
+#   ubuntu-latest, unless the repository variable CI_RUNNER names another
+#   label. Packer and gitleaks are installed for amd64, and some forges'
+#   ubuntu-latest can also be an arm64 machine (Codefloe's can): there, set
+#   CI_RUNNER to an amd64-only label (Codefloe: ubuntu-resolute). A job on
+#   an arm64 runner fails at "Check the runner is amd64", saying so. The
+#   Python tools go into a virtualenv (ci/ci-venv.sh), because a runner's
+#   image may have Python without pip.
 #
 # lint.yml — static checks and the secret scan, for every PR and main push
 #
@@ -48,9 +58,10 @@
 #   repository consistency — ci/check-no-end-host.sh , check-task-names.sh ,
 #                     check-template-exists.py , check-vault-example-sync.py ,
 #                     check-vars-consumed.py , check-profiles.py ,
-#                     check-doc-links.py , check-readme-skeleton.py ,
+#                     check-doc-links.py , check-samples.py , check-readme-skeleton.py ,
 #                     check-alert-path.py , check-jinja-backslashes.py ,
-#                     check-role-parity.sh
+#                     check-run-gates.py , check-role-parity.sh ,
+#                     check-workflow-copies.py
 #   yamllint        — YAML structure across all .yml files
 #   shellcheck      — the bash scripts in packer/scripts/ and ci/
 #   packer          — fmt, then validate every platform (ci/check-packer.sh)
@@ -73,13 +84,15 @@ jobs:
 
   lint:
     name: Lint, consistency checks and secret scan
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
 
     steps:
       - name: Check out repository (full history)
         uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          # The samples are git submodules (samples/<name>).
+          submodules: true
           # gitleaks scans every commit, not just the last one: a secret
           # added and later removed is still in the history.
           fetch-depth: 0
@@ -91,10 +104,25 @@ jobs:
           key: ${{ runner.os }}-pip-${{ hashFiles('ci/requirements.txt') }}
           restore-keys: ${{ runner.os }}-pip-
 
+      # Packer and gitleaks below are amd64 builds: on any other machine
+      # they would fail with "Exec format error", which says nothing of why.
+      - name: Check the runner is amd64
+        id: arch
+        run: |
+          if [ "$(uname -m)" != x86_64 ]; then
+            echo "::error::This runner is $(uname -m), and Packer and gitleaks are" \
+              "installed for amd64: set the repository variable CI_RUNNER to the" \
+              "label of an amd64 runner (ci/README.md, \"What runs automatically\")."
+            exit 1
+          fi
+
+      # In a virtualenv of the job's own, first on PATH for the later steps
+      # (ci/ci-venv.sh says why).
       - name: Install Ansible, ansible-lint and yamllint
         id: tools
+        if: ${{ !cancelled() }}
         run: |
-          pip install -r ci/requirements.txt
+          . ci/ci-venv.sh
           # ansible-lint resolves collection-qualified module names.
           ansible-galaxy collection install -r requirements.yml
 
@@ -144,6 +172,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 ci/check-doc-links.py
 
+      - name: Each sample pinned to a released version; the collector's mailer matches the hosts'
+        if: ${{ !cancelled() }}
+        run: python3 ci/check-samples.py
+
       - name: Role READMEs follow the skeleton; settings have Learn pointers
         if: ${{ !cancelled() }}
         run: python3 ci/check-readme-skeleton.py
@@ -156,9 +188,20 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 ci/check-jinja-backslashes.py
 
+      # A `when` that reads ansible_run_tags must open on a full run: the
+      # firewall prune's gate stayed shut when ansible-core changed the
+      # variable's type. Runs ansible-playbook on localhost.
+      - name: Full-run gates open on a full run, and only then
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python3 ci/check-run-gates.py
+
       - name: Every role has a README, a playbook entry and a README.md link
         if: ${{ !cancelled() }}
         run: bash ci/check-role-parity.sh
+
+      - name: The Gitea workflows are copies of the Forgejo ones
+        if: ${{ !cancelled() }}
+        run: python3 ci/check-workflow-copies.py
 
       # Structure errors (indentation, document start) fail; long lines warn
       # (.yamllint.yml).
@@ -171,14 +214,17 @@ jobs:
       - name: shellcheck (packer and CI scripts)
         if: ${{ !cancelled() }}
         run: |
-          command -v shellcheck >/dev/null || sudo apt-get install -y shellcheck
-          shellcheck packer/scripts/*.sh ci/molecule-run.sh
+          command -v shellcheck >/dev/null || {
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq shellcheck
+          }
+          shellcheck packer/scripts/*.sh ci/molecule-run.sh ci/ci-venv.sh
 
       # Manual install: third-party marketplace actions may not be available
       # on self-hosted Forgejo/Gitea act_runner instances.
       - name: Install Packer
         id: packer
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.arch.outcome == 'success' }}
         run: |
           # The zip's sha256, from HashiCorp's signed SHA256SUMS for this version:
           # change both together (ci/README.md,
@@ -201,7 +247,7 @@ jobs:
       # self-hosted Forgejo/Gitea act_runner instances.
       - name: Install gitleaks
         id: gitleaks
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.arch.outcome == 'success' }}
         run: |
           GITLEAKS_VERSION="8.30.1"
           curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \

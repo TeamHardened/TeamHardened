@@ -97,6 +97,7 @@ python3 ci/check-alert-path.py
 python3 ci/check-jinja-backslashes.py
 python3 ci/check-run-gates.py
 bash ci/check-role-parity.sh
+python3 ci/check-workflow-copies.py
 
 # 3. YAML structure check
 yamllint .
@@ -203,7 +204,7 @@ Lines marked `WARNING` do not fail CI — they are style notes. Lines marked `ER
 
 **Companion check, `ci/check-task-names.sh`:** fails if a task's own name uses the loop variable `item`. Ansible renders a task's name even when its loop is empty or the task is skipped, and then warns that `item` is undefined, which looks like a fault to whoever runs the playbook. Name the task for what it does to all its items, and show each item with `loop_control.label`. Run it with `bash ci/check-task-names.sh`.
 
-**Repository consistency checks.** The same job runs seven small scripts (Python standard library and bash only, each well under a second). Each script's header explains the bug class it prevents; each failure line names the file and line to fix.
+**Repository consistency checks.** The same job runs the small scripts below (each well under a second, most with Python's standard library or bash alone). Each script's header explains the bug class it prevents; each failure line names the file and line to fix.
 
 | Script | Fails when | Typical fix |
 |---|---|---|
@@ -218,6 +219,7 @@ Lines marked `WARNING` do not fail CI — they are style notes. Lines marked `ER
 | [`ci/check-jinja-backslashes.py`](check-jinja-backslashes.py) | Two backslashes in a row inside `{{ }}` in a YAML value (as YAML reads it). Ansible hands them to the filter as two, so `'\\.'` matches a backslash, not a dot, and the filter quietly matches nothing | Write one backslash (`'\.'`, `'\s'`, `'\1'`); in double-quoted YAML `"\\."` is already read as one |
 | [`ci/check-run-gates.py`](check-run-gates.py) | A task in `playbook.yml` whose `when` reads `ansible_run_tags` or `ansible_skip_tags` (the firewall prune's full-run gate) does not open on a full run (no tag options, `--tags all`), or opens on a `--tags` or `--skip-tags` run, under the installed ansible-core. A gate that never opens fails silently: the task only ever shows "skipping" | Compare the tag variables as lists, whatever type ansible-core gives them: `ansible_run_tags \| list == ['all']`, `ansible_skip_tags \| list \| length == 0` |
 | [`ci/check-role-parity.sh`](check-role-parity.sh) | A `roles/<name>/` has no `README.md`, is not run by `playbook.yml`, or is not linked from `README.md` (or `playbook.yml` runs a role that does not exist) | Add the README, the playbook entry or the README link |
+| [`ci/check-workflow-copies.py`](check-workflow-copies.py) | A workflow in `.gitea/workflows/` is not its `.forgejo/workflows/` file with the copy notice on top and "Gitea Actions" for "Forgejo Actions", or one of the two folders has a file the other lacks. Forgejo and Gitea read only their own folder, so a change made to one copy never reaches the other forge | Change the Forgejo workflow, then `python3 ci/check-workflow-copies.py --fix` rewrites the Gitea copies |
 
 ---
 
@@ -564,11 +566,13 @@ You do not need to run everything manually before every commit. The same jobs ru
 | When | What runs | On which runner |
 |---|---|---|
 | Every PR, and every push to `main`/`master` | One lint job: conflict check, ansible-lint, the consistency checks, yamllint, shellcheck, Packer fmt and validate, secret scan (GitLab and Bitbucket split it into four by image). A newer push to the same branch cancels the run still going. | The forge's (about 5 minutes) |
-| Every push to `main`/`master` | Molecule: the scenarios the push's changes need ([Which scenarios a push runs](#which-scenarios-a-push-runs)) | Yours, once you set one up; without it, nothing runs. Bitbucket: a pipeline you start by hand or schedule |
+| Every push to `main`/`master` | Molecule: the scenarios the push's changes need ([Which scenarios a push runs](#which-scenarios-a-push-runs)) | Yours, once you set one up, or GitHub's for a public repository ([On GitHub's runners](#on-githubs-runners-for-a-public-repository)); without either, nothing runs. Bitbucket: a pipeline you start by hand or schedule |
 | By hand, on any branch | Molecule: the scenarios you choose | Yours, or the forge's after a warning ([Running on the forge's runners](#running-on-the-forges-runners)) |
 | Every Monday 05:30 UTC, and changes to CI files, `ci/image-digests.lock` or `ci/check-image-digests.sh` | Image digest watch (fails if a pinned image tag was republished) | The forge's (GitHub; GitLab and Bitbucket in their scheduled pipeline) |
 | Every Monday 06:00 UTC, and pushes changing `requirements.yml` or `roles/bunkerweb/` | Trivy CVE scan of the deployed images, Galaxy collection version audit | The forge's |
-| Pushes changing `packer/` or the four bootstrap roles, and by hand | Packer golden image builds (only with the cloud tokens set) | The forge's |
+| Pushes changing `packer/` or the four bootstrap roles, and by hand | Packer golden image builds: on a push, a platform only where its token secret is set (without it the job skips its steps) | The forge's |
+
+**On Forgejo and Gitea**, the lint, scan and Packer jobs run on `ubuntu-latest` unless the repository variable `CI_RUNNER` names another runner label (Repository settings → Actions → Variables). They install amd64 builds of Packer, gitleaks and Trivy, and on some forges `ubuntu-latest` can also start an arm64 machine. Codefloe's can: there, set `CI_RUNNER` to `ubuntu-resolute`, its amd64-only Ubuntu 26.04. A job that lands on another architecture stops at its first install step and says so. The Python tools go into a virtualenv ([`ci/ci-venv.sh`](ci-venv.sh)), because a runner's image may have Python without pip.
 
 Every third-party action in `.github/workflows/` is pinned to a full commit SHA (with the release in a trailing comment), which a hijacked upstream tag cannot repoint (as happened in the March 2026 Trivy compromise, [GHSA-69fq-xp46-6x23 🡽](https://github.com/advisories/GHSA-69fq-xp46-6x23)), and every container image in the CI files uses an exact version tag rather than `latest` . The Forgejo and Gitea copies pin the same way, using full `https://github.com/...` action URLs so the runner can't resolve them against a different action host. Dependabot (`.github/dependabot.yml`) proposes the GitHub bumps as reviewable weekly PRs; Bitbucket, GitLab, Forgejo and Gitea pins are bumped by hand (or with Renovate). Because a tag can be republished, the [image digest watch](#9-image-digest-watch-check-image-digestssh) also checks that each image tag still points to its approved digest, and for images whose publisher signs them with cosign (currently Trivy) that the content carries the publisher's signature.
 
@@ -578,7 +582,7 @@ Findings from the weekly CVE scan appear in **GitHub → Security → Code scann
 
 ## Where Molecule runs
 
-The [Molecule tests](#7-molecule-role-tests) are the only heavy part of CI. All 25 scenarios take about ten hours of runner time and pull about 25 GB of images and packages. A hosted plan of, say, 2,000 minutes and 20 GB of downloads a month covers three such runs at most, and most hosted runners cannot run them at all: every scenario needs privileged containers that run systemd, several run Docker or Podman inside those, and the wireguard scenario needs a kernel module on the runner. So Molecule runs on **a runner of your own**, and the forge's runners only when you ask for it by hand:
+The [Molecule tests](#7-molecule-role-tests) are the only heavy part of CI. All 25 scenarios take about ten hours of runner time and pull about 25 GB of images and packages. A hosted plan of, say, 2,000 minutes and 20 GB of downloads a month covers three such runs at most, and most hosted runners cannot run them at all: every scenario needs privileged containers that run systemd, several run Docker or Podman inside those, and the wireguard scenario needs a kernel module on the runner. So Molecule runs on **a runner of your own**, and the forge's runners only when you ask for it by hand. A public repository on GitHub, or a public GitHub mirror of one kept elsewhere, is the exception: GitHub's standard runners cost it nothing and can run every scenario ([On GitHub's runners](#on-githubs-runners-for-a-public-repository)).
 
 - **On every push to `main`/`master`**: the scenarios the push's changes need, on your runner. A fork or copy of this repository without a runner of its own runs no Molecule job and spends nothing. Bitbucket is the exception: its push pipelines cannot depend on a runner that may not exist, so there you start the `molecule-own-runner` pipeline by hand or on a schedule.
 - **By hand, on any branch** (a branch to be merged, or `main` to re-run everything): the scenarios you name, `all`, or `changed`, on your runner or, with a warning, on the forge's.
@@ -620,10 +624,33 @@ Let it run **one job at a time** unless it has the RAM for more. Then, on your f
 
 Push a commit that changes one role (or start Molecule by hand with one scenario's name) and check that the job ran on your runner.
 
+### On GitHub's runners, for a public repository
+
+A public repository pays nothing for GitHub's standard runners and has no monthly allowance to use up ([GitHub's runner reference 🡽](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)). Each job gets a virtual machine of its own (4 CPUs, 16 GB of RAM), whose Docker starts the privileged containers the scenarios need. So such a repository can run Molecule on every push without a runner of its own, and without your machine's CPU or bandwidth:
+
+1. Settings → Secrets and variables → Actions → Variables: `MOLECULE_RUNNER` = `ubuntu-latest`.
+2. Push a commit that changes one role, and check its job under Actions.
+
+GitHub leaves about 14 GB of the machine's disk free, too little for some scenarios, so the job first deletes the toolchains GitHub preinstalls (about 30 GB), which Molecule never uses. The machine is discarded after the job, so nothing from one job stays for the next. Pull requests still run no Molecule job: start one by hand on a pull request's branch once you have read its changes, since a pull request can change what the job runs.
+
+Two scenarios depend on the kernel of the machine that runs their containers. The wireguard scenario needs the `wireguard` module, and the strongswan scenario needs XFRM interfaces. GitHub does not list its runners' kernel features. Start both by hand once (`runner` = `own`, scenarios `wireguard strongswan`) before you rely on them there.
+
+#### A mirror on GitHub
+
+A repository kept on another forge can push a copy of itself to GitHub after every push, and the copy runs these workflows. On Forgejo (Codefloe, Codeberg), following [Forgejo's push mirrors 🡽](https://forgejo.org/docs/latest/user/repo-mirror/):
+
+1. On GitHub, create an empty public repository (no README, licence or `.gitignore`). Turn off its Issues, Wiki and Projects, and say in its description where the repository lives, so that contributions go there.
+2. On the forge: Repository settings → Mirror settings → add a push mirror with the GitHub repository's SSH address (`git@github.com:<owner>/<repository>.git`). Tick **Use SSH authentication** (it can only be chosen when the mirror is created) and **Sync when new commits are pushed**. Forgejo makes a key pair and shows its public key.
+3. On GitHub: the repository's Settings → Deploy keys → add that key with **Allow write access**. A deploy key opens that one repository only and never expires, unlike a personal access token.
+4. Choose the **branch filter**. Without one, the mirror pushes with `git push --mirror`, which deletes every GitHub branch the forge does not have. Dependabot's branches are among them, so its pull requests close at the next sync. With the filter set to the default branch (`master`), only that branch is pushed, and Dependabot's pull requests stay open as notices: make each bump on the forge, never by merging on GitHub. The price is that your other branches do not reach GitHub, so they cannot be tested there before you merge them.
+5. Set `MOLECULE_RUNNER` on GitHub as above. Leave it unset on the forge if its hosted runners cannot start privileged containers (Codefloe's cannot).
+
+Merge nothing on GitHub: each sync is a forced push, which overwrites it. The lint job then runs on both forges after each push, about 5 minutes on each. If the forge's allowance is tight, disable the workflow there (Actions → the workflow → Disable workflow). The cost is that pull requests opened on the forge then show no lint result.
+
 ### Running on the forge's runners
 
 > [!WARNING]
-> A hosted run spends your CI allowance: roughly 30 minutes and 1 GB of downloads per scenario, ten hours and 25 GB for all 23. Most hosted Forgejo and Gitea runners cannot start the privileged containers the scenarios need; the job then stops within a few minutes at `molecule create`. Name the few scenarios you need rather than `all`.
+> A hosted run spends your CI allowance: roughly 30 minutes and 1 GB of downloads per scenario, ten hours and 25 GB for all 25. Most hosted Forgejo and Gitea runners cannot start the privileged containers the scenarios need; the job then stops within a few minutes at `molecule create`. Name the few scenarios you need rather than `all`. A public repository on GitHub has no allowance to spend: [run them on every push](#on-githubs-runners-for-a-public-repository) instead.
 
 | Forge | How |
 |---|---|

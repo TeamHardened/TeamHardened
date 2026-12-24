@@ -161,6 +161,7 @@ pipelines:
           # A full-run gate (the firewall prune's) must open on a full run.
           - python3 ci/check-run-gates.py
           - bash ci/check-role-parity.sh
+          - python3 ci/check-workflow-copies.py
           # YAML structure across all files (.yamllint.yml): structure errors
           # fail, long lines warn. In this step: it needs the same install.
           - yamllint .

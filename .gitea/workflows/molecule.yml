@@ -1,5 +1,6 @@
 ---
 # This file is identical to .forgejo/workflows/molecule.yml — keep them in sync.
+# (ci/check-workflow-copies.py checks it; --fix rewrites it.)
 #
 # =============================================================================
 # Gitea Actions equivalent of .github/workflows/molecule.yml
@@ -27,15 +28,15 @@
 #
 # molecule.yml — Molecule role tests, on a runner of your own
 #
-# Tests the roles (ssh, firewall, mail_relay, ids, gui, docker_root, webhook,
-#   monitoring_exporter, monitoring_server, projects_podman, projects_docker,
-#   honeypot, first_site, bunkerweb_k8s, security_scanning, knockd,
-#   wazuh_agent, wireguard, tailscale, tor, strongswan, backup, updates)
-#   against Debian 13,
+# Tests the roles (base, ssh, firewall, mail_relay, ids, gui, docker_root,
+#   webhook, monitoring_exporter, monitoring_server, projects_podman,
+#   projects_docker, honeypot, monitoring_samples, first_site, bunkerweb_k8s,
+#   security_scanning, knockd, wazuh_agent, wireguard, tailscale, tor,
+#   strongswan, backup, updates) against Debian 13,
 # Ubuntu 26.04 and Rocky Linux 10, in Docker containers running systemd.
 #
 # WHERE IT RUNS (ci/README.md, "Where Molecule runs", sets it up):
-#   All 21 scenarios take about ten hours of runner time and pull about
+#   All 25 scenarios take about ten hours of runner time and pull about
 #   25 GB, more than a hosted plan's monthly allowance in one run, and most
 #   hosted runners cannot start the privileged containers they need. So:
 #   - push to main/master: the scenarios the push's changes need
@@ -79,7 +80,7 @@
 #       only allowed egress ports, across UFW/Docker restarts and boot order.
 #     - The webhook scenario converges logging, ids (fail2ban) and webhook
 #       together and checks what two local webhook targets receive: real
-#       fail2ban bans, audit records replayed through audisp-syslog (first
+#       fail2ban bans, audit records read from the audit log (first
 #       alert + one digest per admin), and the per-target alert_level.
 #     - The monitoring_server scenario runs Prometheus, Alertmanager and
 #       Grafana in Docker inside a Debian 13 container and proves the
@@ -96,6 +97,10 @@
 #       as projects (Podman on Debian 13, rootless Docker on Rocky 10), each
 #       host attacking the other: nothing sent out, CrowdSec bans and alerts
 #       raised from their events.
+#     - The monitoring_samples scenario runs the monitoring samples
+#       (Prometheus, Alertmanager, Grafana) as three linked projects on
+#       Podman and rootless Docker: configuration from the host checked in
+#       their images, the password on, unlinked accounts refused.
 #     - The first_site scenario runs playbook.yml from nothing, as a new admin
 #       would: its prompts answered in a terminal create the deployment and
 #       vault, then the hardened WordPress sample is provisioned behind the
@@ -167,7 +172,7 @@ on:
         description: >-
           own = your runner (repository variable MOLECULE_RUNNER), no CI
           minutes used. hosted = the forge's runners. WARNING, hosted: about
-          30 CI minutes and 1 GB of downloads per scenario (all 21: about
+          30 CI minutes and 1 GB of downloads per scenario (all 25: about
           10 hours and 25 GB, likely more than a month's allowance), and
           many hosted runners cannot run them at all (privileged containers).
         type: choice
@@ -214,6 +219,8 @@ jobs:
       - name: Check out repository (full history)
         uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          # The samples are git submodules (samples/<name>).
+          submodules: true
           fetch-depth: 0
 
       - name: Choose the runner and the scenarios
@@ -280,6 +287,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The samples are git submodules (samples/<name>).
+          submodules: true
 
       - name: Cache pip packages
         uses: https://github.com/actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0

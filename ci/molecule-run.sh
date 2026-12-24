@@ -65,7 +65,7 @@ owner="$owner_dir/$scenario.owner"
 # watcher below needs it after the job is gone.
 work="$(mktemp -d "${TMPDIR:-/tmp}/molecule-ci.XXXXXX")"
 molecule_pid=""
-# shellcheck disable=SC2317  # called by the traps below
+# shellcheck disable=SC2317,SC2329  # called by the traps below (newer shellcheck: SC2329)
 cleanup() {
   local rc=$?
   trap - EXIT TERM INT HUP

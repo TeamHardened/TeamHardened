@@ -155,6 +155,7 @@ ansible-lint:
     # A full-run gate (the firewall prune's) must open on a full run.
     - python3 ci/check-run-gates.py
     - bash ci/check-role-parity.sh
+    - python3 ci/check-workflow-copies.py
     # YAML structure across all files (.yamllint.yml): structure errors
     # fail, long lines warn. In this job: it needs the same install.
     - yamllint .
@@ -377,7 +378,7 @@ variables:
       Molecule: own = your runner (CI/CD variable MOLECULE_RUNNER), no compute
       minutes used. hosted = GitLab's shared runners. WARNING, hosted: about
       30 compute minutes (times the runner's cost factor) and 1 GB of
-      downloads per scenario; all 23 take about 10 hours and 25 GB.
+      downloads per scenario; all 25 take about 10 hours and 25 GB.
   MOLECULE_SCENARIOS:
     value: "changed"
     description: >-
@@ -687,8 +688,10 @@ build-linode:
     - packer build -var "linode_token=${LINODE_TOKEN}" -var "image_tag=${CI_COMMIT_SHA}" -var "os_family=debian" -var "linode_image=linode/debian13" -var
       "linode_region=us-east" packer/builds/linode/
   rules:
-    # Only build on push to main when bootstrap-related files change
-    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+    # Only build on push to main when bootstrap-related files change, and
+    # only where the LINODE_TOKEN variable is set: a fork or a copy with no cloud
+    # account starts no job.
+    - if: '($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master") && $LINODE_TOKEN'
       changes:
         - packer/**
         - roles/base/**
@@ -731,8 +734,10 @@ build-hetzner:
     - packer build -var "hcloud_token=${HCLOUD_TOKEN}" -var "image_tag=${CI_COMMIT_SHA}" -var "os_family=debian" -var "hcloud_base_image=debian-13" -var
       "hcloud_location=nbg1" packer/builds/hetzner/
   rules:
-    # Only build on push to main when bootstrap-related files change
-    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+    # Only build on push to main when bootstrap-related files change, and
+    # only where the HCLOUD_TOKEN variable is set: a fork or a copy with no cloud
+    # account starts no job.
+    - if: '($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master") && $HCLOUD_TOKEN'
       changes:
         - packer/**
         - roles/base/**

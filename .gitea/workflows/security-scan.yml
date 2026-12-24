@@ -1,5 +1,6 @@
 ---
 # This file is identical to .forgejo/workflows/security-scan.yml — keep them in sync.
+# (ci/check-workflow-copies.py checks it; --fix rewrites it.)
 #
 # =============================================================================
 # Gitea Actions equivalent of .github/workflows/security-scan.yml
@@ -41,6 +42,10 @@
 # Forgejo/Gitea. Trivy findings are written to the job output instead.
 # Review findings in the workflow run logs.
 #
+# Both jobs run on ubuntu-latest, unless the repository variable CI_RUNNER
+# names another label: Trivy is installed for amd64, and some forges'
+# ubuntu-latest can also be an arm64 machine (lint.yml, "THE RUNNER").
+#
 # Jobs:
 #   trivy-scan:                  scan pinned container images for CRITICAL/HIGH CVEs
 #   ansible-collections-audit:   check collection versions against requirements.yml
@@ -70,7 +75,8 @@ jobs:
   # severity CVEs using Aqua Security's Trivy scanner.
   #
   # Images scanned: BunkerWeb, and Prometheus, Alertmanager and Grafana
-  # (monitoring_server role; same tags as roles/monitoring_server/vars/main.yml)
+  # (the monitoring samples the monitoring_server role runs; same tags as
+  # samples/monitoring/*/docker-compose.yml)
   # Add an image to IMAGES below as more features use containers.
   #
   # ONE JOB FOR ALL IMAGES: Trivy and its vulnerability database (about
@@ -85,7 +91,7 @@ jobs:
   # ===========================================================================
   trivy-scan:
     name: Trivy CVE scan of the pinned images
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
 
     # permissions: block removed — Forgejo/Gitea do not use GitHub's token
@@ -94,11 +100,21 @@ jobs:
     steps:
       - name: Check out repository
         uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The samples are git submodules (samples/<name>).
+          submodules: true
 
       - name: Install Trivy
         # Manual Trivy install replaces aquasecurity/trivy-action@master which
         # may not be available on self-hosted Forgejo/Gitea act_runner instances.
         run: |
+          # An amd64 package: elsewhere dpkg refuses it without saying why.
+          if [ "$(uname -m)" != x86_64 ]; then
+            echo "::error::This runner is $(uname -m), and Trivy is installed for amd64:" \
+              "set the repository variable CI_RUNNER to the label of an amd64 runner" \
+              "(ci/README.md, \"What runs automatically\")."
+            exit 1
+          fi
           TRIVY_VERSION="0.75.0"
           curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.deb" \
             -o /tmp/trivy.deb
@@ -144,11 +160,14 @@ jobs:
   # ===========================================================================
   ansible-collections-audit:
     name: Ansible collections version audit
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
 
     steps:
       - name: Check out repository
         uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The samples are git submodules (samples/<name>).
+          submodules: true
 
       - name: Cache pip packages
         uses: https://github.com/actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -157,8 +176,9 @@ jobs:
           key: ${{ runner.os }}-pip-${{ hashFiles('ci/requirements.txt') }}
           restore-keys: ${{ runner.os }}-pip-
 
+      # In a virtualenv, first on PATH for the later steps (ci/ci-venv.sh).
       - name: Install Ansible
-        run: pip install -r ci/requirements.txt
+        run: . ci/ci-venv.sh
 
       - name: Install Ansible Galaxy collections
         run: ansible-galaxy collection install -r requirements.yml

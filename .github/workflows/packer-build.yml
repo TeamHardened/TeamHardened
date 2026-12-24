@@ -3,7 +3,11 @@
 # packer-build.yml — Automated golden image builds via GitHub Actions
 #
 # Triggers when bootstrap roles or their configuration change, ensuring the
-# golden image always reflects the current state of the playbook.
+# golden image always reflects the current state of the playbook. A push
+# builds a platform only where its token secret (LINODE_TOKEN, HCLOUD_TOKEN)
+# is set: without it the job skips its steps, so a fork or a mirror with no
+# cloud account spends a few seconds, not a failed build. By hand, a missing
+# token is an error.
 #
 # INCLUDED PLATFORMS: Linode and Hetzner Cloud (cloud platforms with
 # straightforward API authentication — no ISO or local hypervisor required).
@@ -96,29 +100,51 @@ jobs:
       LINODE_TOKEN: ${{ secrets.LINODE_TOKEN }}
 
     steps:
+      # A push builds only where the LINODE_TOKEN secret is set, so a fork or a
+      # forge without the cloud account skips every step (and spends a few
+      # seconds). Started by hand, a missing token is an error.
+      - name: Check for the LINODE_TOKEN secret
+        id: token
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ -n "$LINODE_TOKEN" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = workflow_dispatch ]; then
+            echo "::error::No LINODE_TOKEN secret: add it to the repository's Actions secrets."
+            exit 1
+          else
+            echo "::notice::No LINODE_TOKEN secret: the Linode image is not built."
+          fi
+
       - name: Check out repository
+        if: steps.token.outputs.build == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The samples are git submodules (samples/<name>).
           submodules: true
 
       - name: Set up Packer
+        if: steps.token.outputs.build == 'true'
         uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
         with:
           version: "1.16.1"
 
       - name: Set up Python and install Ansible
-        run: |
-          python3 -m pip install --upgrade pip
-          pip install -r ci/requirements.txt
+        if: steps.token.outputs.build == 'true'
+        # In a virtualenv, first on PATH for the later steps (ci/ci-venv.sh).
+        run: . ci/ci-venv.sh
 
       - name: Install Ansible collections
+        if: steps.token.outputs.build == 'true'
         run: ansible-galaxy collection install -r requirements.yml
 
       - name: Packer init (download Linode plugin)
+        if: steps.token.outputs.build == 'true'
         run: packer init packer/builds/linode/
 
       - name: Packer validate
+        if: steps.token.outputs.build == 'true'
         run: |
           packer validate \
             -var "linode_token=${LINODE_TOKEN}" \
@@ -130,6 +156,7 @@ jobs:
         # on the sensitive variable check; add a check for this if needed).
 
       - name: Packer build
+        if: steps.token.outputs.build == 'true'
         run: |
           packer build \
             -var "linode_token=${LINODE_TOKEN}" \
@@ -156,29 +183,51 @@ jobs:
       HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
 
     steps:
+      # A push builds only where the HCLOUD_TOKEN secret is set, so a fork or a
+      # forge without the cloud account skips every step (and spends a few
+      # seconds). Started by hand, a missing token is an error.
+      - name: Check for the HCLOUD_TOKEN secret
+        id: token
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ -n "$HCLOUD_TOKEN" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = workflow_dispatch ]; then
+            echo "::error::No HCLOUD_TOKEN secret: add it to the repository's Actions secrets."
+            exit 1
+          else
+            echo "::notice::No HCLOUD_TOKEN secret: the Hetzner snapshot is not built."
+          fi
+
       - name: Check out repository
+        if: steps.token.outputs.build == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The samples are git submodules (samples/<name>).
           submodules: true
 
       - name: Set up Packer
+        if: steps.token.outputs.build == 'true'
         uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
         with:
           version: "1.16.1"
 
       - name: Set up Python and install Ansible
-        run: |
-          python3 -m pip install --upgrade pip
-          pip install -r ci/requirements.txt
+        if: steps.token.outputs.build == 'true'
+        # In a virtualenv, first on PATH for the later steps (ci/ci-venv.sh).
+        run: . ci/ci-venv.sh
 
       - name: Install Ansible collections
+        if: steps.token.outputs.build == 'true'
         run: ansible-galaxy collection install -r requirements.yml
 
       - name: Packer init (download Hetzner plugin)
+        if: steps.token.outputs.build == 'true'
         run: packer init packer/builds/hetzner/
 
       - name: Packer validate
+        if: steps.token.outputs.build == 'true'
         run: |
           packer validate \
             -var "hcloud_token=${HCLOUD_TOKEN}" \
@@ -186,6 +235,7 @@ jobs:
             packer/builds/hetzner/
 
       - name: Packer build
+        if: steps.token.outputs.build == 'true'
         run: |
           packer build \
             -var "hcloud_token=${HCLOUD_TOKEN}" \

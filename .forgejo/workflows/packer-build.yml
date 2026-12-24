@@ -26,7 +26,15 @@
 # packer-build.yml — Automated golden image builds via Forgejo Actions
 #
 # Triggers when bootstrap roles or their configuration change, ensuring the
-# golden image always reflects the current state of the playbook.
+# golden image always reflects the current state of the playbook. A push
+# builds a platform only where its token secret (LINODE_TOKEN, HCLOUD_TOKEN)
+# is set: without it the job skips its steps, so a fork or a forge with no
+# cloud account spends a few seconds, not a failed build. By hand, a missing
+# token is an error.
+#
+# The jobs run on ubuntu-latest, unless the repository variable CI_RUNNER
+# names another label: Packer is installed for amd64, and some forges'
+# ubuntu-latest can also be an arm64 machine (lint.yml, "THE RUNNER").
 #
 # INCLUDED PLATFORMS: Linode and Hetzner Cloud (cloud platforms with
 # straightforward API authentication — no ISO or local hypervisor required).
@@ -97,7 +105,7 @@ jobs:
   # ===========================================================================
   build-linode:
     name: Build Linode image
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
 
     # Skip this job when workflow_dispatch specifies hetzner only.
     if: >-
@@ -111,16 +119,42 @@ jobs:
       LINODE_TOKEN: ${{ secrets.LINODE_TOKEN }}
 
     steps:
+      # A push builds only where the LINODE_TOKEN secret is set, so a fork or a
+      # forge without the cloud account skips every step (and spends a few
+      # seconds). Started by hand, a missing token is an error.
+      - name: Check for the LINODE_TOKEN secret
+        id: token
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ -n "$LINODE_TOKEN" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = workflow_dispatch ]; then
+            echo "::error::No LINODE_TOKEN secret: add it to the repository's Actions secrets."
+            exit 1
+          else
+            echo "::notice::No LINODE_TOKEN secret: the Linode image is not built."
+          fi
+
       - name: Check out repository
+        if: steps.token.outputs.build == 'true'
         uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # The samples are git submodules (samples/<name>).
           submodules: true
 
       - name: Install Packer
+        if: steps.token.outputs.build == 'true'
         # Manual Packer install replaces hashicorp/setup-packer@main which may
         # not be available on self-hosted Forgejo/Gitea act_runner instances.
         run: |
+          # An amd64 build: elsewhere it fails with "Exec format error".
+          if [ "$(uname -m)" != x86_64 ]; then
+            echo "::error::This runner is $(uname -m), and Packer is installed for amd64:" \
+              "set the repository variable CI_RUNNER to the label of an amd64 runner" \
+              "(ci/README.md, \"What runs automatically\")."
+            exit 1
+          fi
           # The zip's sha256, from HashiCorp's signed SHA256SUMS for this version:
           # change both together (ci/README.md,
           # "Upgrading Packer and its plugins").
@@ -132,17 +166,20 @@ jobs:
           packer version
 
       - name: Set up Python and install Ansible
-        run: |
-          python3 -m pip install --upgrade pip
-          pip install -r ci/requirements.txt
+        if: steps.token.outputs.build == 'true'
+        # In a virtualenv, first on PATH for the later steps (ci/ci-venv.sh).
+        run: . ci/ci-venv.sh
 
       - name: Install Ansible collections
+        if: steps.token.outputs.build == 'true'
         run: ansible-galaxy collection install -r requirements.yml
 
       - name: Packer init (download Linode plugin)
+        if: steps.token.outputs.build == 'true'
         run: packer init packer/builds/linode/
 
       - name: Packer validate
+        if: steps.token.outputs.build == 'true'
         run: |
           packer validate \
             -var "linode_token=${LINODE_TOKEN}" \
@@ -154,6 +191,7 @@ jobs:
         # on the sensitive variable check; add a check for this if needed).
 
       - name: Packer build
+        if: steps.token.outputs.build == 'true'
         run: |
           packer build \
             -var "linode_token=${LINODE_TOKEN}" \
@@ -168,7 +206,7 @@ jobs:
   # ===========================================================================
   build-hetzner:
     name: Build Hetzner snapshot
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
 
     # Skip this job when workflow_dispatch specifies linode only.
     if: >-
@@ -180,16 +218,42 @@ jobs:
       HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
 
     steps:
+      # A push builds only where the HCLOUD_TOKEN secret is set, so a fork or a
+      # forge without the cloud account skips every step (and spends a few
+      # seconds). Started by hand, a missing token is an error.
+      - name: Check for the HCLOUD_TOKEN secret
+        id: token
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ -n "$HCLOUD_TOKEN" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = workflow_dispatch ]; then
+            echo "::error::No HCLOUD_TOKEN secret: add it to the repository's Actions secrets."
+            exit 1
+          else
+            echo "::notice::No HCLOUD_TOKEN secret: the Hetzner snapshot is not built."
+          fi
+
       - name: Check out repository
+        if: steps.token.outputs.build == 'true'
         uses: https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # The samples are git submodules (samples/<name>).
           submodules: true
 
       - name: Install Packer
+        if: steps.token.outputs.build == 'true'
         # Manual Packer install replaces hashicorp/setup-packer@main which may
         # not be available on self-hosted Forgejo/Gitea act_runner instances.
         run: |
+          # An amd64 build: elsewhere it fails with "Exec format error".
+          if [ "$(uname -m)" != x86_64 ]; then
+            echo "::error::This runner is $(uname -m), and Packer is installed for amd64:" \
+              "set the repository variable CI_RUNNER to the label of an amd64 runner" \
+              "(ci/README.md, \"What runs automatically\")."
+            exit 1
+          fi
           # The zip's sha256, from HashiCorp's signed SHA256SUMS for this version:
           # change both together (ci/README.md,
           # "Upgrading Packer and its plugins").
@@ -201,17 +265,20 @@ jobs:
           packer version
 
       - name: Set up Python and install Ansible
-        run: |
-          python3 -m pip install --upgrade pip
-          pip install -r ci/requirements.txt
+        if: steps.token.outputs.build == 'true'
+        # In a virtualenv, first on PATH for the later steps (ci/ci-venv.sh).
+        run: . ci/ci-venv.sh
 
       - name: Install Ansible collections
+        if: steps.token.outputs.build == 'true'
         run: ansible-galaxy collection install -r requirements.yml
 
       - name: Packer init (download Hetzner plugin)
+        if: steps.token.outputs.build == 'true'
         run: packer init packer/builds/hetzner/
 
       - name: Packer validate
+        if: steps.token.outputs.build == 'true'
         run: |
           packer validate \
             -var "hcloud_token=${HCLOUD_TOKEN}" \
@@ -219,6 +286,7 @@ jobs:
             packer/builds/hetzner/
 
       - name: Packer build
+        if: steps.token.outputs.build == 'true'
         run: |
           packer build \
             -var "hcloud_token=${HCLOUD_TOKEN}" \

@@ -26,7 +26,8 @@
 #                     check-vars-consumed.py , check-profiles.py ,
 #                     check-doc-links.py , check-samples.py , check-readme-skeleton.py ,
 #                     check-alert-path.py , check-jinja-backslashes.py ,
-#                     check-run-gates.py , check-role-parity.sh
+#                     check-run-gates.py , check-role-parity.sh ,
+#                     check-workflow-copies.py
 #   yamllint        — YAML structure across all .yml files
 #   shellcheck      — the bash scripts in packer/scripts/ and ci/
 #   packer          — fmt, then validate every platform (ci/check-packer.sh)
@@ -79,8 +80,10 @@ jobs:
 
       - name: Install Ansible, ansible-lint and yamllint
         id: tools
+        # In a virtualenv of the job's own, first on PATH for the later steps
+        # (ci/ci-venv.sh says why).
         run: |
-          pip install -r ci/requirements.txt
+          . ci/ci-venv.sh
           # ansible-lint resolves collection-qualified module names.
           ansible-galaxy collection install -r requirements.yml
 
@@ -157,6 +160,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash ci/check-role-parity.sh
 
+      - name: The Gitea workflows are copies of the Forgejo ones
+        if: ${{ !cancelled() }}
+        run: python3 ci/check-workflow-copies.py
+
       # Structure errors (indentation, document start) fail; long lines warn
       # (.yamllint.yml).
       - name: yamllint
@@ -168,8 +175,11 @@ jobs:
       - name: shellcheck (packer and CI scripts)
         if: ${{ !cancelled() }}
         run: |
-          command -v shellcheck >/dev/null || sudo apt-get install -y shellcheck
-          shellcheck packer/scripts/*.sh ci/molecule-run.sh
+          command -v shellcheck >/dev/null || {
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq shellcheck
+          }
+          shellcheck packer/scripts/*.sh ci/molecule-run.sh ci/ci-venv.sh
 
       - name: Set up Packer
         id: packer
