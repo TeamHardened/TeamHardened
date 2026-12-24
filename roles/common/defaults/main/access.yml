@@ -130,6 +130,27 @@ exit_node_blocked_networks:
   - fe80::/10          # link-local
   - ff00::/8           # multicast
 
+# §doc tor.enable-setting — SSH as a Tor onion service
+# -----------------------------------------------------------------------------
+# SSH as a Tor onion service
+#
+# true publishes this host's SSH as a Tor onion service: an address ending
+# in .onion that only Tor reaches, through circuits that hide where this
+# host is and who connects to it. Only the admins whose admin_users entry
+# has an onion_client_key can even find the service (restricted discovery,
+# Tor's "client authorization"): without the key, Tor cannot read the
+# service's descriptor, so the address alone leads nowhere. Login still
+# takes the SSH key and the TOTP code.
+#
+# With firewall_ssh_public_enabled: false as well, SSH is reachable ONLY as
+# this onion service (and over a VPN, if one is on): the host's public
+# address answers nothing on the SSH port, so scanners never reach sshd. Set
+# that only once a run has connected over the onion (the firewall role
+# refuses otherwise), and keep the provider's console as the way back in.
+# Learn: roles/tor/README.md#an-address-only-tor-reaches
+# -----------------------------------------------------------------------------
+tor_ssh_onion_enabled: false
+
 # §doc knockd.enable-setting — Port knocking on or off, and the sequence
 # -----------------------------------------------------------------------------
 # Port knocking — pre-authentication barrier for SSH

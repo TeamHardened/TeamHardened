@@ -1,0 +1,91 @@
+#!/bin/bash
+# Managed by Ansible — do not edit manually.
+# Role: tor | Template: tor-onion-check.j2
+# Deployed to: /usr/local/sbin/tor-onion-check
+#
+{# §doc tor.check — The onion service's health check #}
+# Raises an alert when the SSH onion service is down, and a notice when it
+# is back. Run every {{ tor_check_interval_minutes }} minutes by tor-onion-check.timer.
+#
+# Down means one of:
+#   - Tor ({{ tor_service }}) is not running;
+#   - since it last started, it has not finished joining the Tor network
+#     ("Bootstrapped 100%" in its log): it cannot publish the service;
+#   - the service's address file ({{ tor_onion_dir }}/hostname) is gone;
+#   - no admin key is left in authorized_clients/: nobody can find it.
+#
+# Why: when SSH is reachable only as this onion service, a Tor that stopped
+# or cannot reach the network locks every admin out; the provider's console
+# is then the only way in. Seen early, it is fixed while a session is still
+# open, or before the public port is closed.
+#
+#   tor-onion-check           alert once when down, notice once back
+#   tor-onion-check --print   print the state, exit 1 when down
+#
+# Testing: HOST_ALERT_DRY_RUN=1 prints the emails instead of raising them.
+
+set -uo pipefail
+
+STATE=/var/lib/host-alert/tor-onion.down
+mkdir -p /var/lib/host-alert 2>/dev/null
+
+# Counted as they are added: bash's array length syntax opens a Jinja
+# comment, which this template cannot contain.
+problems=()
+count=0
+problem() { problems+=("$1"); count=$((count + 1)); }
+
+if ! systemctl is-active --quiet {{ tor_service }}; then
+    problem "Tor ({{ tor_service }}) is not running."
+else
+    # Only this run of the service: an old "Bootstrapped 100%" from before a
+    # restart says nothing about now.
+    invocation=$(systemctl show -p InvocationID --value {{ tor_service }})
+    if ! journalctl -q -o cat _SYSTEMD_INVOCATION_ID="$invocation" 2>/dev/null \
+            | grep -q 'Bootstrapped 100%'; then
+        problem "Tor has not joined the Tor network since it started (no \"Bootstrapped 100%\" in its log)."
+    fi
+fi
+if [ ! -s {{ tor_onion_dir }}/hostname ]; then
+    problem "The onion service's address file ({{ tor_onion_dir }}/hostname) is missing."
+fi
+if ! compgen -G '{{ tor_onion_dir }}/authorized_clients/*.auth' > /dev/null; then
+    problem "No admin key is left in {{ tor_onion_dir }}/authorized_clients/: nobody can find the service."
+fi
+
+if [ "${1:-}" = --print ]; then
+    if [ "$count" -eq 0 ]; then
+        echo "The SSH onion service is up: $(cat {{ tor_onion_dir }}/hostname)"
+        exit 0
+    fi
+    printf '%s\n' "${problems[@]}"
+    exit 1
+fi
+
+report() {
+    echo "$1"
+    echo
+    printf '  - %s\n' "${problems[@]}"
+    echo
+    echo "Tor's last log lines:"
+    journalctl -q -n 20 -u {{ tor_service }} 2>&1 | sed 's/^/  /'
+}
+
+if [ "$count" -gt 0 ] && [ ! -e "$STATE" ]; then
+    {
+        report "The SSH onion service of {{ server_hostname }} is down:"
+        echo
+        echo "While it is, the admins cannot reach SSH over the onion. If SSH is reachable"
+        echo "only that way (firewall_ssh_public_enabled: false), log in from the"
+        echo "provider's console, then look at: systemctl status {{ tor_service }}"
+        echo "Another notice follows once it is back."
+    } | host-alert --tag tor-onion-check --severity err \
+        --subject "The SSH onion service of {{ server_hostname }} is down" \
+        && touch "$STATE"
+elif [ "$count" -eq 0 ] && [ -e "$STATE" ]; then
+    echo "The SSH onion service of {{ server_hostname }} is up again." \
+        | host-alert --tag tor-onion-check --severity notice \
+            --subject "The SSH onion service of {{ server_hostname }} is up again" \
+        && rm -f "$STATE"
+fi
+exit 0

@@ -1,0 +1,8 @@
+# Managed by Ansible (tor role) — do not edit manually.
+[Unit]
+Description=Alert when the SSH onion service is down
+After={{ tor_service }}.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tor-onion-check

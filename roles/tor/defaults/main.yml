@@ -1,0 +1,44 @@
+---
+# =============================================================================
+# tor role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml . The
+# on/off switch is a shared setting (the firewall reads it too), in
+# roles/common/defaults/main/access.yml ; each admin's key is the
+# onion_client_key of their admin_users entry.
+# =============================================================================
+
+# §doc tor.settings — Which Tor, and the onion service's limits
+# =============================================================================
+# Tor — the onion service's options
+# (only active when tor_ssh_onion_enabled: true)
+# Learn: roles/tor/README.md#c-tor-and-arti
+# =============================================================================
+
+# Which Tor publishes the onion service. ctor: the Tor Project's C
+# implementation, mature, with proof-of-work defense against floods of
+# connections. arti (Tor's Rust rewrite) is refused for now: no supported
+# distribution and not the Tor Project itself ships a package or a signed
+# binary of a release recent enough (restricted discovery needs 1.7.0,
+# taking over C tor's keys 1.8.0). The onion service's keys are kept where
+# Arti can import them once it is packaged.
+tor_implementation: ctor # ctor (arti: once packaged)
+
+# Proof-of-work defense (HiddenServicePoWDefensesEnabled): when the service
+# is flooded with connection attempts, Tor asks clients to solve a small
+# puzzle first, and serves those that did. A flood then costs the attacker
+# far more than it costs you. Clients do the work without being asked.
+tor_onion_pow_enabled: true
+
+# At most this many SSH connections at once over one Tor circuit; a circuit
+# that asks for more is closed. Ansible opens one connection and reuses it
+# (ansible-connect), so 10 leaves room for a few admins' sessions on the same
+# workstation while stopping one circuit from piling connections onto sshd.
+tor_onion_max_streams: 10
+
+# How often the onion service's health is checked, in minutes: the Tor
+# service running, connected to the Tor network, and its address in place.
+# The first failure raises an alert, and its recovery another one; while
+# SSH is reachable only as this onion service, a broken Tor locks the
+# admins out, so this is checked often.
+tor_check_interval_minutes: 15

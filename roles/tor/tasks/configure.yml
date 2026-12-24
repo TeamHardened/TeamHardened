@@ -1,0 +1,230 @@
+---
+# =============================================================================
+# tasks/configure.yml — the onion service, its clients, its way out, its check
+# =============================================================================
+
+# §doc tor.apply — Changes applied without dropping the sessions
+# How a change reaches the running Tor. A reload (SIGHUP) rereads the torrc
+# and the admins' keys and keeps every circuit open, so an SSH session over
+# the onion, this run's own included, survives it. A restart is needed where
+# a reload cannot do: the first configuration (the package started Tor with
+# its own settings) and a change to the service's sandbox (the drop-in
+# below), which systemd applies only at a start. A restart drops the
+# sessions over the onion, so when this run itself arrives over the onion, a
+# sandbox change waits for Tor's next restart instead.
+- name: Check whether the onion service exists already
+  ansible.builtin.stat:
+    path: "{{ tor_onion_dir }}/hostname"
+  register: _tor_hostname_before
+
+- name: Read the address this SSH session arrived on
+  ansible.builtin.command: printenv SSH_CONNECTION
+  become: false
+  register: _tor_ssh_session
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Create the drop-in directory for the tor service
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ tor_service }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Confine the tor service further (systemd drop-in)
+  ansible.builtin.template:
+    src: tor-hardening.conf.j2
+    dest: "/etc/systemd/system/{{ tor_service }}.service.d/tor-hardening.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  register: _tor_dropin
+  notify: Apply the tor configuration
+
+- name: Note how to apply configuration changes
+  ansible.builtin.set_fact:
+    _tor_over_onion: "{{ ((_tor_ssh_session.stdout | trim).split() + ['', '', ''])[2] in ['127.0.0.1', '::1'] }}"
+    _tor_apply: >-
+      {{ 'restarted' if (not _tor_hostname_before.stat.exists
+                         or (_tor_dropin is changed and not ((_tor_ssh_session.stdout | trim).split() + ['', '', ''])[2] in ['127.0.0.1', '::1']))
+         else 'reloaded' }}
+
+- name: Say when a sandbox change waits for Tor's next restart
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  The tor service's sandbox changed, but this run is connected over
+      the onion service, and a restart would cut it off. Tor was reloaded
+      instead; the new sandbox applies at its next restart (a reboot, or
+      `sudo systemctl restart {{ tor_service }}` from a session over another
+      path).
+  when:
+    - _tor_dropin is changed
+    - _tor_hostname_before.stat.exists
+    - _tor_over_onion | bool
+
+# Tor refuses to use an onion service directory that any other account can
+# read: it holds the service's private key, and whoever has that key can
+# take over the address.
+- name: Create the onion service's directories (Tor's account only)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ tor_user }}"
+    group: "{{ tor_user }}"
+    mode: "0700"
+  loop:
+    - "{{ tor_onion_dir }}"
+    - "{{ tor_onion_dir }}/authorized_clients"
+
+# §doc tor.clients — Each admin's key, and no one else's
+# One file per admin with an onion_client_key: Tor encrypts the service's
+# descriptor to each listed key, so only those admins can find the service.
+# An admin who is suspended, removed or has no key loses their file below,
+# and with it the means to find the service at all.
+- name: List the admins who may find the onion service
+  ansible.builtin.set_fact:
+    _tor_clients: >-
+      {{ admin_users | rejectattr('suspended') | selectattr('onion_client_key', 'defined')
+         | selectattr('onion_client_key') | list }}
+
+- name: Write each admin's public key (authorized_clients)
+  ansible.builtin.copy:
+    dest: "{{ tor_onion_dir }}/authorized_clients/{{ item.name }}.auth"
+    content: "descriptor:x25519:{{ item.onion_client_key }}\n"
+    owner: "{{ tor_user }}"
+    group: "{{ tor_user }}"
+    mode: "0600"
+  loop: "{{ _tor_clients }}"
+  loop_control:
+    label: "{{ item.name }}"
+  notify: Apply the tor configuration
+
+- name: Find the keys of admins no longer listed
+  ansible.builtin.find:
+    paths: "{{ tor_onion_dir }}/authorized_clients"
+    patterns: ["*"]
+    hidden: true
+  register: _tor_auth_files
+
+- name: Remove the keys of admins no longer listed
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ _tor_auth_files.files | map(attribute='path')
+       | reject('in', _tor_clients | map(attribute='name')
+                      | map('regex_replace', '^(.*)$', tor_onion_dir ~ '/authorized_clients/\1.auth') | list)
+       | list }}
+  notify: Apply the tor configuration
+
+# §doc tor.verify — The configuration checked before it is used
+# Checked by tor itself before it replaces the running file: a torrc tor
+# cannot read would stop the service at its next start, and with SSH reachable
+# only as this onion service, that is a lockout.
+- name: Write the Tor configuration
+  ansible.builtin.template:
+    src: torrc.j2
+    dest: /etc/tor/torrc
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "{{ tor_verify_command }}"
+  notify: Apply the tor configuration
+
+- name: Read Tor's account ID
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ tor_user }}"
+
+- name: Let Tor's account out to the Tor network (egress filtering)
+  ansible.builtin.include_role:
+    name: firewall
+    tasks_from: account_egress.yml
+  vars:
+    firewall_account_egress_name: tor
+    firewall_account_egress_owner: tor role
+    firewall_account_egress_uid: "{{ ansible_facts.getent_passwd[tor_user][1] }}"
+    firewall_account_egress_why: >-
+      Tor (the tor role) reaches relays all over the internet, each on the
+      port it chose: no address or port list could name them.
+    firewall_account_egress_state: present
+
+- name: Start Tor at boot
+  ansible.builtin.systemd_service:
+    name: "{{ tor_boot_service }}"
+    enabled: true
+
+- name: Start Tor
+  ansible.builtin.systemd_service:
+    name: "{{ tor_service }}"
+    state: started
+
+- name: Apply the configuration now
+  ansible.builtin.meta: flush_handlers
+
+# Tor writes the address once it has made the service's keys, within seconds
+# of starting.
+- name: Wait for the onion service's address
+  ansible.builtin.wait_for:
+    path: "{{ tor_onion_dir }}/hostname"
+    timeout: 60
+  when: not ansible_check_mode
+
+- name: Read the onion service's address
+  ansible.builtin.slurp:
+    src: "{{ tor_onion_dir }}/hostname"
+  register: _tor_hostname
+  when: not ansible_check_mode
+
+# §doc tor.address-file — The address, kept beside the host's other files
+# On the controller, so the admins can find it without logging in: it is
+# what goes in ansible_host once the run should connect over the onion.
+- name: Create the host's host_vars directory on the controller
+  ansible.builtin.file:
+    path: "{{ tor_onion_address_file | dirname }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  become: false
+  when: not ansible_check_mode
+
+- name: Save the onion address on the controller
+  ansible.builtin.copy:
+    dest: "{{ tor_onion_address_file }}"
+    content: |
+      # Written by the tor role on every run: this host's SSH onion service.
+      # Only the admins whose onion_client_key the host lists can reach it.
+      tor_onion_address: {{ _tor_hostname.content | b64decode | trim }}
+    mode: "0644"
+  delegate_to: localhost
+  become: false
+  when: not ansible_check_mode
+
+- name: Deploy the onion service check
+  ansible.builtin.template:
+    src: tor-onion-check.j2
+    dest: /usr/local/sbin/tor-onion-check
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Deploy the onion service check's service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - tor-onion-check.service
+    - tor-onion-check.timer
+  register: _tor_check_units
+
+- name: Enable the onion service check
+  ansible.builtin.systemd_service:
+    name: tor-onion-check.timer
+    state: started
+    enabled: true
+    daemon_reload: "{{ _tor_check_units is changed }}"

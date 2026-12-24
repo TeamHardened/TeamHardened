@@ -68,6 +68,12 @@
 #     ssh-rsa              (legacy; use 4096-bit minimum)
 #     ecdsa-sha2-nistp256  (elliptic curve)
 #     sk-ssh-ed25519@openssh.com  (hardware security key, e.g. YubiKey)
+#
+# onion_client_key — optional: this admin's key for the SSH onion service
+#   (tor_ssh_onion_enabled), the PUBLIC half of an x25519 key pair, 52
+#   characters of base32. Make the pair on your workstation with
+#   scripts/onion-client-key.py, which keeps the private half there; the
+#   onion service is found only by the admins whose key is listed.
 # Learn: roles/users/README.md#one-person-one-account
 # -----------------------------------------------------------------------------
 

@@ -1,0 +1,9 @@
+---
+# A reload (SIGHUP) once the service exists, a restart where a reload cannot
+# apply the change (tasks/configure.yml says which). daemon_reload: systemd
+# reads a changed drop-in first.
+- name: Apply the tor configuration
+  ansible.builtin.systemd_service:
+    name: "{{ tor_service }}"
+    state: "{{ _tor_apply | default('reloaded') }}"
+    daemon_reload: true

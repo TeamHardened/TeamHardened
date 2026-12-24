@@ -1,0 +1,64 @@
+# /etc/tor/torrc
+# Managed by Ansible (tor role) — do not edit manually.
+#
+# This Tor does one thing: it publishes this host's SSH as an onion service.
+# It is not a relay, an exit or a proxy for this host's own programs.
+
+{# §doc tor.torrc — Tor as an onion service and nothing else #}
+# No SOCKS port: nothing on this host sends its own traffic through Tor, so
+# no program here can use it to reach the internet past the firewall's
+# egress rules (egress filtering lets Tor's account out, and only it).
+SocksPort 0
+
+# No control port or socket: either would let whoever reaches it
+# reconfigure Tor, read the onion service's state, or add services of their
+# own. (Debian's defaults open a socket for the debian-tor group; this turns
+# it off.)
+ControlPort 0
+ControlSocket 0
+CookieAuthentication 0
+
+# Tor's own seccomp filter (Sandbox 1) stays off: it forbids Tor to read
+# the onion service's directory again on a reload, so Tor exits instead and
+# every SSH session over the onion drops. The system-call filter of its
+# systemd unit (the role's drop-in, tor-hardening.conf) takes its place.
+
+# Not a relay or an exit, and it says so to the network.
+ExitRelay 0
+ExitPolicy reject *:*
+
+# Logs go to the journal, at notice level: start, connection to the Tor
+# network ("Bootstrapped 100%"), and problems. Not the connections.
+Log notice syslog
+
+DataDirectory /var/lib/tor
+
+{# §doc tor.service — The onion service and its defenses #}
+# The onion service: its keys and address in {{ tor_onion_dir }}
+# (hostname holds the .onion address). The onion's port {{ ssh_port }} goes to
+# sshd on loopback, which sshd already listens on, so the onion opens no new
+# port on any interface.
+HiddenServiceDir {{ tor_onion_dir }}
+HiddenServicePort {{ ssh_port }} 127.0.0.1:{{ ssh_port }}
+
+# Restricted discovery (Tor's "client authorization"): the service's
+# descriptor, which tells a client how to reach it, is encrypted to the keys
+# in {{ tor_onion_dir }}/authorized_clients/ , one file per admin. Without
+# one of those keys, the address alone leads nowhere: Tor cannot even find
+# the service, let alone connect.
+
+# At most {{ tor_onion_max_streams }} SSH connections at once over one circuit, and a
+# circuit that asks for more is closed: one client cannot pile connections
+# onto sshd.
+HiddenServiceMaxStreams {{ tor_onion_max_streams }}
+HiddenServiceMaxStreamsCloseCircuit 1
+
+# The introduction points (the relays clients first contact) limit how fast
+# introduction requests arrive, before they cost this host anything.
+HiddenServiceEnableIntroDoSDefense 1
+{% if tor_onion_pow_enabled | bool %}
+
+# Proof-of-work defense: under a flood of connection attempts, clients must
+# solve a small puzzle first, and those that did are served first.
+HiddenServicePoWDefensesEnabled 1
+{% endif %}

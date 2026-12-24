@@ -124,7 +124,7 @@ firewall_ssh_interfaces: [eth2]
 1. Make sure you can reach the host over that network, and set `ansible_host` in hosts.yml to its address there.
 2. Set `firewall_ssh_interfaces` and run the playbook.
 
-The run [refuses](../roles/firewall/tasks/main.yml#L422 "§doc firewall.ssh-interfaces") a name the host does not have, and refuses while it connects through an interface not on the list: it would cut itself off. Each listed interface gets its own rate-limited SSH rule, added before the rule for every interface is deleted. The VPN interfaces (tailscale0, wg0) let SSH through whatever the list says, so [Tailscale or WireGuard](remote-access.md) stays a way in.
+The run [refuses](../roles/firewall/tasks/main.yml#L431 "§doc firewall.ssh-interfaces") a name the host does not have, and refuses while it connects through an interface not on the list: it would cut itself off. Each listed interface gets its own rate-limited SSH rule, added before the rule for every interface is deleted. The VPN interfaces (tailscale0, wg0) let SSH through whatever the list says, so [Tailscale or WireGuard](remote-access.md) stays a way in.
 
 sshd itself still listens on every address; the firewall decides where it can be reached, as for every other port. If the firewall were ever stopped, SSH would answer on every interface again, still behind its key and TOTP.
 

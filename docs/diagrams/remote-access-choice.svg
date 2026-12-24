@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 472" width="800" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 552" width="800" role="img" aria-labelledby="title desc">
   <title id="title">Choosing a remote-access role</title>
-  <desc id="desc">Three questions lead to one of four roles. Who needs to connect? If the public, to a website or API published from a container: cloudflared, an outbound tunnel to Cloudflare with no inbound port and the host IP hidden. If only your admins, for SSH and admin tools: is hiding the SSH port from scanners enough? If yes: knockd, which keeps SSH closed until a client sends the secret knock. If no, because you also want private access to admin web UIs or traffic between hosts: is it OK to depend on a coordination server? If yes, Tailscale’s service or self-hosted Headscale: tailscale, which handles NAT and changing IPs with login through an identity provider. If no, everything self-managed: wireguard, a kernel WireGuard mesh that needs static IPs or DDNS.</desc>
+  <desc id="desc">Three questions lead to one of five roles. Who needs to connect? If the public, to a website or API published from a container: cloudflared, an outbound tunnel to Cloudflare with no inbound port and the host IP hidden. If only your admins, for SSH and admin tools: is hiding the SSH port from scanners enough? If yes: knockd, which keeps SSH closed until a client sends the secret knock; or, with no SSH port open at all and the host’s address hidden: tor, which publishes SSH as an onion service that only admins with a key can find. If no, because you also want private access to admin web UIs or traffic between hosts: is it OK to depend on a coordination server? If yes, Tailscale’s service or self-hosted Headscale: tailscale, which handles NAT and changing IPs with login through an identity provider. If no, everything self-managed: wireguard, a kernel WireGuard mesh that needs static IPs or DDNS.</desc>
   <style>
     /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
     .panel { fill: #f8fafc; stroke: #d0d7de; }
@@ -61,7 +61,7 @@
       <path class="head-watch" d="M0 0L10 5L0 10z"/>
     </marker>
   </defs>
-  <rect class="panel" x="0.5" y="0.5" width="799" height="471" rx="12"/>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="551" rx="12"/>
   <!-- Question 1 -->
   <rect class="neutral" x="24" y="24" width="264" height="64" rx="8"/>
   <text class="ink title" x="40" y="61">Who needs to connect?</text>
@@ -70,9 +70,9 @@
   <text class="ink title" x="40" y="172">Is hiding the SSH port</text>
   <text class="ink title" x="40" y="192">from scanners enough?</text>
   <!-- Question 3 -->
-  <rect class="neutral" x="24" y="264" width="264" height="64" rx="8"/>
-  <text class="ink title" x="40" y="292">OK to depend on a</text>
-  <text class="ink title" x="40" y="312">coordination server?</text>
+  <rect class="neutral" x="24" y="344" width="264" height="64" rx="8"/>
+  <text class="ink title" x="40" y="372">OK to depend on a</text>
+  <text class="ink title" x="40" y="392">coordination server?</text>
   <!-- Answer: cloudflared -->
   <rect class="control" x="520" y="24" width="256" height="64" rx="8"/>
   <text class="t-control title" x="536" y="48">cloudflared</text>
@@ -88,25 +88,33 @@
   <text class="muted small" x="536" y="202">client sends the secret knock</text>
   <path class="line" d="M288 176H516" marker-end="url(#arrow)"/>
   <text class="muted small" x="404" y="170" text-anchor="middle">yes</text>
+  <!-- Answer: tor -->
+  <rect class="control" x="520" y="224" width="256" height="64" rx="8"/>
+  <text class="t-control title" x="536" y="248">tor</text>
+  <text class="muted small" x="536" y="266">SSH as an onion service; only</text>
+  <text class="muted small" x="536" y="282">admins with a key can find it</text>
+  <path class="line" d="M288 196H460V256H516" marker-end="url(#arrow)"/>
+  <text class="muted small" x="452" y="226" text-anchor="end">or: no SSH port open at all,</text>
+  <text class="muted small" x="452" y="242" text-anchor="end">the host’s address hidden</text>
   <!-- Answer: tailscale -->
-  <rect class="control" x="520" y="264" width="256" height="64" rx="8"/>
-  <text class="t-control title" x="536" y="288">tailscale</text>
-  <text class="muted small" x="536" y="306">handles NAT and changing IPs;</text>
-  <text class="muted small" x="536" y="322">login through an identity provider</text>
-  <path class="line" d="M288 296H516" marker-end="url(#arrow)"/>
-  <text class="muted small" x="404" y="274" text-anchor="middle">yes: Tailscale’s service,</text>
-  <text class="muted small" x="404" y="290" text-anchor="middle">or self-hosted Headscale</text>
+  <rect class="control" x="520" y="344" width="256" height="64" rx="8"/>
+  <text class="t-control title" x="536" y="368">tailscale</text>
+  <text class="muted small" x="536" y="386">handles NAT and changing IPs;</text>
+  <text class="muted small" x="536" y="402">login through an identity provider</text>
+  <path class="line" d="M288 376H516" marker-end="url(#arrow)"/>
+  <text class="muted small" x="404" y="354" text-anchor="middle">yes: Tailscale’s service,</text>
+  <text class="muted small" x="404" y="370" text-anchor="middle">or self-hosted Headscale</text>
   <!-- Answer: wireguard -->
-  <rect class="control" x="520" y="384" width="256" height="64" rx="8"/>
-  <text class="t-control title" x="536" y="408">wireguard</text>
-  <text class="muted small" x="536" y="426">kernel WireGuard mesh;</text>
-  <text class="muted small" x="536" y="442">needs static IPs or DDNS</text>
+  <rect class="control" x="520" y="464" width="256" height="64" rx="8"/>
+  <text class="t-control title" x="536" y="488">wireguard</text>
+  <text class="muted small" x="536" y="506">kernel WireGuard mesh;</text>
+  <text class="muted small" x="536" y="522">needs static IPs or DDNS</text>
   <!-- Down: the other answers -->
   <path class="line" d="M156 88V140" marker-end="url(#arrow)"/>
   <text class="muted small" x="168" y="112" text-anchor="start">only your admins: SSH and admin tools</text>
-  <path class="line" d="M156 208V260" marker-end="url(#arrow)"/>
-  <text class="muted small" x="168" y="226" text-anchor="start">no: also private access to admin web UIs,</text>
-  <text class="muted small" x="168" y="242" text-anchor="start">or traffic between hosts</text>
-  <path class="line" d="M156 328V416H516" marker-end="url(#arrow)"/>
-  <text class="muted small" x="168" y="368" text-anchor="start">no: everything self-managed</text>
+  <path class="line" d="M156 208V340" marker-end="url(#arrow)"/>
+  <text class="muted small" x="168" y="290" text-anchor="start">no: also private access to admin web UIs,</text>
+  <text class="muted small" x="168" y="306" text-anchor="start">or traffic between hosts</text>
+  <path class="line" d="M156 408V496H516" marker-end="url(#arrow)"/>
+  <text class="muted small" x="168" y="448" text-anchor="start">no: everything self-managed</text>
 </svg>

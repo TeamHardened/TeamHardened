@@ -1,0 +1,106 @@
+---
+# §doc firewall.account-egress — One service account out to any address
+# =============================================================================
+# firewall role — one system account's way out under egress filtering
+#
+# Included by a role whose service must reach destinations no allowlist can
+# name: Tor (the tor role) connects to relays all over the internet, on
+# whatever port each relay chose. Opening those ports for the whole host
+# would let any program out; this block lets out that one account's new TCP
+# connections (iptables' owner match, on the process's UID) and leaves every
+# other program to the egress rules.
+#
+# A block in before.rules and before6.rules, like the jump host's
+# (jump_egress.yml): UFW rebuilds it on every reload and at boot, before its
+# own allow and deny rules. Only with firewall_egress_enabled; with it off
+# the host may already connect anywhere, and the block is taken out.
+#
+# Parameters:
+#   firewall_account_egress_name   short name, for the chain and the marker (tor)
+#   firewall_account_egress_owner  who includes it, for the marker ("tor role")
+#   firewall_account_egress_uid    the account's numeric UID
+#   firewall_account_egress_why    one comment line: why it may go anywhere
+#   firewall_account_egress_state  present or absent
+# =============================================================================
+
+- name: Note whether the account's block belongs on this host
+  ansible.builtin.set_fact:
+    _firewall_account_egress_on: >-
+      {{ firewall_account_egress_state == 'present' and firewall_egress_enabled | bool }}
+
+- name: Check the account's block
+  when: _firewall_account_egress_on | bool
+  block:
+    - name: Deploy the UFW block validator
+      ansible.builtin.copy:
+        src: ufw-block-validate.sh
+        dest: /usr/local/sbin/ufw-block-validate
+        owner: root
+        group: root
+        mode: "0750"
+
+    # Loaded into a throwaway network namespace first: a block UFW cannot
+    # load would leave the host without its firewall at the next reload.
+    - name: Check the account's egress block for UFW
+      ansible.builtin.template:
+        src: ufw-account-egress.rules.j2
+        dest: "/etc/ufw/{{ firewall_account_egress_name }}-egress-v{{ item }}.rules.checked"
+        owner: root
+        group: root
+        mode: "0640"
+        validate: "/usr/local/sbin/ufw-block-validate {{ item }} %s"
+      vars:
+        firewall_account_egress_family: "{{ item }}"
+      loop: ["4", "6"]
+
+- name: Let the account out (before.rules)
+  ansible.builtin.blockinfile:
+    path: "/etc/ufw/{{ item.file }}"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK — {{ firewall_account_egress_owner }}: its account's way out"
+    insertafter: EOF
+    block: >-
+      {{ lookup('ansible.builtin.template', 'ufw-account-egress.rules.j2',
+                template_vars={'firewall_account_egress_family': item.family})
+         if _firewall_account_egress_on | bool else '' }}
+    state: "{{ 'present' if _firewall_account_egress_on | bool else 'absent' }}"
+    owner: root
+    group: root
+    mode: "0640"
+  loop:
+    - { file: before.rules, family: "4" }
+    - { file: before6.rules, family: "6" }
+  loop_control:
+    label: "{{ item.file }}"
+  register: _firewall_account_egress_block
+
+- name: Remove the checked copies when the block is not needed
+  ansible.builtin.file:
+    path: "/etc/ufw/{{ firewall_account_egress_name }}-egress-v{{ item }}.rules.checked"
+    state: absent
+  loop: ["4", "6"]
+  when: not (_firewall_account_egress_on | bool)
+
+# Now, not in a handler: the service starts right after, and needs its way
+# out from the start.
+- name: Reload UFW so it loads the account's block
+  ansible.builtin.command: ufw reload
+  changed_when: true
+  when: _firewall_account_egress_block is changed
+
+# A reload takes the jump to the account's chain away (UFW rebuilds its own
+# chains), but not the chain itself, which UFW does not know: it would stay
+# loaded, unused, until the next boot. Deleted here.
+- name: Delete the account's chain from the running firewall
+  ansible.builtin.shell: |
+    for cmd in iptables ip6tables; do
+      if "$cmd" -n -L {{ _chain }} > /dev/null 2>&1; then
+        "$cmd" -F {{ _chain }} && "$cmd" -X {{ _chain }} && echo deleted
+      fi
+    done
+  args:
+    executable: /bin/bash
+  vars:
+    _chain: "ufw-{{ firewall_account_egress_name }}-output"
+  register: _firewall_account_egress_chain
+  changed_when: "'deleted' in _firewall_account_egress_chain.stdout"
+  when: not (_firewall_account_egress_on | bool)

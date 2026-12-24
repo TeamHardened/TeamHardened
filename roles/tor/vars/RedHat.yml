@@ -1,0 +1,13 @@
+---
+# Rocky Linux and AlmaLinux: tor from EPEL, which the firewall role already
+# enables (for UFW).
+tor_package: tor
+tor_service: tor
+tor_boot_service: tor
+tor_user: toranon
+
+# How the tor unit checks its configuration before a start (ExecStartPre):
+# run on a new torrc before it replaces the running one.
+tor_verify_command: >-
+  /usr/bin/tor --runasdaemon 0 --defaults-torrc /usr/share/tor/defaults-torrc
+  -f %s --verify-config

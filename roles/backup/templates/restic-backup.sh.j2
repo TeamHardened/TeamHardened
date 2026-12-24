@@ -94,6 +94,11 @@ shopt -u nullglob
 [ -d /var/lib/projects-git ] && SOURCES+=(/var/lib/projects-git)
 {% endif %}
 
+# The SSH onion service's keys (the tor role), when it has one: the private
+# key is the .onion address, and without it a rebuilt host gets a new one,
+# which every admin's inventory would then need.
+[ -d /var/lib/tor/teamhardened-ssh ] && SOURCES+=(/var/lib/tor/teamhardened-ssh)
+
 log "Starting restic backup to: ${RESTIC_REPOSITORY}"
 {% raw %}
 log "Sources: ${SOURCES[*]}"

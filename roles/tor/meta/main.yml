@@ -1,0 +1,7 @@
+---
+# The defaults of the settings several roles share come from the common role
+# (roles/common), so they are loaded wherever this role runs, also on its
+# own (a Molecule scenario, --tags). This role's own settings are in its
+# defaults/main.yml .
+dependencies:
+  - role: common

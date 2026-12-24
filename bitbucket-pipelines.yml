@@ -471,6 +471,11 @@ pipelines:
       #       Headscale tailnet: a direct path through egress filtering, a port open
       #       over tailscale0 and not on the physical address, and turning Tailscale
       #       off logs the node out and deletes its key.
+      #     - The tor scenario publishes Debian 13's and Rocky 10's SSH as onion
+      #       services through egress filtering: an admin container's own Tor
+      #       reaches the SSH banner with the key and is refused without it, and
+      #       turning it off deletes Tor and the service's keys. Needs the internet
+      #       (the Tor network).
       #     - The backup scenario runs real Restic backups of a Podman and a Docker
       #       host's volumes to a local repository: a restore compared with the
       #       original, the retention policy, the failure and stale-backup alerts, and
@@ -534,6 +539,7 @@ pipelines:
           - step: {<<: *molecule-own, name: "Molecule: wazuh_agent", script: [ci/molecule-run.sh wazuh_agent]}
           - step: {<<: *molecule-own, name: "Molecule: wireguard", script: [ci/molecule-run.sh wireguard]}
           - step: {<<: *molecule-own, name: "Molecule: tailscale", script: [ci/molecule-run.sh tailscale]}
+          - step: {<<: *molecule-own, name: "Molecule: tor", script: [ci/molecule-run.sh tor]}
           - step: {<<: *molecule-own, name: "Molecule: backup", script: [ci/molecule-run.sh backup]}
           - step: {<<: *molecule-own, name: "Molecule: updates", script: [ci/molecule-run.sh updates]}
 

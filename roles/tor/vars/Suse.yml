@@ -1,0 +1,12 @@
+---
+# openSUSE Leap: tor from the main repository (OSS).
+tor_package: tor
+tor_service: tor
+tor_boot_service: tor
+tor_user: tor
+
+# How the tor unit checks its configuration before a start (ExecStartPre):
+# run on a new torrc before it replaces the running one.
+tor_verify_command: >-
+  /usr/bin/tor --runasdaemon 0 --defaults-torrc /usr/share/tor/defaults-torrc
+  -f %s --verify-config

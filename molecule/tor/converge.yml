@@ -1,0 +1,30 @@
+---
+# =============================================================================
+# molecule/tor/converge.yml — firewall (egress filtering on) and tor on the
+# two servers, for the admin workstation's onion key
+# =============================================================================
+
+- name: Converge — read the admin workstation's public key
+  hosts: tor_admins
+  gather_facts: false
+  tasks:
+    - name: Read the admin's onion key (public half)
+      ansible.builtin.slurp:
+        src: /root/onion-client.pub
+      register: admin_onion_pub
+
+- name: Converge — firewall and tor
+  hosts: tor_servers
+  become: true
+  vars_files:
+    - vars.yml
+  # Molecule rewrites its inventory's host_vars on every step, so the onion
+  # address goes to a directory of this scenario's own (a fact outranks the
+  # role's vars/main.yml).
+  pre_tasks:
+    - name: Keep the onion address outside Molecule's inventory
+      ansible.builtin.set_fact:
+        tor_onion_address_file: "{{ onion_address_dir }}/{{ inventory_hostname }}.yml"
+  roles:
+    - role: firewall
+    - role: tor

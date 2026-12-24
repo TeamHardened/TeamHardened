@@ -1,0 +1,20 @@
+{#- Block in /etc/ufw/before.rules ("4") and before6.rules ("6"), written by
+    tasks/account_egress.yml. Variables:
+      firewall_account_egress_family  "4" or "6"
+      firewall_account_egress_name    short name (tor)
+      firewall_account_egress_uid     the account's UID
+      firewall_account_egress_why     why it may go anywhere
+-#}
+{% set ufw = 'ufw6' if firewall_account_egress_family == '6' else 'ufw' %}
+{% set chain = 'ufw-' ~ firewall_account_egress_name ~ '-output' %}
+# {{ firewall_account_egress_why }}
+# Only this account (UID {{ firewall_account_egress_uid }}) and only new TCP
+# connections: every other program on this host stays under the egress
+# rules. Replies and established connections are left to UFW.
+*filter
+:{{ chain }} - [0:0]
+# First in UFW's own output chain, which UFW recreates on every reload, so
+# the insert never piles up.
+-I {{ ufw }}-before-output 1 -j {{ chain }}
+-A {{ chain }} -p tcp -m conntrack --ctstate NEW -m owner --uid-owner {{ firewall_account_egress_uid }} -j ACCEPT
+COMMIT

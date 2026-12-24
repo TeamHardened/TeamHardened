@@ -1,0 +1,47 @@
+---
+# §doc tor.checks — The settings checked before anything changes
+# The onion service is found only by the admins whose public key it lists
+# (restricted discovery). With none, nobody could reach it: a run that then
+# closed the public SSH port would lock everyone out. And a key that is not
+# 52 characters of base32 would make Tor refuse its whole configuration.
+- name: Check the onion service's settings
+  ansible.builtin.assert:
+    that:
+      - tor_implementation in ['ctor', 'arti']
+      - tor_implementation == 'ctor'
+      - _keys | length > 0
+      - _bad_keys | length == 0
+      - tor_onion_max_streams | int >= 1
+      - not (_local_jump | bool)
+    fail_msg: >-
+      {% if tor_implementation not in ['ctor', 'arti'] %}tor_implementation
+      takes ctor, got {{ tor_implementation | to_json }}.
+      {% elif tor_implementation == 'arti' %}tor_implementation: arti is not
+      available yet: no supported distribution, and not the Tor Project
+      itself, ships an Arti package or a signed binary recent enough (1.8.0,
+      which takes over C tor's onion keys). Keep ctor; the onion service's
+      keys stay where Arti can import them later.
+      {% elif _keys | length == 0 %}tor_ssh_onion_enabled is true, but no
+      active admin_users entry has an onion_client_key, and only the admins
+      whose key is listed can find the onion service. Make a key pair with
+      scripts/onion-client-key.py on your workstation and set its public
+      half as your onion_client_key.
+      {% elif _bad_keys | length > 0 %}These admins' onion_client_key is not
+      52 characters of base32 (A-Z, 2-7), the public half of an x25519 key
+      pair: {{ _bad_keys | join(', ') }}. scripts/onion-client-key.py prints
+      one in that form.
+      {% elif _local_jump | bool %}Onion connections reach sshd from this
+      host's loopback address, which the jump host's addresses
+      (ssh_jump_host) include: sshd would let them in on the key alone.
+      Use another host as the jump host.
+      {% else %}tor_onion_max_streams must be 1 or more.{% endif %}
+    quiet: true
+  vars:
+    _active: "{{ admin_users | rejectattr('suspended') | list }}"
+    _keys: "{{ _active | selectattr('onion_client_key', 'defined') | map(attribute='onion_client_key') | select | list }}"
+    _bad_keys: >-
+      {{ _active | selectattr('onion_client_key', 'defined') | selectattr('onion_client_key')
+         | rejectattr('onion_client_key', 'match', '^[A-Z2-7]{52}$') | map(attribute='name') | list }}
+    _local_jump: >-
+      {{ (ssh_jump_addresses_effective | default([])) | map('string')
+         | select('match', '^(127\.|::1$|::ffff:127\.)') | list | length > 0 }}

@@ -1,0 +1,149 @@
+---
+# §doc tor.remove — Turning it off: the address gone for good
+# =============================================================================
+# tasks/remove.yml — tor_ssh_onion_enabled is false
+#
+# Runs on every host with the feature off, and changes nothing on one that
+# never had it. Where this role set the onion service up (its torrc carries
+# the role's header), it stops Tor, removes it with its repository, and
+# deletes the onion service's keys: the address then leads nowhere, and
+# nothing is left to steal or to publish the service again by mistake.
+# Turning the feature on again makes a new address.
+#
+# A tor this role did not install (no role header in /etc/tor/torrc) is
+# left alone: it may be something else's.
+# =============================================================================
+
+- name: Check whether this role configured tor
+  ansible.builtin.command: grep -qF 'Managed by Ansible (tor role)' /etc/tor/torrc
+  register: _tor_ours
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Take the onion service away
+  when: _tor_ours.rc == 0
+  block:
+    # Stopping Tor would cut this run off mid-way if it arrives over the
+    # onion: the loopback address is where Tor hands sshd its connections.
+    - name: Read the address this SSH session arrived on
+      ansible.builtin.command: printenv SSH_CONNECTION
+      become: false
+      register: _tor_ssh_session
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Refuse taking the onion service away while this run connects over it
+      ansible.builtin.assert:
+        that: ((_tor_ssh_session.stdout | trim).split() + ['', '', ''])[2] not in ['127.0.0.1', '::1']
+        fail_msg: >-
+          tor_ssh_onion_enabled is false, but this run reaches
+          {{ inventory_hostname }} over its onion service: removing Tor now
+          would cut it off. Connect over the public address or a VPN first
+          (ansible_host in hosts.yml, with public SSH open), then run again.
+        quiet: true
+
+    - name: Stop the onion service check
+      ansible.builtin.systemd_service:
+        name: tor-onion-check.timer
+        state: stopped
+        enabled: false
+      failed_when: false
+
+    - name: Stop Tor and keep it from starting at boot
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop: "{{ [tor_service, tor_boot_service] | unique }}"
+      failed_when: false
+
+    - name: Gather the installed packages
+      ansible.builtin.package_facts:
+
+    # A vendor package may be held at a pinned version (base role,
+    # vendor_package.yml); a held package cannot be removed until released.
+    - name: Release a version hold on tor (Debian/Ubuntu)
+      ansible.builtin.dpkg_selections:
+        name: "{{ tor_package }}"
+        selection: install
+      when:
+        - ansible_facts.os_family == 'Debian'
+        - tor_package in ansible_facts.packages
+
+    - name: Remove tor
+      ansible.builtin.package:
+        name: "{{ tor_package }}"
+        state: absent
+
+    # The private key of the onion service is the address: deleted, the
+    # address can never be published again.
+    - name: Remove the onion service's keys, the configuration, the sandbox and the check
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ tor_onion_dir }}"
+        - /etc/tor/torrc
+        - /usr/local/sbin/tor-onion-check
+        - /etc/systemd/system/tor-onion-check.service
+        - /etc/systemd/system/tor-onion-check.timer
+        - /etc/systemd/system/{{ tor_service }}.service.d/tor-hardening.conf
+        - /var/lib/host-alert/tor-onion.down
+      register: _tor_removed_files
+
+    # The directory goes too, unless it holds an override of your own.
+    - name: Remove the drop-in directory if it is empty
+      ansible.builtin.command: rmdir --ignore-fail-on-non-empty /etc/systemd/system/{{ tor_service }}.service.d
+      args:
+        removes: /etc/systemd/system/{{ tor_service }}.service.d
+      changed_when: true
+
+    - name: Reload systemd after removing the check's units
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: _tor_removed_files is changed
+
+- name: Remove the Tor Project's repository, signing key and update registration (Debian/Ubuntu)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/apt/sources.list.d/torproject.sources
+    # Defined in vars/Debian.yml only; the loop is read before the when.
+    - "{{ tor_gpg_path | default('') }}"
+    - "{{ tor_gpg_download_path | default('') }}"
+    - /etc/vendor-packages.d/tor.list
+  when: ansible_facts.os_family == 'Debian'
+  register: _tor_repo_removed
+
+- name: Refresh the apt package index without the Tor Project's repository
+  ansible.builtin.apt:
+    update_cache: true
+  when: _tor_repo_removed is changed
+
+- name: Check whether UFW still has Tor's way out
+  ansible.builtin.command:
+    argv: [grep, -qF, "tor role: its account", /etc/ufw/before.rules]
+  register: _tor_block
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Remove Tor's way out of the egress filter
+  ansible.builtin.include_role:
+    name: firewall
+    tasks_from: account_egress.yml
+  vars:
+    firewall_account_egress_name: tor
+    firewall_account_egress_owner: tor role
+    firewall_account_egress_state: absent
+  when: _tor_ours.rc == 0 or _tor_block.rc == 0
+
+- name: Remove the onion address from the controller
+  ansible.builtin.file:
+    path: "{{ tor_onion_address_file }}"
+    state: absent
+  delegate_to: localhost
+  become: false

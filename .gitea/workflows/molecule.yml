@@ -30,7 +30,7 @@
 # Tests the roles (ssh, firewall, mail_relay, ids, gui, docker_root, webhook,
 #   monitoring_exporter, monitoring_server, projects_podman, projects_docker,
 #   honeypot, first_site, bunkerweb_k8s, security_scanning, knockd,
-#   wazuh_agent, wireguard, tailscale, backup, updates) against Debian 13,
+#   wazuh_agent, wireguard, tailscale, tor, backup, updates) against Debian 13,
 # Ubuntu 26.04 and Rocky Linux 10, in Docker containers running systemd.
 #
 # WHERE IT RUNS (ci/README.md, "Where Molecule runs", sets it up):
@@ -120,6 +120,11 @@
 #       Headscale tailnet: a direct path through egress filtering, a port open
 #       over tailscale0 and not on the physical address, and turning Tailscale
 #       off logs the node out and deletes its key.
+#     - The tor scenario publishes Debian 13's and Rocky 10's SSH as onion
+#       services through egress filtering: an admin container's own Tor
+#       reaches the SSH banner with the key and is refused without it, and
+#       turning it off deletes Tor and the service's keys. Needs the internet
+#       (the Tor network).
 #     - The backup scenario runs real Restic backups of a Podman and a Docker
 #       host's volumes to a local repository: a restore compared with the
 #       original, the retention policy, the failure and stale-backup alerts, and

@@ -1,0 +1,11 @@
+# Managed by Ansible (tor role) — do not edit manually.
+[Unit]
+Description=Check every {{ tor_check_interval_minutes }} minutes that the SSH onion service is up
+
+[Timer]
+# Tor needs a minute or two after boot to join the network.
+OnBootSec=5min
+OnUnitActiveSec={{ tor_check_interval_minutes }}min
+
+[Install]
+WantedBy=timers.target

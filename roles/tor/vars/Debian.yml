@@ -1,0 +1,35 @@
+---
+# Debian and Ubuntu: tor from the Tor Project's own repository. The
+# distributions' packages lag behind (Ubuntu 26.04's is 0.4.9.11 against the
+# Tor Project's 0.4.9.18, and in Ubuntu's universe it gets no security
+# updates without Ubuntu Pro); the Tor Project recommends its repository.
+
+tor_package: tor
+# tor.service is only a front for its instances; tor@default runs the one
+# /etc/tor/torrc configures. tor@default has no [Install] section: enabling
+# tor.service is what starts it at boot (Debian's tor-generator adds it).
+tor_service: tor@default
+tor_boot_service: tor
+tor_user: debian-tor
+
+# §doc tor.fingerprint — The Tor Project's repository signing key, pinned
+# The key's primary fingerprint as the Tor Project publishes it
+# (https://support.torproject.org/apt/): a key the download serves that does
+# not have it is refused, and nothing is installed.
+tor_gpg_url: https://deb.torproject.org/torproject.org/A3C4F0F979CAA22CDBA8F512EE8CBC9E886DDD89.asc
+tor_gpg_fingerprints:
+  - A3C4F0F979CAA22CDBA8F512EE8CBC9E886DDD89
+tor_gpg_download_path: /var/cache/repo-signing-keys/torproject.asc
+# Armored (.asc), as the Tor Project serves it: apt reads such a key when
+# the file name ends in .asc .
+tor_gpg_path: /usr/share/keyrings/torproject-archive-keyring.asc
+tor_repo_uri: https://deb.torproject.org/torproject.org
+tor_repo_suite: "{{ ansible_facts.distribution_release }}"
+tor_repo_components: [main]
+
+# How Debian's tor@default unit checks its configuration before a start
+# (ExecStartPre), with the same defaults file: run on a new torrc before it
+# replaces the running one.
+tor_verify_command: >-
+  /usr/bin/tor --defaults-torrc /usr/share/tor/tor-service-defaults-torrc
+  -f %s --RunAsDaemon 0 --verify-config

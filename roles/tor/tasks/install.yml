@@ -1,0 +1,104 @@
+---
+# =============================================================================
+# tasks/install.yml — tor from a verified source
+#
+# Debian and Ubuntu: the Tor Project's own repository, whose packages are
+# trusted only because its signing key signed them. The key is downloaded to
+# a root-only staging area, its primary fingerprint compared with the one
+# pinned in vars/Debian.yml, and only then installed where apt trusts it,
+# for this repository alone (Signed-By). Same pattern as the tailscale and
+# docker roles. Rocky and openSUSE install tor from repositories the
+# system already trusts (EPEL, OSS).
+# =============================================================================
+
+- name: Trust the Tor Project's repository (Debian/Ubuntu)
+  when: ansible_facts.os_family == 'Debian'
+  block:
+    - name: Install gpg (Debian/Ubuntu)
+      ansible.builtin.apt:
+        name: [gpg]
+        state: present
+
+    - name: Create the staging directory for repository signing keys
+      ansible.builtin.file:
+        path: "{{ tor_gpg_download_path | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      check_mode: false
+
+    - name: Download the Tor Project's signing key to the staging area
+      ansible.builtin.get_url:
+        url: "{{ tor_gpg_url }}"
+        dest: "{{ tor_gpg_download_path }}"
+        force: true
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Read the downloaded key's primary fingerprints
+      ansible.builtin.shell: |
+        set -o pipefail
+        gpg --batch --show-keys --with-colons --fixed-list-mode {{ tor_gpg_download_path }} \
+          | awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }'
+      args:
+        executable: /bin/bash
+      register: _tor_gpg_fprs
+      changed_when: false
+
+    # §doc tor.key — The signing key checked against its pin
+    - name: Verify the Tor Project's signing key matches the pinned fingerprint
+      ansible.builtin.assert:
+        that:
+          - (_tor_gpg_fprs.stdout_lines | map('upper') | sort) == (tor_gpg_fingerprints | map('upper') | sort)
+        fail_msg: >-
+          SECURITY CHECK FAILED: the key downloaded from {{ tor_gpg_url }} has
+          primary fingerprint(s) {{ _tor_gpg_fprs.stdout_lines }}, but
+          roles/tor/vars/Debian.yml pins {{ tor_gpg_fingerprints }}. Nothing
+          has been installed. Either the Tor Project changed its key, or the
+          download was tampered with. Compare with the fingerprint at
+          https://support.torproject.org/apt/ before changing the pin.
+        quiet: true
+      when: _tor_gpg_fprs is not skipped
+
+    - name: Install the verified key where apt trusts it for this repository
+      ansible.builtin.copy:
+        src: "{{ tor_gpg_download_path }}"
+        dest: "{{ tor_gpg_path }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0644"
+      when: _tor_gpg_fprs is not skipped
+
+    - name: Add the Tor Project's apt repository
+      ansible.builtin.import_role:
+        name: base
+        tasks_from: apt_vendor_repo.yml
+      vars:
+        base_apt_repo_name: torproject
+        base_apt_repo_uris: "{{ tor_repo_uri }}"
+        base_apt_repo_suites: ["{{ tor_repo_suite }}"]
+        base_apt_repo_components: "{{ tor_repo_components }}"
+        base_apt_repo_signed_by: "{{ tor_gpg_path }}"
+
+# A vendor package on Debian and Ubuntu: the distribution's security
+# updaters ignore the Tor Project's repository, so the base role's vendor
+# updates keep it current (vendor_packages_update_policy).
+- name: Install tor (Debian/Ubuntu, the Tor Project's package)
+  ansible.builtin.import_role:
+    name: base
+    tasks_from: vendor_package.yml
+  vars:
+    base_vendor_list_name: tor
+    base_vendor_packages: ["{{ tor_package }}"]
+  when: ansible_facts.os_family == 'Debian'
+
+# The distribution's own package elsewhere, updated with the rest of the
+# system's security updates.
+- name: Install tor (Rocky, openSUSE)
+  ansible.builtin.package:
+    name: "{{ tor_package }}"
+    state: present
+  when: ansible_facts.os_family != 'Debian'

@@ -312,6 +312,11 @@ gitleaks:
 #       Headscale tailnet: a direct path through egress filtering, a port open
 #       over tailscale0 and not on the physical address, and turning Tailscale
 #       off logs the node out and deletes its key.
+#     - The tor scenario publishes Debian 13's and Rocky 10's SSH as onion
+#       services through egress filtering: an admin container's own Tor
+#       reaches the SSH banner with the key and is refused without it, and
+#       turning it off deletes Tor and the service's keys. Needs the internet
+#       (the Tor network).
 #     - The backup scenario runs real Restic backups of a Podman and a Docker
 #       host's volumes to a local repository: a restore compared with the
 #       original, the retention policy, the failure and stale-backup alerts, and
@@ -324,7 +329,7 @@ gitleaks:
 #   to manage services inside the container — required for `systemctl status sshd`.
 #
 # WHERE IT RUNS (ci/README.md, "Where Molecule runs", sets it up):
-#   All 23 scenarios take about ten hours of runner time and pull about
+#   All 24 scenarios take about ten hours of runner time and pull about
 #   25 GB, more than a hosted plan's monthly allowance in one run. So:
 #   - push to main/master: the scenarios the push's changes need
 #     (ci/molecule-ci.py), on YOUR runner: the one whose tag is in the CI/CD
@@ -388,7 +393,7 @@ variables:
                    projects_podman, projects_docker, honeypot,
                    monitoring_samples, first_site, bunkerweb_k8s,
                    security_scanning, knockd, wazuh_agent, wireguard,
-                   tailscale, backup, updates]
+                   tailscale, tor, backup, updates]
   variables:
     # "changed" compares commits, and fetches the default branch to do so.
     GIT_DEPTH: "0"

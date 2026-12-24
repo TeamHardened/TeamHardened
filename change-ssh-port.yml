@@ -105,10 +105,43 @@
         name: "{{ ssh_sshd_service }}"
         state: restarted
 
+    # The tor role's onion service (tor_ssh_onion_enabled) hands its
+    # connections to sshd on this port: it moves too, or the onion would lead
+    # to the old port, and a host reachable only over the onion would be
+    # locked out at the next login. tor checks the new file first, and a
+    # reload keeps the onion's open sessions, this run's own included.
+    - name: Check whether the tor role publishes SSH as an onion service
+      ansible.builtin.command: grep -qF 'Managed by Ansible (tor role)' /etc/tor/torrc
+      register: _onion
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Load OS-family variables from the tor role
+      ansible.builtin.include_vars: "roles/tor/vars/{{ ansible_facts.os_family }}.yml"
+      when: _onion.rc == 0
+
+    - name: Move the onion service to the new port
+      ansible.builtin.lineinfile:
+        path: /etc/tor/torrc
+        regexp: "^HiddenServicePort "
+        line: "HiddenServicePort {{ new_port }} 127.0.0.1:{{ new_port }}"
+        validate: "{{ tor_verify_command | default('true %s') }}"
+      register: _onion_port
+      when: _onion.rc == 0
+
+    - name: Reload Tor so the onion service uses the new port
+      ansible.builtin.systemd_service:
+        name: "{{ tor_service }}"
+        state: reloaded
+      when: _onion_port is changed
+
     # Confirm sshd is accepting connections on the new port from the Ansible
     # controller before closing the old port. If sshd failed to start (bad
     # config, port already in use), this task fails here and the old port
     # UFW rule is left intact — the host is still reachable for remediation.
+    # A host reached over its onion service is checked from itself: the
+    # controller cannot look up a .onion name.
     - name: Verify sshd is listening on new port
       ansible.builtin.wait_for:
         host: "{{ ansible_host | default(inventory_hostname) }}"
@@ -117,6 +150,15 @@
         timeout: 30
       delegate_to: localhost
       become: false
+      when: not (ansible_host | default(inventory_hostname) | string).endswith('.onion')
+
+    - name: Verify sshd is listening on new port (from the host, for an onion address)
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ new_port }}"
+        state: started
+        timeout: 30
+      when: (ansible_host | default(inventory_hostname) | string).endswith('.onion')
 
     # Only remove the old rule after confirming the new port is live. Removing
     # first would leave a gap where neither port is reachable if sshd fails.

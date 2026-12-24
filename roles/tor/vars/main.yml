@@ -1,0 +1,11 @@
+---
+# tor role — internal values (not settings)
+
+# Where the onion service's keys and address live, under Tor's data
+# directory. The hostname file in it holds the .onion address;
+# authorized_clients/ the admins' public keys (restricted discovery).
+tor_onion_dir: /var/lib/tor/teamhardened-ssh
+
+# The address file the run writes on the controller, beside the host's other
+# per-host files (host_vars/<host>/), so the admins can find it.
+tor_onion_address_file: "{{ inventory_dir }}/host_vars/{{ inventory_hostname }}/onion.yml"

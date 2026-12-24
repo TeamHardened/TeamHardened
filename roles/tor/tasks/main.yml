@@ -1,0 +1,51 @@
+---
+# §doc tor.overview — What the role sets up
+# =============================================================================
+# Role: tor — SSH as a Tor onion service
+#
+# What this role does (tor_ssh_onion_enabled: true):
+#   1. Checks the settings: C tor (Arti is not packaged yet), and at least
+#      one admin with an onion_client_key, the only ones who can find the
+#      service.
+#   2. Installs tor (the Tor Project's repository on Debian and Ubuntu,
+#      with its signing key pinned; EPEL; openSUSE's own).
+#   3. Writes /etc/tor/torrc: no SOCKS port, no control port, one onion
+#      service that forwards to sshd on loopback, restricted discovery,
+#      proof-of-work defense and a per-circuit connection limit.
+#   4. Writes each admin's public key in authorized_clients/ and removes
+#      the keys of admins no longer listed.
+#   5. Lets Tor's own account (and only it) out to the Tor network under
+#      egress filtering, and checks the service's health on a timer.
+#   6. Writes the .onion address to host_vars/<host>/onion.yml on the
+#      controller.
+#   tor_ssh_onion_enabled false: tasks/remove.yml takes the onion service
+#   away (and tor with it, if this role installed it).
+#
+# sshd itself is unchanged: it already listens on loopback, where Tor hands
+# it the connections. Closing the public SSH port is the firewall role's
+# (firewall_ssh_public_enabled: false), and it accepts that once a run has
+# connected over the onion.
+#
+# Tag: tor
+# =============================================================================
+
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
+
+- name: Check the onion service's settings
+  ansible.builtin.include_tasks: validate.yml
+  when: tor_ssh_onion_enabled | bool
+
+- name: Install tor
+  ansible.builtin.include_tasks: install.yml
+  when: tor_ssh_onion_enabled | bool
+
+- name: Configure the onion service
+  ansible.builtin.include_tasks: configure.yml
+  when: tor_ssh_onion_enabled | bool
+
+# Always runs, like the wireguard and cloudflared roles: turning the feature
+# off must take the onion service away, not leave it published.
+- name: Remove the onion service (tor_ssh_onion_enabled is false)
+  ansible.builtin.include_tasks: remove.yml
+  when: not (tor_ssh_onion_enabled | bool)

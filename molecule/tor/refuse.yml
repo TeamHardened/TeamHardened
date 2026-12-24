@@ -1,0 +1,15 @@
+---
+# One refused setting (verify.yml): the role's checks must fail on it.
+- name: Check the settings ({{ case.label }})
+  block:
+    - name: Run the role's checks ({{ case.label }})
+      ansible.builtin.include_role:
+        name: tor
+        tasks_from: validate.yml
+      vars:
+        admin_users: "{{ case.users }}"
+        tor_implementation: "{{ case.impl }}"
+  rescue:
+    - name: Note the refusal ({{ case.label }})
+      ansible.builtin.set_fact:
+        _refused: "{{ (_refused | default([])) + [case.label] }}"

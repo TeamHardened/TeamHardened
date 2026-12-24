@@ -1,0 +1,75 @@
+---
+# =============================================================================
+# molecule/tor/prepare.yml — package caches, ufw's modules, an sshd for the
+# onion service to reach, and the admin workstation's Tor and key pair
+# =============================================================================
+
+- name: Prepare — the servers
+  hosts: tor_servers
+  become: true
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Refresh dnf metadata (RHEL family)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_facts.os_family == 'RedHat'
+
+    # See molecule/firewall/prepare.yml: on WSL2, load ip6table_filter on the
+    # host once before testing.
+    - name: Load iptables/ip6tables filter modules (required by ufw)
+      community.general.modprobe:
+        name: "{{ item }}"
+      loop:
+        - iptable_filter
+        - ip6table_filter
+      failed_when: false
+
+    # What the onion service forwards to: the images have no sshd.
+    - name: Install an SSH server
+      ansible.builtin.package:
+        name: openssh-server
+        state: present
+
+    - name: Start the SSH server
+      ansible.builtin.systemd_service:
+        name: "{{ 'ssh' if ansible_facts.os_family == 'Debian' else 'sshd' }}"
+        state: started
+
+- name: Prepare — the admin workstation
+  hosts: tor_admins
+  become: true
+  tasks:
+    - name: Install Tor, netcat and the key script's library
+      ansible.builtin.apt:
+        name: [tor, netcat-openbsd, python3-cryptography]
+        update_cache: true
+        cache_valid_time: 3600
+
+    # Only the client instances verify.yml starts: the package's own would
+    # hold port 9050.
+    - name: Stop the packaged Tor
+      ansible.builtin.systemd_service:
+        name: tor
+        state: stopped
+        enabled: false
+
+    - name: Copy the key script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/onion-client-key.py"
+        dest: /usr/local/bin/onion-client-key.py
+        mode: "0755"
+
+    - name: Make the admin's key pair
+      ansible.builtin.command: onion-client-key.py --key /root/onion-client.key new
+      args:
+        creates: /root/onion-client.key
+
+    - name: Save the public half for converge.yml
+      ansible.builtin.shell: onion-client-key.py --key /root/onion-client.key public > /root/onion-client.pub
+      args:
+        creates: /root/onion-client.pub

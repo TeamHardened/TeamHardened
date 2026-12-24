@@ -1,0 +1,36 @@
+# Managed by Ansible (tor role) — do not edit manually.
+#
+{# §doc tor.unit — The service's sandbox #}
+# More confinement for the tor service, on top of what its package's unit
+# already sets (its own account, NoNewPrivileges, ProtectSystem=full,
+# PrivateTmp, PrivateDevices, a reduced capability set) and its AppArmor or
+# SELinux profile. Tor parses whatever the Tor network sends it; if a bug in
+# that let an attacker run code in it, these limit what the code could do.
+# Each takes effect at Tor's next start, not on a reload.
+[Service]
+# Only the system calls a network service needs (systemd's @system-service
+# set): no loading kernel modules, no mounting, no rebooting, no tracing
+# other processes. A forbidden call fails, it does not kill Tor.
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+# No home directories; the kernel's settings, modules, logs, control
+# groups, clock and host name out of reach.
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+# No new namespaces (a common first step of kernel exploits), no real-time
+# scheduling, no set-user-ID files, no memory both writable and executable
+# (code injected into memory cannot be run there).
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+# Sockets: the internet (IPv4, IPv6), the local syslog socket, and netlink,
+# which Tor reads the host's addresses with.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

@@ -2018,6 +2018,17 @@
       tags: [wireguard]
 
     # -------------------------------------------------------------------------
+    # 8b. Tor onion service — publishes SSH as a .onion address that only the
+    #    admins with an onion_client_key can find (restricted discovery).
+    #    Tor hands the connections to sshd on loopback, so no port opens.
+    #    Runs after the firewall role, which lets Tor's own account out under
+    #    egress filtering. Always runs: with tor_ssh_onion_enabled: false
+    #    (default) it takes an onion service it set up away, keys included.
+    # -------------------------------------------------------------------------
+    - role: tor
+      tags: [tor]
+
+    # -------------------------------------------------------------------------
     # 9. auditd — comprehensive syscall audit rules: identity changes, sudo/su
     #    usage, privileged commands, network config, kernel module loading.
     # -------------------------------------------------------------------------

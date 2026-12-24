@@ -1,0 +1,30 @@
+---
+# Test-only: the settings converge.yml and verify.yml give the firewall and
+# tor roles (play vars_files), kept in one place.
+admin: "{{ groups['tor_admins'] | first }}"
+ssh_port: 22
+server_hostname: "{{ inventory_hostname }}.molecule.test"
+alert_email_from: alerts@molecule.test
+alert_email: ops@molecule.test
+container_platform: docker_root
+port_knocking_enabled: false
+tailscale_enabled: false
+wireguard_enabled: false
+cloudflared_enabled: false
+webhook_enabled: false
+ids_enabled: false
+syslog_remote_host: ""
+# Tor reaches the Tor network through egress filtering: only its own
+# account may connect anywhere.
+firewall_egress_enabled: true
+# No dns role here, so the container keeps its own resolver: let DNS
+# reach it (a provider would limit DNS egress to the provider's servers).
+dns_provider: dhcp
+tor_ssh_onion_enabled: true
+admin_users:
+  - name: molecule-admin
+    uid: 1001
+    suspended: ""
+    onion_client_key: "{{ hostvars[admin].admin_onion_pub.content | b64decode | trim }}"
+# Where converge.yml has the role write each host's onion address.
+onion_address_dir: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/onion-addresses"

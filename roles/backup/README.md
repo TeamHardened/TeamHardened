@@ -67,7 +67,7 @@ The credentials on the server that write backups can also delete them (pruning o
 
 > **The project directory, `/etc`, `/var/log`, and the container volumes: each project account's volumes.**
 >
-> Volumes are where projects keep their data; images are not backed up, they come back from the registry. Add paths with `backup_sources`, skip patterns with `backup_excludes` (the systemd journal is skipped).
+> Volumes are where projects keep their data; images are not backed up, they come back from the registry. Add paths with `backup_sources`, skip patterns with `backup_excludes` (the systemd journal is skipped). On a host with an [SSH onion service](../tor/README.md), its keys are backed up too: they are its `.onion` address, which a rebuilt host keeps only by restoring them.
 >
 > **Configurable:** `backup_sources`, `backup_excludes`, `backup_container_volumes_enabled`. **In the code:** [the sources](templates/restic-backup.sh.j2#L65 "§doc backup.sources").
 

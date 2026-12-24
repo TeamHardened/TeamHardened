@@ -1,0 +1,234 @@
+---
+# =============================================================================
+# molecule/tor/verify.yml — the onion services, from both sides
+#
+#   1. Each server: Tor joined the Tor network through egress filtering, its
+#      service has an address, it listens on no port, only the admin's key
+#      is listed, and the check script says it is up.
+#   2. The admin workstation, over the real Tor network: with the key, each
+#      server's SSH banner; without it, Tor cannot even read the descriptor.
+#   3. The settings refused (refuse.yml): no admin key, a malformed key,
+#      Arti.
+#   4. Turning it off on one server: Tor, its keys and its way out gone.
+# =============================================================================
+
+- name: Verify — each server's onion service
+  hosts: tor_servers
+  become: true
+  gather_facts: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Load the tor role's family variables
+      ansible.builtin.include_vars: "../../roles/tor/vars/{{ ansible_facts.os_family }}.yml"
+
+    # Joining the Tor network takes a minute or two from a fresh start.
+    - name: Wait for the check script to report the service up
+      ansible.builtin.command: tor-onion-check --print
+      register: _check
+      changed_when: false
+      until: _check.rc == 0
+      retries: 30
+      delay: 10
+
+    - name: List the sockets Tor listens on
+      ansible.builtin.shell: |
+        set -o pipefail
+        ss -Hltnup | grep -w tor || true
+      args:
+        executable: /bin/bash
+      register: _listen
+      changed_when: false
+
+    - name: List the admins' keys the service has
+      ansible.builtin.find:
+        paths: /var/lib/tor/teamhardened-ssh/authorized_clients
+        patterns: ["*"]
+      register: _auth
+
+    - name: Read the iptables rule that lets Tor's account out
+      ansible.builtin.command: iptables -S ufw-tor-output
+      register: _egress
+      changed_when: false
+
+    - name: Read Tor's account ID
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ tor_user }}"
+
+    - name: Check the service
+      ansible.builtin.assert:
+        that:
+          - _check.stdout is search('[a-z2-7]{56}\.onion')
+          # No SOCKS port, no control port: Tor listens on nothing.
+          - _listen.stdout | trim | length == 0
+          - _auth.files | map(attribute='path') | map('basename') | list == ['molecule-admin.auth']
+          - _egress.stdout is search('--uid-owner ' ~ ansible_facts.getent_passwd[tor_user][1] ~ ' -j ACCEPT')
+        fail_msg: >-
+          check: {{ _check.stdout }} · listening: {{ _listen.stdout }} ·
+          keys: {{ _auth.files | map(attribute='path') | list }} · egress: {{ _egress.stdout }}
+
+    - name: Read the onion address
+      ansible.builtin.slurp:
+        src: /var/lib/tor/teamhardened-ssh/hostname
+      register: onion_hostname
+
+    - name: Read the address the run saved on the controller
+      ansible.builtin.set_fact:
+        _saved: "{{ lookup('ansible.builtin.file', onion_address_dir ~ '/' ~ inventory_hostname ~ '.yml') | from_yaml }}"
+
+    - name: Check the saved address is the service's
+      ansible.builtin.assert:
+        that: _saved.tor_onion_address == (onion_hostname.content | b64decode | trim)
+        fail_msg: "Saved {{ _saved }}, the service has {{ onion_hostname.content | b64decode | trim }}"
+
+- name: Verify — the admin workstation reaches each server over Tor
+  hosts: tor_admins
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Note the servers' onion addresses
+      ansible.builtin.set_fact:
+        _onions: >-
+          {{ groups['tor_servers'] | map('extract', hostvars, ['onion_hostname', 'content'])
+             | map('b64decode') | map('trim') | list }}
+
+    - name: Write the admin's key file for each server
+      ansible.builtin.command: >-
+        onion-client-key.py --key /root/onion-client.key auth-file {{ item }} --dir /root/onion-auth
+      args:
+        creates: "/root/onion-auth/{{ item[:16] }}.auth_private"
+      loop: "{{ _onions }}"
+
+    # Two client instances: one with the key directory, one without.
+    - name: Write the two clients' configurations
+      ansible.builtin.copy:
+        dest: "/root/torrc-{{ item.name }}"
+        mode: "0600"
+        content: |
+          SocksPort {{ item.port }}
+          DataDirectory /root/tor-{{ item.name }}
+          {{ item.extra }}
+          Log notice file /root/tor-{{ item.name }}.log
+          PidFile /root/tor-{{ item.name }}.pid
+          RunAsDaemon 1
+      loop:
+        - { name: key, port: 9052, extra: "ClientOnionAuthDir /root/onion-auth" }
+        - { name: nokey, port: 9050, extra: "" }
+      loop_control:
+        label: "{{ item.name }}"
+
+    # Its PID file marks a client that runs already (a pgrep for its name
+    # would find the shell asking).
+    - name: Start the two clients
+      ansible.builtin.command: tor -f /root/torrc-{{ item }}
+      args:
+        creates: /root/tor-{{ item }}.pid
+      loop: [key, nokey]
+
+    - name: Wait for both clients to join the Tor network
+      ansible.builtin.command: grep -q 'Bootstrapped 100%' /root/tor-{{ item }}.log
+      register: _boot
+      until: _boot.rc == 0
+      retries: 30
+      delay: 10
+      changed_when: false
+      loop: [key, nokey]
+
+    # The descriptor is published a little after Tor joins the network, so
+    # the first tries may find nothing yet.
+    - name: Reach each server's SSH banner with the key
+      ansible.builtin.shell: |
+        set -o pipefail
+        echo | timeout 90 nc -X 5 -x 127.0.0.1:9052 {{ item }} 22 | head -1
+      args:
+        executable: /bin/bash
+      register: _with_key
+      until: _with_key.stdout is search('^SSH-2.0-')
+      retries: 12
+      delay: 15
+      changed_when: false
+      loop: "{{ _onions }}"
+
+    - name: Try each server without the key
+      ansible.builtin.shell: |
+        echo | timeout 90 nc -X 5 -x 127.0.0.1:9050 {{ item }} 22 | head -1
+      args:
+        executable: /bin/bash
+      register: _without_key
+      changed_when: false
+      failed_when: false
+      loop: "{{ _onions }}"
+
+    - name: Read the keyless client's log
+      ansible.builtin.command: cat /root/tor-nokey.log
+      register: _nokey_log
+      changed_when: false
+
+    - name: Check that only the key opens the way
+      ansible.builtin.assert:
+        that:
+          - _without_key.results | map(attribute='stdout') | select('search', 'SSH-2.0') | list | length == 0
+          - _nokey_log.stdout is search('Fail to decrypt descriptor')
+        fail_msg: >-
+          Without the key: {{ _without_key.results | map(attribute='stdout') | list }};
+          its Tor said: {{ _nokey_log.stdout_lines[-5:] }}
+
+- name: Verify — settings the role refuses
+  hosts: tor-rockylinux10
+  become: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Run the role's checks with each refused setting
+      ansible.builtin.include_tasks: refuse.yml
+      loop:
+        - { label: no key, impl: ctor, users: [{name: a, suspended: ""}] }
+        - { label: malformed key, impl: ctor, users: [{name: a, suspended: "", onion_client_key: "not-a-key"}] }
+        - { label: arti, impl: arti, users: [{name: a, suspended: "", onion_client_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}] }
+      loop_control:
+        loop_var: case
+        label: "{{ case.label }}"
+
+    - name: Check that every one was refused
+      ansible.builtin.assert:
+        that: (_refused | default([])) == ['no key', 'malformed key', 'arti']
+        fail_msg: "Refused: {{ _refused | default([]) }}; the others passed the checks."
+
+- name: Verify — turning it off on one server
+  hosts: tor-rockylinux10
+  become: true
+  vars_files:
+    - vars.yml
+  pre_tasks:
+    # vars.yml turns it on, and vars_files outrank play vars: only a fact
+    # (or a role parameter) ranks above them.
+    - name: Turn the onion service off for this run
+      ansible.builtin.set_fact:
+        tor_ssh_onion_enabled: false
+  roles:
+    - role: tor
+  post_tasks:
+    - name: Look for what the role leaves behind
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /var/lib/tor/teamhardened-ssh
+        - /etc/tor/torrc
+        - /usr/local/sbin/tor-onion-check
+        - /usr/bin/tor
+      register: _left
+
+    - name: Read the iptables rules
+      ansible.builtin.command: iptables -S
+      register: _rules
+      changed_when: false
+
+    - name: Check that the onion service is gone
+      ansible.builtin.assert:
+        that:
+          - _left.results | selectattr('stat.exists') | list | length == 0
+          - _rules.stdout is not search('ufw-tor-output')
+        fail_msg: >-
+          Left behind: {{ _left.results | selectattr('stat.exists') | map(attribute='item') | list }};
+          tor chain present: {{ _rules.stdout is search('ufw-tor-output') }}
