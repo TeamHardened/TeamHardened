@@ -72,11 +72,15 @@
       register: listen
       changed_when: false
 
-    - name: Assert node_exporter listens on the wg0 address only
+    # The monitoring server listens on 127.0.0.1 too, for its own
+    # Prometheus (roles/monitoring_exporter/tasks/transport.yml,
+    # "The monitoring server scraping itself").
+    - name: Assert node_exporter listens on the wg0 address only (and loopback on the monitoring server)
       ansible.builtin.assert:
         that:
-          - listen.stdout_lines | length == 1
-          - listen.stdout is search(wireguard_ip ~ ':' ~ port)
+          - listen.stdout_lines | map('split') | map(attribute=3) | sort
+            == ([wireguard_ip ~ ':' ~ port]
+                + (['127.0.0.1:' ~ port] if 'monitoring_server' in group_names else [])) | sort
         fail_msg: "Unexpected listeners: {{ listen.stdout_lines }}"
 
     - name: Scrape over plain HTTP from the monitoring server's VPN address
@@ -118,9 +122,6 @@
         that:
           - ufw_added.stdout_lines | select('search', 'port ' ~ port ~ ' ') | list
             == ["ufw allow from 10.99.0.1 to " ~ wireguard_ip ~ " port " ~ port ~ " proto tcp comment '" ~ ufw_comment ~ "'"]
-               + ((["ufw allow from 172.31.251.2 to " ~ wireguard_ip ~ " port " ~ port ~ " proto tcp comment "
-                    ~ "'Prometheus node_exporter scrape from the local Prometheus container [managed]'"])
-                  if 'monitoring_server' in group_names else [])
         fail_msg: "{{ ufw_added.stdout_lines | select('search', 'port ' ~ port ~ ' ') | list }}"
 
     - name: Read the TLS directory and the unit
@@ -140,7 +141,7 @@
           - not tls_dir.stat.exists
           - unit_text.stdout is not search('web.config.file')
           - unit_text.stdout is not search('LoadCredential')
-          - unit_text.stdout is search('IPAddressAllow=localhost 10.99.0.1' ~ (' 172.31.251.2' if 'monitoring_server' in group_names else '') ~ '\n')
+          - unit_text.stdout is search('IPAddressAllow=localhost 10.99.0.1\n')
 
 # -----------------------------------------------------------------------------
 

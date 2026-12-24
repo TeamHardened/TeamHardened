@@ -218,17 +218,14 @@
       register: ufw_added
       changed_when: false
 
-    # The monitoring server (Debian container) additionally admits its own
-    # Prometheus container's fixed scrape-network address (.2), to the scrape
-    # network's gateway (.1) — the monitoring_server role's self-scrape.
+    # The monitoring server (Debian container) gets no rule for its own
+    # Prometheus, which scrapes it at 127.0.0.1 instead
+    # (roles/monitoring_exporter/tasks/transport.yml, "The monitoring server scraping itself").
     - name: Assert the exporter port is open to the monitoring server only
       ansible.builtin.assert:
         that:
           - ufw_added.stdout_lines | select('search', 'port ' ~ port ~ ' ') | list
             == ["ufw allow from " ~ monitor_ip ~ " to any port " ~ port ~ " proto tcp comment '" ~ ufw_comment ~ "'"]
-               + ((["ufw allow from 172.31.251.2 to 172.31.251.1 port " ~ port ~ " proto tcp comment "
-                    ~ "'Prometheus node_exporter scrape from the local Prometheus container [managed]'"])
-                  if 'monitoring_server' in group_names else [])
         fail_msg: "Unexpected UFW rules for port {{ port }}: {{ ufw_added.stdout_lines | select('search', 'port ' ~ port ~ ' ') | list }}"
 
     # Another host on the same network: UFW drops it (and the unit's
