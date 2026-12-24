@@ -30,11 +30,10 @@ Everything this repository pins by version waits for someone to raise the pin:
 - Docker Compose for Podman hosts, in `roles/projects/vars/main.yml`;
 - the samples' images, in `samples/*/docker-compose.yml`.
 
-[Renovate 🡽](https://docs.renovatebot.com/) reads all of these ([`renovate.json5`](../renovate.json5)) and opens a pull request for each new release. The file's header lists what a pull request still needs from you: the image digests, the checksums, the Wazuh manager first. Three scheduled CI jobs complement it:
+[Renovate 🡽](https://docs.renovatebot.com/) reads all of these ([`renovate.json5`](../renovate.json5)) and opens a pull request for each new release, as it does for the CI's own actions and Python tools. The file's header lists what a pull request still needs from you: the image digests, the checksums, the Wazuh manager first. Two scheduled CI jobs complement it:
 
 - **the image digest watch** fails when a pinned tag is republished with different content;
-- **the Trivy scan** lists the critical and high vulnerabilities in the pinned images;
-- **Dependabot** updates the CI actions and the Python tools.
+- **the Trivy scan** lists the critical and high vulnerabilities in the pinned images.
 
 They run only where the repository is hosted with CI. A local clone runs none of them, so check by hand (below).
 

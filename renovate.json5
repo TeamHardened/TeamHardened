@@ -23,14 +23,25 @@
 //   - the role's Molecule scenario, and a CHANGELOG entry.
 // Procedure and response times: docs/security-updates.md .
 //
-// WHAT IT LEAVES TO OTHERS: GitHub Actions and ci/requirements.txt have
-// Dependabot (.github/dependabot.yml); the hosts' packages update on the
-// hosts.
+// THE CI'S OWN PINS: the actions in .github/, .forgejo/ and .gitea/
+// workflows (a commit SHA with its release in a trailing comment: Renovate
+// updates both), and the Python tools in ci/requirements*.txt , one pull
+// request for each group's minor and patch releases. Renovate's pull
+// requests open where it runs against the repository: on the forge where
+// the repository lives, never on a mirror, which the next sync would
+// overwrite (ci/README.md, "A mirror on GitHub"). Still bumped by hand: the
+// tool versions written inside workflow steps (Trivy, gitleaks, cosign's
+// `cosign-release:`, which Bitbucket's COSIGN_VERSION must match), Packer
+// and its plugins (ci/README.md, "Upgrading Packer and its plugins"), and
+// the GitLab and Bitbucket images.
+//
+// WHAT IT LEAVES TO THE HOSTS: their packages update on the hosts.
 // =============================================================================
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
-  // Only the managers below; the others would duplicate Dependabot.
-  enabledManagers: ["custom.regex", "docker-compose"],
+  // Only these managers: the others would read files nothing should
+  // update automatically (GitLab's and Bitbucket's images, bumped by hand).
+  enabledManagers: ["custom.regex", "docker-compose", "github-actions", "pip_requirements"],
   // A release must be 7 days old, as every third-party release in this
   // project: a malicious or broken one is usually found and pulled within
   // days (the Trivy releases of March 2026 were). A vendor's security
@@ -42,6 +53,10 @@
   separateMinorPatch: false,
   prHourlyLimit: 4,
   labels: ["dependencies"],
+  pip_requirements: {
+    // The control node's and CI's toolchain only.
+    managerFilePatterns: ["/^ci/requirements(-[a-z]+)?\\.txt$/"],
+  },
   "docker-compose": {
     // The samples, pinned "tag@sha256:digest": both are updated together.
     managerFilePatterns: ["/^samples/.+/docker-compose\\.ya?ml$/"],
@@ -97,6 +112,45 @@
     },
   ],
   packageRules: [
+    {
+      // No pull requests for HashiCorp's actions (setup-packer): in December
+      // 2026 its release-signing keys and GitHub bot accounts were reported
+      // stolen, so a new release could be the attackers'. Bump by hand after
+      // checking it against HashiCorp's announcement; remove this once
+      // HashiCorp confirms it replaced its keys (ci/README.md, "Upgrading
+      // Packer and its plugins").
+      matchManagers: ["github-actions"],
+      matchPackageNames: ["hashicorp/*"],
+      enabled: false,
+    },
+    {
+      // The Forgejo and Gitea copies stay on the v4-era majors of
+      // actions/checkout and actions/cache: the GitHub workflows moved to
+      // newer, Node 24 majors only because GitHub removed Node 20 from its
+      // runners, and a forge's runner may not run Node 24 yet.
+      matchManagers: ["github-actions"],
+      matchFileNames: [".forgejo/workflows/**", ".gitea/workflows/**"],
+      matchUpdateTypes: ["major"],
+      enabled: false,
+    },
+    {
+      // One pull request for the actions' minor and patch releases; a major
+      // one (which may change inputs or behaviour) gets its own.
+      matchManagers: ["github-actions"],
+      matchUpdateTypes: ["minor", "patch", "digest"],
+      groupName: "CI actions",
+      commitMessagePrefix: "ci:",
+    },
+    {
+      // The same for the toolchain (ansible-core, ansible-lint, molecule,
+      // yamllint ...). An ansible-core release can change what the playbook
+      // relies on: its pull request selects every Molecule scenario
+      // (ci/molecule-ci.py), and ci/check-run-gates.py checks the tag gates.
+      matchManagers: ["pip_requirements"],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: "CI toolchain",
+      commitMessagePrefix: "ci:",
+    },
     {
       // MariaDB stays on its 11.8 long-term series (supported until 2028).
       matchDepNames: ["mariadb"],

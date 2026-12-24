@@ -19,8 +19,9 @@
 #   workflows moved to newer Node 24 majors only because GitHub removed
 #   Node 20 from its hosted runners, and act_runner may not run Node 24 yet.
 #   Tool downloads (Packer, Trivy, gitleaks) use exact versions; never use
-#   Trivy 0.69.4-0.69.6. There is no Dependabot here: bump by hand (resolve
-#   the release tag's commit SHA through the GitHub API) or with Renovate.
+#   Trivy 0.69.4-0.69.6. Renovate (renovate.json5) proposes the action bumps,
+#   within these majors; or bump by hand (resolve the release tag's commit
+#   SHA through the GitHub API).
 #   Image tags in matrices are also recorded in ci/image-digests.lock and
 #   checked by ci/check-image-digests.sh , which also verifies the cosign
 #   signature of images whose publisher signs them (see ci/README.md).

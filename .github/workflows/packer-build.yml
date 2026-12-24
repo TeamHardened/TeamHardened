@@ -28,7 +28,7 @@
 #   (@v4) or branch (@main). Tags and branches are mutable: in March 2026
 #   attackers repointed trivy-action's tags to credential-stealing code
 #   (CVE-2026-33634). A commit SHA cannot be repointed. The trailing comment
-#   names the release. To bump: merge the Dependabot PR (.github/dependabot.yml),
+#   names the release. To bump: merge Renovate's pull request (renovate.json5),
 #   or resolve the new release tag's commit SHA through the GitHub API.
 # =============================================================================
 
