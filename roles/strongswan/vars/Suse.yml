@@ -1,0 +1,9 @@
+---
+# openSUSE: strongswan from the distribution (charon-systemd and swanctl).
+strongswan_packages: [strongswan, openssl]
+strongswan_service: strongswan
+strongswan_swanctl_dir: /etc/swanctl
+strongswan_conf_dir: /etc/strongswan.d
+
+strongswan_version_command: "rpm -q --qf %{VERSION} strongswan"
+strongswan_changelog_command: "rpm -q --changelog strongswan"

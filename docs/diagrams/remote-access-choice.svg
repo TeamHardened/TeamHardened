@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 552" width="800" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 632" width="800" role="img" aria-labelledby="title desc">
   <title id="title">Choosing a remote-access role</title>
-  <desc id="desc">Three questions lead to one of five roles. Who needs to connect? If the public, to a website or API published from a container: cloudflared, an outbound tunnel to Cloudflare with no inbound port and the host IP hidden. If only your admins, for SSH and admin tools: is hiding the SSH port from scanners enough? If yes: knockd, which keeps SSH closed until a client sends the secret knock; or, with no SSH port open at all and the host’s address hidden: tor, which publishes SSH as an onion service that only admins with a key can find. If no, because you also want private access to admin web UIs or traffic between hosts: is it OK to depend on a coordination server? If yes, Tailscale’s service or self-hosted Headscale: tailscale, which handles NAT and changing IPs with login through an identity provider. If no, everything self-managed: wireguard, a kernel WireGuard mesh that needs static IPs or DDNS.</desc>
+  <desc id="desc">Three questions lead to one of six roles. Who needs to connect? If the public, to a website or API published from a container: cloudflared, an outbound tunnel to Cloudflare with no inbound port and the host IP hidden. If only your admins, for SSH and admin tools: is hiding the SSH port from scanners enough? If yes: knockd, which keeps SSH closed until a client sends the secret knock; or, with no SSH port open at all and the host’s address hidden: tor, which publishes SSH as an onion service that only admins with a key can find. If no, because you also want private access to admin web UIs or traffic between hosts: is it OK to depend on a coordination server? If yes, Tailscale’s service or self-hosted Headscale: tailscale, which handles NAT and changing IPs with login through an identity provider. If no, everything self-managed: wireguard, a kernel WireGuard mesh that needs static IPs or DDNS; or, for phones and laptops that join with the IKEv2 client their system has built in: strongswan, an IPsec VPN with a certificate for each device.</desc>
   <style>
     /* Diagram palette, docs/diagrams/README.md — paste unchanged into every diagram. */
     .panel { fill: #f8fafc; stroke: #d0d7de; }
@@ -61,7 +61,7 @@
       <path class="head-watch" d="M0 0L10 5L0 10z"/>
     </marker>
   </defs>
-  <rect class="panel" x="0.5" y="0.5" width="799" height="551" rx="12"/>
+  <rect class="panel" x="0.5" y="0.5" width="799" height="631" rx="12"/>
   <!-- Question 1 -->
   <rect class="neutral" x="24" y="24" width="264" height="64" rx="8"/>
   <text class="ink title" x="40" y="61">Who needs to connect?</text>
@@ -109,6 +109,11 @@
   <text class="t-control title" x="536" y="488">wireguard</text>
   <text class="muted small" x="536" y="506">kernel WireGuard mesh;</text>
   <text class="muted small" x="536" y="522">needs static IPs or DDNS</text>
+  <!-- Answer: strongswan -->
+  <rect class="control" x="520" y="544" width="256" height="64" rx="8"/>
+  <text class="t-control title" x="536" y="568">strongswan</text>
+  <text class="muted small" x="536" y="586">IPsec VPN, a certificate for</text>
+  <text class="muted small" x="536" y="602">each device</text>
   <!-- Down: the other answers -->
   <path class="line" d="M156 88V140" marker-end="url(#arrow)"/>
   <text class="muted small" x="168" y="112" text-anchor="start">only your admins: SSH and admin tools</text>
@@ -117,4 +122,7 @@
   <text class="muted small" x="168" y="306" text-anchor="start">or traffic between hosts</text>
   <path class="line" d="M156 408V496H516" marker-end="url(#arrow)"/>
   <text class="muted small" x="168" y="448" text-anchor="start">no: everything self-managed</text>
+  <path class="line" d="M460 496V576H516" marker-end="url(#arrow)"/>
+  <text class="muted small" x="452" y="532" text-anchor="end">or: phones and laptops that join</text>
+  <text class="muted small" x="452" y="548" text-anchor="end">with their built-in IKEv2 client</text>
 </svg>

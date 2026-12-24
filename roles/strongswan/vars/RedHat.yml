@@ -1,0 +1,12 @@
+---
+# Rocky Linux and AlmaLinux: strongswan from EPEL, which the firewall role
+# already enables (for UFW). Red Hat's own IPsec is Libreswan; EPEL's
+# strongswan package is maintained by volunteers, and may lag behind
+# strongSwan's security releases (tasks/fixes.yml then refuses it).
+strongswan_packages: [strongswan, openssl]
+strongswan_service: strongswan
+strongswan_swanctl_dir: /etc/strongswan/swanctl
+strongswan_conf_dir: /etc/strongswan/strongswan.d
+
+strongswan_version_command: "rpm -q --qf %{VERSION} strongswan"
+strongswan_changelog_command: "rpm -q --changelog strongswan"

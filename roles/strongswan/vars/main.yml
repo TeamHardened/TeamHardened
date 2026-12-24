@@ -1,0 +1,59 @@
+---
+# =============================================================================
+# strongswan role — fixed values (not settings)
+# =============================================================================
+
+# The tunnel interface, and the XFRM interface ID that ties it to the
+# IPsec SAs: what this host encrypts leaves through ipsec0, what it
+# decrypts arrives on it. Any number other than 0 works; it must only
+# differ from another XFRM interface's on this host.
+strongswan_interface: ipsec0
+strongswan_if_id: 42
+
+# §doc strongswan.fixes-list — The security fixes a server must have
+# The strongSwan security fixes a server must have before this role starts
+# it (tasks/fixes.yml): each CVE that reaches an IKEv2 server set up as
+# this role sets it up (certificates, no EAP, no high availability, no
+# TNC), with the upstream release that fixed it. A package has the fix
+# when its upstream version is that release or later, or when its
+# changelog names the CVE (the distributions backport fixes into older
+# versions, Debian and Ubuntu as patches, openSUSE as changelog entries).
+# When strongSwan publishes a new advisory (https://strongswan.org/security/),
+# add the CVEs that reach such a server here.
+#
+# Not listed, as nothing this role configures reaches them: CVE-2026-78126
+# and CVE-2026-132811 (EAP), CVE-2026-132813 (PT-TLS), CVE-2026-132815
+# (hash-and-URL certificates, off), CVE-2026-132819 (the ha plugin).
+strongswan_required_fixes:
+  # strongSwan 6.1.0, 2026-09-07
+  - { cve: CVE-2026-78123, fixed_in: "6.1.0", what: "PKCS#7 containers in IKE: undefined memory access" }
+  - { cve: CVE-2026-78124, fixed_in: "6.1.0", what: "PKCS#7 containers: memory leak" }
+  - { cve: CVE-2026-78127, fixed_in: "6.1.0", what: "IKE message logging: memory leak" }
+  - { cve: CVE-2026-78129, fixed_in: "6.1.0", what: "PKCS#5 parameters: denial of service" }
+  - { cve: CVE-2026-78130, fixed_in: "6.1.0", what: "attribute certificates: NULL dereference" }
+  - { cve: CVE-2026-78131, fixed_in: "6.1.0", what: "attribute certificates: memory leaks" }
+  - { cve: CVE-2026-78132, fixed_in: "6.1.0", what: "attribute certificates: infinite loop" }
+  - { cve: CVE-2026-78133, fixed_in: "6.1.0", what: "IKEv2 rekeying: use after free" }
+  - { cve: CVE-2026-78134, fixed_in: "6.1.0", what: "identities bound to the IKE SA" }
+  - { cve: CVE-2026-78135, fixed_in: "6.1.0", what: "CREATE_CHILD_SA on an unestablished IKE SA" }
+  # strongSwan 6.2.0, 2026-12-07
+  - { cve: CVE-2026-132812, fixed_in: "6.2.0", what: "CRLs a peer sends are accepted" }
+  - { cve: CVE-2026-132816, fixed_in: "6.2.0", what: "fragmented IKEv1 messages (IKEv1 is on in 6.0)" }
+  - { cve: CVE-2026-132817, fixed_in: "6.2.0", what: "unauthenticated INFORMATIONAL: crash" }
+  - { cve: CVE-2026-132818, fixed_in: "6.2.0", what: "very large RSA keys: denial of service" }
+  - { cve: CVE-2026-132820, fixed_in: "6.2.0", what: "OID prefixes in certificates: possible authentication bypass" }
+  - { cve: CVE-2026-132821, fixed_in: "6.2.0", what: "unprotected IKEv1 notifies (IKEv1 is on in 6.0)" }
+
+# The role's swanctl configuration: one file in conf.d/, which every
+# distribution's swanctl.conf includes (upstream's default file).
+strongswan_swanctl_conf: "{{ strongswan_swanctl_dir }}/conf.d/teamhardened.conf"
+
+# The CA's name (its certificate's CN), which Apple's profiles name it by.
+strongswan_ca_cn: "IPsec CA (TeamHardened)"
+
+# On this host: the server's key, its certificate and the CA's, and each
+# device's certificate (the one its connection accepts), in swanctl's own
+# directories, where swanctl --load-creds reads them.
+strongswan_server_key: "{{ strongswan_swanctl_dir }}/private/th-server.key"
+strongswan_server_cert: "{{ strongswan_swanctl_dir }}/x509/th-server.crt"
+strongswan_ca_cert: "{{ strongswan_swanctl_dir }}/x509ca/th-ca.crt"

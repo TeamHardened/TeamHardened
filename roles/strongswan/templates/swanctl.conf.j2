@@ -1,0 +1,102 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: strongswan)
+# The VPN's connections, one per device in strongswan_clients, and its
+# address pools. Loaded into the running daemon by swanctl --load-all.
+{# §doc strongswan.connections — One connection per device #}
+{% set ike = (['aes256gcm16-prfsha384-x25519-ke1_mlkem768'] if _strongswan_mlkem else [])
+             + ['aes256gcm16-prfsha384-x25519', 'aes256gcm16-prfsha384-ecp384'] %}
+{% set esp = (['aes256gcm16-x25519-ke1_mlkem768'] if _strongswan_mlkem else [])
+             + ['aes256gcm16-x25519', 'aes256gcm16-ecp384'] %}
+#
+# Proposals, strongest first, and nothing weaker than these:
+#   - AES-256-GCM, with SHA-384 to derive keys;
+{% if _strongswan_mlkem %}
+#   - the key exchange X25519 and then ML-KEM-768 (a hybrid): traffic
+#     recorded today stays secret even if a quantum computer later breaks
+#     X25519, as long as ML-KEM holds, and the other way round;
+{% else %}
+#   - no ML-KEM: this strongSwan cannot do it (it needs strongSwan 6 with
+#     OpenSSL 3.5 or the ml plugin), so traffic is protected by X25519 or
+#     P-384 alone;
+{% endif %}
+#   - X25519 for clients without ML-KEM, and P-384 (ECP 384) for
+#     Windows and Apple, which offer no Curve25519 in a profile.
+# Each child SA's rekeying runs its own key exchange (perfect forward
+# secrecy), so a key stolen from memory later opens only the traffic of
+# that hour.
+connections {
+{% for c in strongswan_clients %}
+{%   set exit = (c.exit_via | default('')) == inventory_hostname %}
+
+    # {{ c.name }}: {{ 'all its traffic leaves through this host (exit_via)' if exit else 'reaches this host only' }}
+    th-{{ c.name }} {
+        version = 2
+        proposals = {{ ike | join(', ') }}
+        pools = {{ 'th-exit4, th-exit6' if exit else 'th-split4, th-split6' }}
+        # UDP 4500 always, even without NAT on the way: one port to open,
+        # and networks that drop plain ESP (protocol 50) still pass it.
+        encap = yes
+        # Large IKE messages (certificates, ML-KEM keys) in fragments the
+        # network does not drop (RFC 7383).
+        fragmentation = yes
+        # Is the device still there? Its SAs are cleared if not.
+        dpd_delay = 30s
+        # One connection per device: a new one replaces the old.
+        unique = replace
+        send_cert = always
+        local {
+            auth = pubkey
+            certs = th-server.crt
+            id = {{ strongswan_server_name }}
+        }
+        remote {
+            auth = pubkey
+            # Any identity the device's certificate confirms, but ONLY the
+            # certificate issued to {{ c.name }} (certs), from this VPN's
+            # CA (cacerts): a certificate of a device taken off the list,
+            # or any other, matches no connection.
+            id = %any
+            cacerts = th-ca.crt
+            certs = th-client-{{ c.name }}.crt
+        }
+        children {
+            th-{{ c.name }} {
+                # What the device may send into the tunnel, and reach:
+{% if exit %}
+                # everything (an exit node's device).
+                local_ts = 0.0.0.0/0, ::/0
+{% else %}
+                # this host's tunnel addresses alone, so SSH and the
+                # services bound there, and nothing beyond.
+                local_ts = {{ strongswan_server_ip }}/32, {{ strongswan_server_ip6 }}/128
+{% endif %}
+                esp_proposals = {{ esp | join(', ') }}
+                # The SAs belong to ipsec0 (strongswan-ipsec0.service).
+                if_id_in = {{ strongswan_if_id }}
+                if_id_out = {{ strongswan_if_id }}
+                dpd_action = clear
+            }
+        }
+    }
+{% endfor %}
+}
+
+# The devices' addresses: .10-.127 for those that reach only this host,
+# .128-.254 for those that leave through it, whose pool also names this
+# host as their DNS server. The server's own is the first ({{ strongswan_server_ip }}).
+pools {
+    th-split4 {
+        addrs = {{ _strongswan_net }}.10-{{ _strongswan_net }}.127
+    }
+    th-split6 {
+        addrs = {{ _strongswan_net6 }}::10-{{ _strongswan_net6 }}::7f
+    }
+    th-exit4 {
+        addrs = {{ _strongswan_net }}.128-{{ _strongswan_net }}.254
+{% if strongswan_exit_dns | default([]) | length > 0 %}
+        dns = {{ strongswan_exit_dns | join(', ') }}
+{% endif %}
+    }
+    th-exit6 {
+        addrs = {{ _strongswan_net6 }}::80-{{ _strongswan_net6 }}::fe
+    }
+}

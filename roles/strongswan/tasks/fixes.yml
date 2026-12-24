@@ -1,0 +1,112 @@
+---
+# §doc strongswan.fixes — No server without the security fixes
+# =============================================================================
+# An IKE server answers anyone on the internet before they authenticate,
+# so a flaw in how it parses their first messages is a flaw anyone can
+# use. strongSwan's own advisories name the fixes that reach a server set
+# up as this one (vars/main.yml, strongswan_required_fixes), and this check
+# reads the installed package: each fix must be in its upstream release
+# (the version) or in its changelog (a backport). A package that lacks one
+# is upgraded first, in case the distribution has shipped it since. If
+# even the newest lacks one, the daemon is stopped and the run refuses,
+# naming the CVEs: it starts again on the first run after the
+# distribution's security update, with no change to the settings.
+#
+# It is not stopped while this run connects through it (its own SSH
+# session arrived at the tunnel address): that would cut the run off. The
+# run still refuses, and says so.
+# =============================================================================
+
+# Prints the installed version, then one line per fix it lacks.
+- name: Note how to read the missing fixes
+  ansible.builtin.set_fact:
+    _strongswan_fixes_script: |
+      set -euo pipefail
+      v=$({{ strongswan_version_command }})
+      up=${v#*:}; up=${up%%-*}; up=${up%%+*}
+      log=$({{ strongswan_changelog_command }} 2>/dev/null || true)
+      # Backports are found only in the changelog: say when it is missing
+      # (an image built without /usr/share/doc), so a refusal explains.
+      if [ -n "$log" ]; then echo "$v"; else echo "$v, whose changelog could not be read,"; fi
+      while IFS='|' read -r cve fixed what; do
+        [ "$(printf '%s\n%s\n' "$fixed" "$up" | sort -V | head -n1)" = "$fixed" ] && continue
+        grep -qF -- "$cve" <<<"$log" && continue
+        echo "$cve ($what, fixed in $fixed)"
+      done <<'FIXES'
+      {% for f in strongswan_required_fixes %}
+      {{ f.cve }}|{{ f.fixed_in }}|{{ f.what }}
+      {% endfor %}
+      FIXES
+
+- name: Read which security fixes the installed strongSwan lacks
+  ansible.builtin.shell: "{{ _strongswan_fixes_script }}"
+  args:
+    executable: /bin/bash
+  register: _strongswan_fixes_installed
+  changed_when: false
+  # A first run with --check installs nothing, so there is no version to
+  # read: nothing is reported missing then. A real run always has one.
+  failed_when: _strongswan_fixes_installed.rc != 0 and not ansible_check_mode
+  check_mode: false
+
+- name: Upgrade strongSwan, which lacks security fixes
+  ansible.builtin.package:
+    name: "{{ strongswan_packages }}"
+    state: latest # noqa: package-latest -- only to reach the security fixes
+  when: _strongswan_fixes_installed.stdout_lines | length > 1
+
+# A register of its own: a skipped task would overwrite the first one's
+# result with a record that has no output.
+- name: Read which security fixes the upgraded strongSwan lacks
+  ansible.builtin.shell: "{{ _strongswan_fixes_script }}"
+  args:
+    executable: /bin/bash
+  register: _strongswan_fixes_upgraded
+  changed_when: false
+  check_mode: false
+  when: _strongswan_fixes_installed.stdout_lines | length > 1
+
+# The version, then the missing fixes, of the package now installed.
+- name: Note which security fixes strongSwan lacks
+  ansible.builtin.set_fact:
+    _strongswan_missing: >-
+      {{ (_strongswan_fixes_installed if _strongswan_fixes_upgraded is skipped
+          else _strongswan_fixes_upgraded).stdout_lines }}
+
+- name: Keep a strongSwan without the security fixes from running
+  when: _strongswan_missing | length > 1
+  block:
+    - name: Read the address this SSH session arrived on
+      ansible.builtin.command: printenv SSH_CONNECTION
+      become: false
+      register: _strongswan_ssh_session
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Stop strongSwan and keep it from starting at boot
+      ansible.builtin.systemd_service:
+        name: "{{ strongswan_service }}"
+        state: stopped
+        enabled: false
+      when: not _over_vpn
+      vars:
+        _over_vpn: >-
+          {{ ((_strongswan_ssh_session.stdout | trim).split() + ['', '', ''])[2]
+             in [strongswan_server_ip, strongswan_server_ip6] }}
+
+    - name: Refuse a strongSwan without the security fixes
+      ansible.builtin.fail:
+        msg: >-
+          On {{ inventory_hostname }}, strongSwan
+          {{ _strongswan_missing[0] }} lacks these security fixes, which reach
+          an IKE server from the internet before anyone authenticates:
+          {{ _strongswan_missing[1:] | join('; ') }}. The
+          newest package {{ ansible_facts.distribution }} offers does not
+          have them yet, so the VPN server
+          {{ 'was stopped' if not ((((_strongswan_ssh_session.stdout | trim).split() + ['', '', ''])[2])
+                 in [strongswan_server_ip, strongswan_server_ip6])
+             else 'was NOT stopped, as this run connects through it: stop it from another path' }}.
+          Run again after the distribution's security update (the server
+          starts again by itself), or set strongswan_enabled: false.
+          roles/strongswan/README.md#only-a-patched-server-runs explains.

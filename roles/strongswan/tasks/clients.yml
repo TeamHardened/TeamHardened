@@ -1,0 +1,114 @@
+---
+# §doc strongswan.profiles — Each device's profiles, on the controller
+# =============================================================================
+# strongswan-clients/<device>/ on the controller, mode 0700, one set of
+# profiles per VPN server (named after the host), and what they need:
+#   <host>.mobileconfig   iPhone, iPad, Mac: open it, install the profile
+#                         (it carries the CA, the device's key and the
+#                         connection; nothing else to import)
+#   <host>.ps1            Windows: run it in an elevated PowerShell, from
+#                         this directory (it imports ca.crt and the
+#                         PKCS#12 file into the machine's stores, then adds
+#                         the connection with strong proposals)
+#   <host>.sswan          Android: open it in the strongSwan app
+#   <host>.swanctl.conf   Linux: for strongSwan's swanctl (with
+#                         <device>.key, <device>.crt and ca.crt)
+# Every profile holds the device's private key, or the password to it:
+# copy them to the device over a channel you trust, and delete the copies
+# you no longer need. The run rewrites them, so changes come back.
+# =============================================================================
+
+- name: Read the VPN CA's certificate on the controller
+  ansible.builtin.slurp:
+    src: "{{ _strongswan_pki }}/ca.crt"
+  register: _strongswan_ca_pem
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Read each device's PKCS#12 file and its password on the controller
+  ansible.builtin.slurp:
+    src: "{{ _strongswan_pki }}/clients/{{ item.0.name }}.{{ item.1 }}"
+  loop: "{{ strongswan_clients | product(['p12', 'p12-password']) | list }}"
+  loop_control:
+    label: "{{ item.0.name }}.{{ item.1 }}"
+  register: _strongswan_client_files
+  delegate_to: localhost
+  become: false
+  run_once: true
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Create each device's directory on the controller
+  ansible.builtin.file:
+    path: "{{ _strongswan_out }}/{{ item.name }}"
+    state: directory
+    mode: "0700"
+  loop: "{{ strongswan_clients }}"
+  loop_control:
+    label: "{{ item.name }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+
+- name: Copy what the profiles need into each device's directory
+  ansible.builtin.copy:
+    src: "{{ _strongswan_pki }}/{{ item.1.src | replace('%n', item.0.name) }}"
+    dest: "{{ _strongswan_out }}/{{ item.0.name }}/{{ item.1.dest | replace('%n', item.0.name) }}"
+    mode: "0600"
+  loop: >-
+    {{ strongswan_clients | product([
+         {'src': 'ca.crt', 'dest': 'ca.crt'},
+         {'src': 'clients/%n.p12', 'dest': '%n.p12'},
+         {'src': 'clients/%n.p12-password', 'dest': '%n.p12-password'},
+         {'src': 'clients/%n.key', 'dest': '%n.key'},
+         {'src': 'clients/%n.crt', 'dest': '%n.crt'}]) | list }}
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1.dest | replace('%n', item.0.name) }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  when: not ansible_check_mode
+
+# Not run_once: each host writes its own profiles, with its own name,
+# addresses and exit node. The values every profile reads:
+#   strongswan_profile_exit  this device leaves through this host
+#   _ca_b64                  the CA certificate (DER, base64), for Apple and Android
+- name: Write each device's profiles for this host, on the controller
+  ansible.builtin.template:
+    src: "client.{{ item.1 }}.j2"
+    dest: "{{ _strongswan_out }}/{{ item.0.name }}/{{ inventory_hostname }}.{{ item.1 }}"
+    mode: "0600"
+  loop: "{{ strongswan_clients | product(['mobileconfig', 'ps1', 'sswan', 'swanctl.conf']) | list }}"
+  loop_control:
+    label: "{{ item.0.name }}/{{ inventory_hostname }}.{{ item.1 }}"
+  vars:
+    strongswan_profile_client: "{{ item.0.name }}"
+    strongswan_profile_exit: "{{ (item.0.exit_via | default('')) == inventory_hostname }}"
+    _ca_b64: >-
+      {{ _strongswan_ca_pem.content | b64decode
+         | regex_replace('-----[A-Z ]+-----', '') | regex_replace('\s', '') }}
+    _p12_b64: >-
+      {{ (_strongswan_client_files.results
+          | selectattr('item.0.name', 'equalto', item.0.name)
+          | selectattr('item.1', 'equalto', 'p12') | first).content }}
+    _p12_password: >-
+      {{ ((_strongswan_client_files.results
+           | selectattr('item.0.name', 'equalto', item.0.name)
+           | selectattr('item.1', 'equalto', 'p12-password') | first).content | b64decode | trim) }}
+  delegate_to: localhost
+  become: false
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Say where the devices' profiles are
+  ansible.builtin.debug:
+    msg:
+      - "VPN profiles written to {{ _strongswan_out }}/<device>/, one set per server."
+      - "iPhone, iPad, Mac: open <host>.mobileconfig and install it."
+      - "Windows: copy the device's directory, run <host>.ps1 in an elevated PowerShell there."
+      - "Android: open <host>.sswan in the strongSwan app."
+      - "Linux: <host>.swanctl.conf (roles/strongswan/README.md#joining-from-each-device)."
+      - "Each holds the device's key: move it over a channel you trust."
+  run_once: true

@@ -1,0 +1,52 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: strongswan)
+# Linux, with strongSwan's swanctl: the IPsec VPN to {{ inventory_hostname }}
+# for {{ strongswan_profile_client }}{{ ', all traffic through it' if strongswan_profile_exit else '' }}.
+# As root, on the device (paths for Debian and Ubuntu; /etc/strongswan/swanctl
+# on Rocky and AlmaLinux):
+#   install -m 600 {{ strongswan_profile_client }}.key /etc/swanctl/private/
+#   install -m 644 {{ strongswan_profile_client }}.crt /etc/swanctl/x509/
+#   install -m 644 ca.crt /etc/swanctl/x509ca/th-ca.crt
+#   install -m 644 {{ inventory_hostname }}.swanctl.conf /etc/swanctl/conf.d/
+#   swanctl --load-all && swanctl --initiate --child {{ inventory_hostname }}
+{% set ike = (['aes256gcm16-prfsha384-x25519-ke1_mlkem768'] if _strongswan_mlkem else [])
+             + ['aes256gcm16-prfsha384-x25519', 'aes256gcm16-prfsha384-ecp384'] %}
+{% set esp = (['aes256gcm16-x25519-ke1_mlkem768'] if _strongswan_mlkem else [])
+             + ['aes256gcm16-x25519', 'aes256gcm16-ecp384'] %}
+{% if _strongswan_mlkem %}
+# The first proposals add ML-KEM-768: delete them where this device's
+# strongSwan lacks it (swanctl --list-algs shows no ML_KEM_768).
+{% endif %}
+connections {
+    {{ inventory_hostname }} {
+        version = 2
+        remote_addrs = {{ strongswan_server_name }}
+        # An address from the server's pool, IPv4 and IPv6.
+        vips = 0.0.0.0, ::
+        proposals = {{ ike | join(', ') }}
+        encap = yes
+        fragmentation = yes
+        dpd_delay = 30s
+        local {
+            auth = pubkey
+            certs = {{ strongswan_profile_client }}.crt
+            id = {{ strongswan_profile_client }}
+        }
+        remote {
+            auth = pubkey
+            id = {{ strongswan_server_name }}
+            cacerts = th-ca.crt
+        }
+        children {
+            {{ inventory_hostname }} {
+{% if strongswan_profile_exit %}
+                remote_ts = 0.0.0.0/0, ::/0
+{% else %}
+                remote_ts = {{ strongswan_server_ip }}/32, {{ strongswan_server_ip6 }}/128
+{% endif %}
+                esp_proposals = {{ esp | join(', ') }}
+                dpd_action = restart
+                start_action = none
+            }
+        }
+    }
+}

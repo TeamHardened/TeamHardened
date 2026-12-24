@@ -1,0 +1,45 @@
+{#- Windows: adds the IKEv2 connection to {{ inventory_hostname }} with
+    the device's machine certificate. Windows' native IKEv2 client
+    authenticates with a certificate only from the machine's store (a
+    user's certificate needs EAP-TLS), hence the elevated shell. -#}
+#Requires -RunAsAdministrator
+# {{ ansible_managed | default('Managed by Ansible') }} (role: strongswan)
+# IPsec VPN to {{ inventory_hostname }} for {{ strongswan_profile_client }}{{ ', all traffic through it' if strongswan_profile_exit else '' }}.
+# Run in an elevated PowerShell from the directory that holds this script,
+# ca.crt, {{ strongswan_profile_client }}.p12 and {{ strongswan_profile_client }}.p12-password.
+# Running it again replaces the connection (after a new certificate, say).
+$ErrorActionPreference = 'Stop'
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$name = '{{ inventory_hostname }} (IPsec)'
+
+# The VPN's CA, trusted by the machine: Windows checks the server's
+# certificate against it (and nothing else signed by it reaches the server).
+Import-Certificate -FilePath (Join-Path $here 'ca.crt') -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+
+# The device's key and certificate, into the machine's store, not exportable.
+$pw = (Get-Content -Raw (Join-Path $here '{{ strongswan_profile_client }}.p12-password')).Trim() |
+  ConvertTo-SecureString -AsPlainText -Force
+Import-PfxCertificate -FilePath (Join-Path $here '{{ strongswan_profile_client }}.p12') -Password $pw `
+  -CertStoreLocation Cert:\LocalMachine\My | Out-Null
+
+if (Get-VpnConnection -Name $name -AllUserConnection -ErrorAction SilentlyContinue) {
+  Remove-VpnConnection -Name $name -AllUserConnection -Force
+}
+Add-VpnConnection -Name $name -ServerAddress '{{ strongswan_server_name }}' -TunnelType Ikev2 `
+  -AuthenticationMethod MachineCertificate -EncryptionLevel Required -AllUserConnection `
+  {{ '' if strongswan_profile_exit else '-SplitTunneling ' }}-Force
+
+# Windows offers weak proposals by default (down to 1024-bit Diffie-Hellman):
+# these are the ones the server accepts, AES-256-GCM with P-384, and a new
+# key exchange at each rekeying (perfect forward secrecy).
+Set-VpnConnectionIPsecConfiguration -ConnectionName $name -AllUserConnection `
+  -AuthenticationTransformConstants GCMAES256 -CipherTransformConstants GCMAES256 `
+  -EncryptionMethod GCMAES256 -IntegrityCheckMethod SHA384 -DHGroup ECP384 -PfsGroup ECP384 -Force
+{% if not strongswan_profile_exit %}
+
+# Only the server's tunnel addresses go through the VPN.
+Add-VpnConnectionRoute -ConnectionName $name -AllUserConnection -DestinationPrefix '{{ strongswan_server_ip }}/32'
+Add-VpnConnectionRoute -ConnectionName $name -AllUserConnection -DestinationPrefix '{{ strongswan_server_ip6 }}/128'
+{% endif %}
+
+Write-Host "Added '$name'. Connect from the network settings, or: rasdial `"$name`""

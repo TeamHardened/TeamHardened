@@ -1,7 +1,7 @@
 {#- Block in /etc/ufw/before.rules ("4") and before6.rules ("6") on an exit
     node, written by tasks/exit_forward.yml. Variables:
       firewall_exit_family      "4" or "6"
-      firewall_exit_interfaces  the tunnels whose clients may leave (wg0)
+      firewall_exit_interfaces  the tunnels whose clients may leave (wg0, ipsec0)
       exit_node_blocked_networks (common role)
 -#}
 {% set ufw = 'ufw6' if firewall_exit_family == '6' else 'ufw' %}

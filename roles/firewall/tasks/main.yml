@@ -366,31 +366,33 @@
 
 # §doc firewall.ssh-vpn-only — SSH only over the VPN, without locking you out
 # firewall_ssh_public_enabled: false removes the public SSH rule below, so
-# sshd is reachable only through the VPN interfaces the tailscale and
-# wireguard roles trust, and as the Tor onion service (the tor role). Three
-# checks come first, each against a lockout: a VPN or the onion service must
-# be configured (else nothing would reach sshd), port knocking must be off
-# (it exists to open SSH publicly after a knock), and this run's own
-# connection must arrive over one of them. The last one reads the address
-# this SSH session reached, from the session itself ($SSH_CONNECTION, its
-# third field): a Tailscale address (100.64.0.0/10, fd7a:115c:a1e0::/48),
-# this host's wireguard_ip, or the loopback address, where Tor hands sshd
-# the onion's connections. A connection that is not SSH (a console, a test
-# container) has none, and is not cut off.
+# sshd is reachable only through the VPN interfaces the tailscale, wireguard
+# and strongswan roles trust, and as the Tor onion service (the tor role).
+# Three checks come first, each against a lockout: a VPN or the onion
+# service must be configured (else nothing would reach sshd), port knocking
+# must be off (it exists to open SSH publicly after a knock), and this run's
+# own connection must arrive over one of them. The last one reads the
+# address this SSH session reached, from the session itself
+# ($SSH_CONNECTION, its third field): a Tailscale address (100.64.0.0/10,
+# fd7a:115c:a1e0::/48), this host's wireguard_ip, its strongSwan tunnel
+# address (the first of strongswan_subnet), or the loopback address, where
+# Tor hands sshd the onion's connections. A connection that is not SSH (a
+# console, a test container) has none, and is not cut off.
 - name: Check what closing the public SSH port needs
   when: not (firewall_ssh_public_enabled | bool)
   block:
     - name: Refuse closing public SSH without a VPN, or with port knocking
       ansible.builtin.assert:
         that:
-          - (tailscale_enabled | bool) or (wireguard_enabled | bool) or (tor_ssh_onion_enabled | bool)
+          - (tailscale_enabled | bool) or (wireguard_enabled | bool) or (strongswan_enabled | bool)
+            or (tor_ssh_onion_enabled | bool)
           - not (port_knocking_enabled | bool)
         fail_msg: >-
           firewall_ssh_public_enabled: false needs tailscale_enabled,
-          wireguard_enabled or tor_ssh_onion_enabled (nothing else would
-          reach sshd), and cannot be combined with port_knocking_enabled,
-          which opens SSH publicly after the knock. Set one of them up first,
-          or keep public SSH.
+          wireguard_enabled, strongswan_enabled or tor_ssh_onion_enabled
+          (nothing else would reach sshd), and cannot be combined with
+          port_knocking_enabled, which opens SSH publicly after the knock.
+          Set one of them up first, or keep public SSH.
         quiet: true
 
     - name: Read the address this SSH session arrived on
@@ -410,21 +412,28 @@
              or _server is match('(?i)^fd7a:115c:a1e0:') }}
         _on_wireguard: "{{ _server == (wireguard_ip | default('') | string).split('/') | first }}"
         _on_onion: "{{ _server in ['127.0.0.1', '::1'] }}"
+        _on_strongswan: >-
+          {{ _server in [strongswan_subnet | regex_replace('\.0/24$', '.1'),
+                         strongswan_subnet6 | default('') | regex_replace('::/64$', '::1')] }}
       ansible.builtin.assert:
         that: >-
           _server | length == 0
           or ((tailscale_enabled | bool) and _on_tailscale | bool)
           or ((wireguard_enabled | bool) and _on_wireguard | bool)
+          or ((strongswan_enabled | bool) and _on_strongswan | bool)
           or ((tor_ssh_onion_enabled | bool) and _on_onion | bool)
         fail_msg: >-
           This run reaches {{ inventory_hostname }} at {{ _server }}, not over
-          {{ 'the VPN' if (tailscale_enabled | bool or wireguard_enabled | bool) else 'the onion service' }}:
+          {{ 'the VPN' if (tailscale_enabled | bool or wireguard_enabled | bool or strongswan_enabled | bool)
+             else 'the onion service' }}:
           closing public SSH now would cut it off. Connect over it first: set
           ansible_host in hosts.yml to the host's
           {{ 'Tailscale (100.x) address' if tailscale_enabled | bool
              else ('WireGuard address (wireguard_ip)' if wireguard_enabled | bool
+             else ('strongSwan tunnel address (' ~ strongswan_subnet | regex_replace('\.0/24$', '.1')
+                   ~ ', joined from a device in strongswan_clients)' if strongswan_enabled | bool
                    else 'onion address (tor_onion_address in host_vars/' ~ inventory_hostname
-                        ~ '/onion.yml, with the ProxyCommand roles/tor/README.md shows)') }},
+                        ~ '/onion.yml, with the ProxyCommand roles/tor/README.md shows)')) }},
           then run again.
         quiet: true
 
@@ -440,8 +449,9 @@
 #   - this run's own connection must arrive on a listed interface. The
 #     address this SSH session reached ($SSH_CONNECTION, its third field)
 #     is looked up with `ip addr show to`, which names the interface that
-#     holds it. The VPN interfaces (tailscale0, wg0) and the loopback let
-#     any port through anyway, so a run over them is not cut off either.
+#     holds it. The VPN interfaces (tailscale0, wg0, ipsec0) and the
+#     loopback let any port through anyway, so a run over them is not cut
+#     off either.
 # sshd itself still listens on every address: the firewall decides, as for
 # every other port, and an interface that comes up later (a new VPN) needs
 # no change to sshd_config.

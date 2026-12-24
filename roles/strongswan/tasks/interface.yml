@@ -1,0 +1,47 @@
+---
+# ipsec0 and the sandbox: units before strongSwan starts (the template
+# says why each exists).
+- name: Write the tunnel interface's unit
+  ansible.builtin.template:
+    src: strongswan-ipsec0.service.j2
+    dest: /etc/systemd/system/strongswan-ipsec0.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: _strongswan_ipsec0_unit
+
+- name: Create the drop-in directory for strongSwan's unit
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ strongswan_service }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Sandbox strongSwan's daemon, after the tunnel interface
+  ansible.builtin.template:
+    src: strongswan-hardening.conf.j2
+    dest: "/etc/systemd/system/{{ strongswan_service }}.service.d/teamhardened.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  register: _strongswan_dropin
+
+# A change to the interface's unit (its addresses, the exit node's NAT)
+# takes effect by restarting it, and strongSwan with it: its SAs carry the
+# interface's ID, and the devices reconnect on their own. The first time,
+# start it.
+- name: Bring the tunnel interface up
+  ansible.builtin.systemd_service:
+    name: strongswan-ipsec0.service
+    state: "{{ 'restarted' if _strongswan_ipsec0_unit is changed else 'started' }}"
+    enabled: true
+    daemon_reload: "{{ _strongswan_ipsec0_unit is changed or _strongswan_dropin is changed }}"
+
+- name: Start strongSwan, sandboxed (restarted if its unit changed)
+  ansible.builtin.systemd_service:
+    name: "{{ strongswan_service }}"
+    state: "{{ 'restarted' if (_strongswan_ipsec0_unit is changed or _strongswan_dropin is changed) else 'started' }}"
+    enabled: true
+    daemon_reload: "{{ _strongswan_dropin is changed }}"
+  notify: Load the VPN's configuration

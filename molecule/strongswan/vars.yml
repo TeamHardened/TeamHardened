@@ -1,0 +1,29 @@
+---
+# Settings for the converge and verify plays (vars_files), as a
+# deployment's settings.yml would hold them.
+ssh_port: 22
+server_hostname: "{{ inventory_hostname }}.molecule.test"
+alert_email_from: alerts@molecule.test
+alert_email: ops@molecule.test
+container_platform: docker_root
+port_knocking_enabled: false
+tailscale_enabled: false
+cloudflared_enabled: false
+webhook_enabled: false
+ids_enabled: false
+syslog_remote_host: ""
+firewall_egress_enabled: true
+dns_provider: dhcp
+
+strongswan_enabled: true
+strongswan_clients:
+  - name: alice-laptop
+    exit_via: ss-debian13
+  - name: bob-phone
+# The client container reaches the server by its container name (Docker's
+# DNS on the scenario's network).
+strongswan_server_name: "{{ inventory_hostname }}"
+# Molecule's own directory for this run, not the scenario's: a new CA and
+# new devices each time, like the containers.
+strongswan_pki_dir: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/strongswan-pki"
+strongswan_clients_dir: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/strongswan-clients"

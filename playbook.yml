@@ -2029,6 +2029,19 @@
       tags: [tor]
 
     # -------------------------------------------------------------------------
+    # 8c. strongSwan — an IKEv2 VPN server for the admins' devices (iPhone,
+    #    Mac, Windows, Android, Linux, with their own VPN clients), each
+    #    with a certificate from a CA on the controller, and optionally an
+    #    exit node for their internet traffic. Refuses to run a package
+    #    that lacks a listed security fix. Runs after the firewall role,
+    #    whose exit-forward block covers ipsec0. Profiles are written to
+    #    strongswan-clients/ on the controller. Always runs: with
+    #    strongswan_enabled: false (default) it takes a server it set up away.
+    # -------------------------------------------------------------------------
+    - role: strongswan
+      tags: [strongswan]
+
+    # -------------------------------------------------------------------------
     # 9. auditd — comprehensive syscall audit rules: identity changes, sudo/su
     #    usage, privileged commands, network config, kernel module loading.
     # -------------------------------------------------------------------------

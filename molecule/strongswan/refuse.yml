@@ -1,0 +1,15 @@
+---
+# One refused setting (verify.yml): the role's checks must fail on it.
+- name: Check the settings ({{ case.label }})
+  block:
+    - name: Run the role's checks ({{ case.label }})
+      ansible.builtin.include_role:
+        name: strongswan
+        tasks_from: validate.yml
+      vars:
+        strongswan_clients: "{{ case.clients }}"
+        strongswan_subnet: "{{ case.subnet | default('10.102.0.0/24') }}"
+  rescue:
+    - name: Note the refusal ({{ case.label }})
+      ansible.builtin.set_fact:
+        _refused: "{{ (_refused | default([])) + [case.label] }}"

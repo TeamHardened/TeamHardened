@@ -22,7 +22,7 @@ Traffic from the internet meets four nested layers on its way in: the network ed
 
 Most Linux servers run whatever their installer left on, accept logins in whatever way they were set up, and keep no record anyone could trust after a break-in. This playbook hardens a server by wrapping it in layers. Anything arriving from the internet meets them from the outside in, and each layer assumes the one before it might fail:
 
-- **Network edge** — decides what may reach the server at all. A [firewall](roles/firewall/README.md) that denies everything not explicitly allowed, [DNS lookups encrypted](roles/dns/README.md) to a resolver you choose (Quad9 by default), and optionally [port knocking](roles/knockd/README.md), a VPN ([Tailscale](roles/tailscale/README.md) or [WireGuard](roles/wireguard/README.md)), an outbound [Cloudflare tunnel](roles/cloudflared/README.md) and a [web application firewall](roles/bunkerweb/README.md).
+- **Network edge** — decides what may reach the server at all. A [firewall](roles/firewall/README.md) that denies everything not explicitly allowed, [DNS lookups encrypted](roles/dns/README.md) to a resolver you choose (Quad9 by default), and optionally [port knocking](roles/knockd/README.md), a VPN ([Tailscale](roles/tailscale/README.md), [WireGuard](roles/wireguard/README.md), or [strongSwan](roles/strongswan/README.md) for the VPN client phones and laptops have built in), [SSH as a Tor onion service](roles/tor/README.md), an outbound [Cloudflare tunnel](roles/cloudflared/README.md) and a [web application firewall](roles/bunkerweb/README.md).
 - **Access** — decides who may log in and records what they do. Named [admin accounts](roles/users/README.md) and [SSH](roles/ssh/README.md) with a key *and* a one-time code; every root command is recorded.
 - **Host** — makes the operating system itself harder to abuse: [kernel settings, fewer services, automatic updates](roles/base/README.md).
 - **Workloads** — runs your applications in containers. Each project runs [rootless](roles/projects/README.md), in its own unprivileged account, on Podman (the default) or Docker, so a compromised project cannot reach another's data; Kubernetes nodes are also supported.
@@ -687,7 +687,7 @@ With `monitoring_enabled: true`, the [monitoring_exporter](roles/monitoring_expo
 
 ### VPN and private access
 
-The [wireguard](roles/wireguard/README.md) and [tailscale](roles/tailscale/README.md) roles build an encrypted mesh between hosts so internal services never face the internet; the [cloudflared](roles/cloudflared/README.md) role exposes container services through an outbound-only Cloudflare Tunnel with no inbound firewall ports opened at all; and the [knockd](roles/knockd/README.md) role hides the SSH port from scanners behind a secret knock sequence.
+The [wireguard](roles/wireguard/README.md) and [tailscale](roles/tailscale/README.md) roles build an encrypted mesh between hosts so internal services never face the internet; the [cloudflared](roles/cloudflared/README.md) role exposes container services through an outbound-only Cloudflare Tunnel with no inbound firewall ports opened at all; and the [knockd](roles/knockd/README.md) role hides the SSH port from scanners behind a secret knock sequence. The [strongswan](roles/strongswan/README.md) role runs an IKEv2 VPN that admins' phones and laptops join with the client their system already has, and the [tor](roles/tor/README.md) role publishes SSH as an onion service only admins with a key can find. WireGuard and strongSwan hosts can also be exit nodes, carrying a device's whole internet traffic.
 
 [Choosing a remote-access role](docs/remote-access.md) has a decision tree for picking between them.
 
@@ -695,7 +695,11 @@ The [wireguard](roles/wireguard/README.md) and [tailscale](roles/tailscale/READM
 ☐ [Tailscale / Headscale mesh VPN](roles/tailscale/README.md#tailscale--headscale-mesh-vpn)<br>
 ☐ [Cloudflare Tunnel opens zero inbound firewall ports](roles/cloudflared/README.md#firewall-integration)<br>
 ☐ [Tunnel token security and Zero Trust access policies](roles/cloudflared/README.md#token-security)<br>
-☐ [Port knocking SSH pre-authorization](roles/knockd/README.md#port-knocking-ssh-pre-authorization)
+☐ [Port knocking SSH pre-authorization](roles/knockd/README.md#port-knocking-ssh-pre-authorization)<br>
+☐ [IKEv2 VPN for phones and laptops, one certificate per device](roles/strongswan/README.md#only-the-listed-devices)<br>
+☐ [Only a strongSwan with every listed security fix runs](roles/strongswan/README.md#only-a-patched-server-runs)<br>
+☐ [Exit nodes that forward to the internet only](roles/wireguard/README.md#an-exit-node)<br>
+☐ [SSH as a Tor onion service, found only with a key](roles/tor/README.md#found-only-by-the-admins-with-a-key)
 
 <details id="moving-ssh-to-a-non-standard-port-optional-post-provisioning">
 <summary><strong>Move SSH to a non-standard port (after provisioning)</strong></summary>

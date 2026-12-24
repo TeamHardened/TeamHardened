@@ -1,0 +1,43 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: strongswan)
+{# §doc strongswan.interface — ipsec0, where the devices' traffic arrives #}
+# ipsec0: an XFRM interface. Every IPsec SA the VPN's connections set up
+# carries the interface ID {{ strongswan_if_id }} (if_id_in, if_id_out in
+# swanctl's configuration): what the kernel decrypts from a device appears
+# on ipsec0, and what this host routes to a device's address (the tunnel's
+# subnet is ipsec0's) is encrypted with that device's SA. So the firewall
+# can trust "in on ipsec0" as it trusts wg0: nothing reaches that
+# interface that no device's key protected. A packet with a tunnel address
+# that arrives on the public interface is not on ipsec0, and is refused.
+[Unit]
+Description=IPsec tunnel interface for the strongSwan VPN ({{ strongswan_interface }})
+Before={{ strongswan_service }}.service
+After=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Left over from a crash: start clean.
+ExecStartPre=-/usr/sbin/ip link delete {{ strongswan_interface }}
+ExecStart=/usr/sbin/ip link add {{ strongswan_interface }} type xfrm if_id {{ strongswan_if_id }}
+ExecStart=/usr/sbin/ip link set {{ strongswan_interface }} mtu {{ strongswan_mtu }}
+ExecStart=/usr/sbin/ip address add {{ strongswan_server_ip }}/24 dev {{ strongswan_interface }}
+ExecStart=/usr/sbin/ip address add {{ strongswan_server_ip6 }}/64 dev {{ strongswan_interface }} nodad
+ExecStart=/usr/sbin/ip link set {{ strongswan_interface }} up
+{% if strongswan_exit_node | bool %}
+{# §doc strongswan.exit-nat — The devices behind this host's address #}
+# Exit node (strongswan_exit_node): the devices' traffic leaves with this
+# host's address (NAT), which is the only one the internet can answer. The
+# rule lives exactly as long as the interface, as wg0's does (wg0.conf):
+# not in UFW's before.rules, since UFW never empties the kernel's nat
+# chains on a reload, and a rule written there would pile up. What the
+# devices may reach is the firewall role's forward block (exit_forward.yml).
+ExecStart=/bin/sh -c 'iptables -w -t nat -C POSTROUTING -s {{ strongswan_subnet }} ! -o {{ strongswan_interface }} -j MASQUERADE 2>/dev/null || iptables -w -t nat -A POSTROUTING -s {{ strongswan_subnet }} ! -o {{ strongswan_interface }} -j MASQUERADE'
+ExecStart=/bin/sh -c 'ip6tables -w -t nat -C POSTROUTING -s {{ strongswan_subnet6 }} ! -o {{ strongswan_interface }} -j MASQUERADE 2>/dev/null || ip6tables -w -t nat -A POSTROUTING -s {{ strongswan_subnet6 }} ! -o {{ strongswan_interface }} -j MASQUERADE'
+ExecStop=-/bin/sh -c 'iptables -w -t nat -D POSTROUTING -s {{ strongswan_subnet }} ! -o {{ strongswan_interface }} -j MASQUERADE'
+ExecStop=-/bin/sh -c 'ip6tables -w -t nat -D POSTROUTING -s {{ strongswan_subnet6 }} ! -o {{ strongswan_interface }} -j MASQUERADE'
+{% endif %}
+ExecStop=/usr/sbin/ip link delete {{ strongswan_interface }}
+
+[Install]
+WantedBy=multi-user.target

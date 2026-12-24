@@ -1,0 +1,403 @@
+---
+# =============================================================================
+# tasks/pki.yml — the VPN's CA, the server's certificate, the devices'
+#
+# THREAT: a VPN server that accepts a password, or any certificate a public
+# CA signed, accepts whoever phished, guessed or bought one. One that
+# accepts only certificates its own CA issued, and checks each device's
+# against the very certificate issued to it, accepts only the devices
+# listed in strongswan_clients.
+#
+# Key handling, as for the monitoring CA (roles/monitoring_exporter/tasks/tls.yml):
+#   - CA key: made ONCE on the controller in strongswan_pki_dir (git-ignored),
+#     mode 0600. It never leaves the controller. Back it up with your vault
+#     password: without it, every device needs a new profile.
+#   - The server's key: made ON THE HOST, root-only, and never copied. The
+#     host sends a certificate request (public data); the controller signs it.
+#   - A device's key: made on the controller, since the device's profile
+#     must carry it (an iPhone or Windows imports a PKCS#12 file, key and
+#     certificate together). It is written only into the controller's
+#     git-ignored directories, mode 0600, and into the device's profiles.
+#
+# Algorithms: ECDSA P-384 keys and SHA-384 signatures, which every client
+# here accepts (Windows takes P-256 or P-384 only, no Ed25519). Not
+# post-quantum: a certificate proves who signs IKE_AUTH now, and a future
+# quantum computer cannot go back and forge that. The key exchange, where
+# recorded traffic could be decrypted later, gets ML-KEM where the
+# package has it (tasks/configure.yml).
+# =============================================================================
+
+- name: Note where the controller keeps the VPN's files
+  ansible.builtin.set_fact:
+    _strongswan_pki: "{{ strongswan_pki_dir if strongswan_pki_dir is abs else (playbook_dir ~ '/' ~ strongswan_pki_dir) }}"
+    _strongswan_out: "{{ strongswan_clients_dir if strongswan_clients_dir is abs else (playbook_dir ~ '/' ~ strongswan_clients_dir) }}"
+
+# --- Controller: the CA (once) ----------------------------------------------
+
+# delegate_to: localhost + become: false — the controller's files belong to
+# the user running the playbook (become would need sudo there and leave
+# root-owned files the next run cannot read). run_once: one CA for every
+# host, so one profile per device reaches any of them.
+# §doc strongswan.ca — The VPN's CA, on the controller
+- name: Create the VPN's directories on the controller
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - "{{ _strongswan_pki }}"
+    - "{{ _strongswan_pki }}/hosts"
+    - "{{ _strongswan_pki }}/clients"
+    - "{{ _strongswan_out }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+
+- name: Write the VPN CA's OpenSSL configuration on the controller
+  ansible.builtin.template:
+    src: ca.cnf.j2
+    dest: "{{ _strongswan_pki }}/ca.cnf"
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+
+# `creates:` — an existing CA key is never overwritten: that would lock
+# every device out at once.
+- name: Generate the VPN CA's private key on the controller (once)
+  ansible.builtin.command:
+    argv: [openssl, genpkey, -algorithm, EC, -pkeyopt, "ec_paramgen_curve:P-384",
+           -out, "{{ _strongswan_pki }}/ca.key"]
+    creates: "{{ _strongswan_pki }}/ca.key"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+
+- name: Generate the VPN CA's certificate on the controller (once)
+  ansible.builtin.command:
+    argv: [openssl, req, -x509, -new, -config, "{{ _strongswan_pki }}/ca.cnf",
+           -key, "{{ _strongswan_pki }}/ca.key", -sha384,
+           -days, "{{ strongswan_ca_days }}", -out, "{{ _strongswan_pki }}/ca.crt"]
+    creates: "{{ _strongswan_pki }}/ca.crt"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+
+# --- Host: the server's key and certificate ----------------------------------
+
+- name: Install the VPN CA's certificate on the host
+  ansible.builtin.copy:
+    src: "{{ _strongswan_ca_src }}" # made on the controller just above
+    dest: "{{ strongswan_ca_cert }}"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    _strongswan_ca_src: "{{ _strongswan_pki }}/ca.crt"
+  notify: Load the VPN's configuration
+
+# §doc strongswan.server-cert — The server's key and certificate
+- name: Generate the server's private key (once, on the host)
+  ansible.builtin.command:
+    argv: [openssl, genpkey, -algorithm, EC, -pkeyopt, "ec_paramgen_curve:P-384",
+           -out, "{{ strongswan_server_key }}"]
+    creates: "{{ strongswan_server_key }}"
+  notify: Load the VPN's configuration
+
+- name: Restrict the server's private key to root
+  ansible.builtin.file:
+    path: "{{ strongswan_server_key }}"
+    owner: root
+    group: root
+    mode: "0600"
+  when: not ansible_check_mode
+
+# The name the devices dial, as a DNS name always (Windows and Apple read
+# only those, even for an address), and as an IP address too when it is
+# one, for clients that check an address against an address.
+- name: Build the server certificate's subjectAltName
+  ansible.builtin.set_fact:
+    _strongswan_server_san: >-
+      {{ 'DNS:' ~ strongswan_server_name
+         ~ ((', IP:' ~ strongswan_server_name) if (strongswan_server_name | string) is match('^[0-9.]+$|^[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*$') else '') }}
+
+# Read-only, so it also runs in --check mode: one word, as in the
+# monitoring CA (missing, untrusted, keymismatch, san, expiring or ok).
+- name: Check whether the server's certificate needs to be (re)issued
+  ansible.builtin.shell: |
+    set -u
+    crt={{ strongswan_server_cert | quote }}
+    [ -s "$crt" ] && [ -s {{ strongswan_server_key | quote }} ] || { echo missing; exit 0; }
+    openssl verify -CAfile {{ strongswan_ca_cert | quote }} "$crt" >/dev/null 2>&1 || { echo untrusted; exit 0; }
+    [ "$(openssl x509 -in "$crt" -noout -pubkey)" = "$(openssl pkey -in {{ strongswan_server_key | quote }} -pubout)" ] \
+      || { echo keymismatch; exit 0; }
+    [ "$(cat "$crt.san" 2>/dev/null)" = {{ _strongswan_server_san | quote }} ] || { echo san; exit 0; }
+    openssl x509 -in "$crt" -noout -checkend 2592000 >/dev/null || { echo expiring; exit 0; }
+    echo ok
+  register: _strongswan_server_cert_state
+  changed_when: false
+  check_mode: false
+
+- name: Issue the server's certificate
+  when:
+    - _strongswan_server_cert_state.stdout != 'ok'
+    - not ansible_check_mode
+  block:
+    # The request carries only the PUBLIC key; the private key stays here.
+    - name: Create the server's certificate request on the host
+      ansible.builtin.command:
+        argv: [openssl, req, -new, -key, "{{ strongswan_server_key }}",
+               -subj, "/CN={{ strongswan_server_name }}", -sha384]
+      register: _strongswan_csr
+      changed_when: false
+
+    - name: Write the extension file for the server's certificate on the controller
+      ansible.builtin.template:
+        src: leaf.ext.j2
+        dest: "{{ _strongswan_pki }}/hosts/{{ inventory_hostname }}.ext"
+        mode: "0600"
+      vars:
+        strongswan_leaf_kind: the server
+        strongswan_leaf_name: "{{ inventory_hostname }}"
+        strongswan_leaf_san: "{{ _strongswan_server_san }}"
+      delegate_to: localhost
+      become: false
+
+    # Extensions from OUR file, never from the request. A random serial
+    # avoids a shared serial file that parallel forks would race on.
+    - name: Sign the server's certificate with the VPN CA on the controller
+      ansible.builtin.command:
+        argv: [openssl, x509, -req, -sha384,
+               -CA, "{{ _strongswan_pki }}/ca.crt", -CAkey, "{{ _strongswan_pki }}/ca.key",
+               -set_serial, "{{ 1329227995784915872903807060280344576 | random }}",
+               -days, "{{ strongswan_server_cert_days }}",
+               -extfile, "{{ _strongswan_pki }}/hosts/{{ inventory_hostname }}.ext",
+               -out, "{{ _strongswan_pki }}/hosts/{{ inventory_hostname }}.crt"]
+        stdin: "{{ _strongswan_csr.stdout }}"
+      delegate_to: localhost
+      become: false
+      changed_when: true
+
+    - name: Install the server's certificate
+      ansible.builtin.copy:
+        src: "{{ _strongswan_server_cert_src }}" # signed on the controller just above
+        dest: "{{ strongswan_server_cert }}"
+        owner: root
+        group: root
+        mode: "0644"
+      vars:
+        _strongswan_server_cert_src: "{{ _strongswan_pki }}/hosts/{{ inventory_hostname }}.crt"
+      notify: Load the VPN's configuration
+
+    - name: Record the subjectAltName the server's certificate was issued for
+      ansible.builtin.copy:
+        content: "{{ _strongswan_server_san }}"
+        dest: "{{ strongswan_server_cert }}.san"
+        owner: root
+        group: root
+        mode: "0644"
+
+# --- Controller: each device's key and certificate ----------------------------
+
+# §doc strongswan.client-certs — Each device's key and certificate
+# A device's certificate is issued once and kept until it expires (or the
+# CA changes): its profile carries it, so a new one means importing the
+# profile again. The run warns 60 days before. To replace one early (a
+# device lost, a key you no longer trust), delete strongswan-pki/clients/
+# <device>.* and run again: the server then accepts only the new one.
+- name: Generate each device's private key on the controller (once)
+  ansible.builtin.command:
+    argv: [openssl, genpkey, -algorithm, EC, -pkeyopt, "ec_paramgen_curve:P-384",
+           -out, "{{ _strongswan_pki }}/clients/{{ item.name }}.key"]
+    creates: "{{ _strongswan_pki }}/clients/{{ item.name }}.key"
+  loop: "{{ strongswan_clients }}"
+  loop_control:
+    label: "{{ item.name }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+
+- name: Check each device's certificate
+  ansible.builtin.shell: |
+    set -u
+    d={{ (_strongswan_pki ~ '/clients') | quote }}; n={{ item.name | quote }}
+    [ -s "$d/$n.crt" ] || { echo missing; exit 0; }
+    openssl verify -CAfile {{ (_strongswan_pki ~ '/ca.crt') | quote }} "$d/$n.crt" >/dev/null 2>&1 \
+      || { echo untrusted; exit 0; }
+    [ "$(openssl x509 -in "$d/$n.crt" -noout -pubkey)" = "$(openssl pkey -in "$d/$n.key" -pubout)" ] \
+      || { echo keymismatch; exit 0; }
+    openssl x509 -in "$d/$n.crt" -noout -checkend 0 >/dev/null || { echo expired; exit 0; }
+    openssl x509 -in "$d/$n.crt" -noout -checkend 5184000 >/dev/null || { echo expiring; exit 0; }
+    echo ok
+  loop: "{{ strongswan_clients }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: _strongswan_client_state
+  changed_when: false
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+
+- name: Warn about devices whose certificate expires within 60 days
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  {{ item.item.name }}'s VPN certificate expires within 60 days.
+      Delete {{ _strongswan_pki }}/clients/{{ item.item.name }}.* and run
+      again, then import the new profile from {{ _strongswan_out }}/{{ item.item.name }}/
+      on the device: the old one stops working at once.
+  loop: "{{ _strongswan_client_state.results | selectattr('stdout', 'equalto', 'expiring') | list }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  run_once: true
+
+# The device's name is its certificate's CN and its only subjectAltName
+# (a DNS name): the identity Apple, Android and Linux send, and the name
+# Windows sends from a machine certificate.
+- name: Write the extension file for each device's certificate on the controller
+  ansible.builtin.template:
+    src: leaf.ext.j2
+    dest: "{{ _strongswan_pki }}/clients/{{ item.item.name }}.ext"
+    mode: "0600"
+  vars:
+    strongswan_leaf_kind: the device
+    strongswan_leaf_name: "{{ item.item.name }}"
+    strongswan_leaf_san: "DNS:{{ item.item.name }}"
+  loop: "{{ _strongswan_client_state.results | rejectattr('stdout', 'in', ['ok', 'expiring']) | list }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  when: not ansible_check_mode
+
+- name: Issue each device's certificate on the controller
+  ansible.builtin.shell: |
+    set -euo pipefail
+    d={{ (_strongswan_pki ~ '/clients') | quote }}; n={{ item.item.name | quote }}
+    openssl req -new -key "$d/$n.key" -subj "/CN=$n" -sha384 \
+      | openssl x509 -req -sha384 -CA {{ (_strongswan_pki ~ '/ca.crt') | quote }} \
+          -CAkey {{ (_strongswan_pki ~ '/ca.key') | quote }} \
+          -set_serial {{ 1329227995784915872903807060280344576 | random }} \
+          -days {{ strongswan_client_cert_days }} -extfile "$d/$n.ext" -out "$d/$n.crt.new"
+    mv "$d/$n.crt.new" "$d/$n.crt"
+    # The PKCS#12 file and the profiles carry the old certificate: made anew below.
+    rm -f "$d/$n.p12"
+  args:
+    executable: /bin/bash
+  loop: "{{ _strongswan_client_state.results | rejectattr('stdout', 'in', ['ok', 'expiring']) | list }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  changed_when: true
+  delegate_to: localhost
+  become: false
+  run_once: true
+  when: not ansible_check_mode
+
+# The password only protects the file on its way to the device (iOS and
+# Windows refuse a PKCS#12 file without one); the profiles that carry the
+# file carry it too, so treat them as the key itself.
+- name: Generate each device's PKCS#12 password on the controller (once)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    umask 077
+    openssl rand -base64 18 > {{ (_strongswan_pki ~ '/clients/' ~ item.name ~ '.p12-password') | quote }}
+  args:
+    executable: /bin/bash
+    creates: "{{ _strongswan_pki }}/clients/{{ item.name }}.p12-password"
+  loop: "{{ strongswan_clients }}"
+  loop_control:
+    label: "{{ item.name }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+
+# 3DES and SHA-1 for the file's own encryption: Apple's profiles accept no
+# other (OpenSSL 3 would pick AES), and Android and Windows read it too.
+# They protect the file in transit only, under a random password.
+- name: Bundle each device's key and certificate as PKCS#12 on the controller
+  ansible.builtin.command:
+    argv: [openssl, pkcs12, -export, -name, "{{ item.name }}",
+           -inkey, "{{ _strongswan_pki }}/clients/{{ item.name }}.key",
+           -in, "{{ _strongswan_pki }}/clients/{{ item.name }}.crt",
+           -certfile, "{{ _strongswan_pki }}/ca.crt",
+           -certpbe, PBE-SHA1-3DES, -keypbe, PBE-SHA1-3DES, -macalg, sha1,
+           -passout, "file:{{ _strongswan_pki }}/clients/{{ item.name }}.p12-password",
+           -out, "{{ _strongswan_pki }}/clients/{{ item.name }}.p12"]
+    creates: "{{ _strongswan_pki }}/clients/{{ item.name }}.p12"
+  loop: "{{ strongswan_clients }}"
+  loop_control:
+    label: "{{ item.name }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  when: not ansible_check_mode
+
+# §doc strongswan.revoke — A device taken off the list
+# Its certificate is no longer accepted: no connection names it (configure.yml),
+# and its copy on the hosts goes below. Its key, certificate and profiles go
+# from the controller, so a device of that name added later gets new ones.
+- name: Find the devices no longer listed, on the controller
+  ansible.builtin.find:
+    paths: "{{ _strongswan_pki }}/clients"
+    patterns: "*.crt"
+  register: _strongswan_issued
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Delete the keys, certificates and profiles of devices no longer listed
+  ansible.builtin.shell: |
+    set -euo pipefail
+    rm -f {{ (_strongswan_pki ~ '/clients/' ~ item) | quote }}.*
+    rm -rf {{ (_strongswan_out ~ '/' ~ item) | quote }}
+  args:
+    executable: /bin/bash
+  loop: "{{ _strongswan_issued.files | map(attribute='path') | map('basename')
+            | map('regex_replace', '[.]crt$', '') | reject('in', strongswan_clients | map(attribute='name') | list)
+            | list }}"
+  changed_when: true
+  delegate_to: localhost
+  become: false
+  run_once: true
+  when: not ansible_check_mode
+
+# --- Host: each device's certificate, the one its connection accepts ----------
+
+- name: Install each device's certificate on the host
+  ansible.builtin.copy:
+    src: "{{ _strongswan_client_cert_src }}" # issued on the controller above
+    dest: "{{ strongswan_swanctl_dir }}/x509/th-client-{{ item.name }}.crt"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    _strongswan_client_cert_src: "{{ _strongswan_pki }}/clients/{{ item.name }}.crt"
+  loop: "{{ strongswan_clients }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: not ansible_check_mode
+  notify: Load the VPN's configuration
+
+- name: Find the devices' certificates on the host
+  ansible.builtin.find:
+    paths: "{{ strongswan_swanctl_dir }}/x509"
+    patterns: "th-client-*.crt"
+  register: _strongswan_host_client_certs
+
+- name: Remove the certificates of devices no longer listed from the host
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ _strongswan_host_client_certs.files | map(attribute='path')
+       | reject('in', strongswan_clients | map(attribute='name')
+                | map('regex_replace', '^(.*)$', strongswan_swanctl_dir ~ '/x509/th-client-\1.crt') | list)
+       | list }}
+  notify: Load the VPN's configuration

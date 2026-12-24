@@ -5,10 +5,10 @@
 #
 # The kernel passes packets between interfaces only on an exit node: a host
 # that admins' workstations send their internet traffic through
-# (wireguard_exit_node, tailscale_advertise_exit_node). A server that
-# forwards is a router, and a router by accident is a way around the
-# firewall's rules for everything behind it, so every other host keeps
-# the kernel's default, off. Kubernetes nodes are the one other case: the
+# (wireguard_exit_node, strongswan_exit_node, tailscale_advertise_exit_node).
+# A server that forwards is a router, and a router by accident is a way
+# around the firewall's rules for everything behind it, so every other
+# host keeps the kernel's default, off. Kubernetes nodes are the one other case: the
 # hardening file (sysctl-hardening.conf.j2) turns it on for pod networking.
 #
 # Taken back to off when a host stops being an exit node, except where
@@ -19,6 +19,7 @@
   ansible.builtin.set_fact:
     _base_exit_reasons: >-
       {{ ([] if not (wireguard_enabled | bool and wireguard_exit_node | bool) else ['wireguard_exit_node'])
+         + ([] if not (strongswan_enabled | bool and strongswan_exit_node | bool) else ['strongswan_exit_node'])
          + ([] if not (tailscale_enabled | bool and tailscale_advertise_exit_node | bool)
             else ['tailscale_advertise_exit_node']) }}
 

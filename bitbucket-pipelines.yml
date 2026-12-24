@@ -476,6 +476,13 @@ pipelines:
       #       reaches the SSH banner with the key and is refused without it, and
       #       turning it off deletes Tor and the service's keys. Needs the internet
       #       (the Tor network).
+      #     - The strongswan scenario runs a Debian 13 IKEv2 server (an exit node)
+      #       through egress filtering: a client container joins as two devices (one
+      #       leaving through it, one narrowed to the server) and is refused as a
+      #       third the CA signed but the list does not name; Ubuntu 26.04's and Rocky
+      #       10's packages are refused for missing security fixes. Needs XFRM
+      #       interfaces in the kernel running the containers (WSL2's has none) and
+      #       the internet.
       #     - The backup scenario runs real Restic backups of a Podman and a Docker
       #       host's volumes to a local repository: a restore compared with the
       #       original, the retention policy, the failure and stale-backup alerts, and
@@ -540,6 +547,7 @@ pipelines:
           - step: {<<: *molecule-own, name: "Molecule: wireguard", script: [ci/molecule-run.sh wireguard]}
           - step: {<<: *molecule-own, name: "Molecule: tailscale", script: [ci/molecule-run.sh tailscale]}
           - step: {<<: *molecule-own, name: "Molecule: tor", script: [ci/molecule-run.sh tor]}
+          - step: {<<: *molecule-own, name: "Molecule: strongswan", script: [ci/molecule-run.sh strongswan]}
           - step: {<<: *molecule-own, name: "Molecule: backup", script: [ci/molecule-run.sh backup]}
           - step: {<<: *molecule-own, name: "Molecule: updates", script: [ci/molecule-run.sh updates]}
 

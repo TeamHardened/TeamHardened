@@ -151,6 +151,61 @@ exit_node_blocked_networks:
 # -----------------------------------------------------------------------------
 tor_ssh_onion_enabled: false
 
+# §doc strongswan.enable-setting — An IPsec VPN for the admins' devices
+# -----------------------------------------------------------------------------
+# strongSwan IPsec VPN (IKEv2)
+#
+# true runs an IKEv2 VPN server on this host that the admins' devices join
+# with the VPN client their system already has: iPhone, iPad and Mac
+# (a .mobileconfig profile), Windows (a PowerShell script), Android (the
+# strongSwan app) and Linux (swanctl). Each device in strongswan_clients
+# gets a certificate from a CA that only the Ansible controller holds, and
+# only those devices can connect: the server checks each one against the
+# certificate it was issued, so taking a device off the list locks it out
+# on the next run. Joined, a device reaches this host at the first address
+# of strongswan_subnet (SSH included, and with firewall_ssh_public_enabled:
+# false, only so), and nothing else, unless it leaves through this host
+# (exit_via). The run writes each device's profiles to strongswan-clients/
+# on the controller.
+#
+# Choose it over WireGuard when the devices should need no extra app, or
+# where a network lets only IPsec through. WireGuard is simpler and faster;
+# both can run on one host.
+# Learn: roles/strongswan/README.md#a-vpn-the-devices-already-speak
+# -----------------------------------------------------------------------------
+strongswan_enabled: false
+
+# The devices that may connect. name: a lowercase name for the device
+# (letters, digits and hyphens: it is the certificate's name and the
+# identity the device sends). exit_via (optional): a host with
+# strongswan_exit_node: true that this device sends ALL its internet
+# traffic through; it reaches only that host's tunnel address on every
+# other host. Remove a device to lock it out: its certificate is no longer
+# accepted anywhere, and its files are deleted from the controller.
+strongswan_clients: []
+# - name: "alice-phone"
+#   exit_via: "web1"
+# - name: "bob-laptop"
+
+# The tunnel's addresses: the server takes the first (10.102.0.1, which the
+# devices reach it at), the devices get theirs from the rest. A private
+# /24 that no network you use has, nor wireguard_subnet; give each host its
+# own if one device joins two hosts at once.
+strongswan_subnet: "10.102.0.0/24"
+
+# §doc strongswan.exit-setting — An exit node for the devices' internet traffic
+# -----------------------------------------------------------------------------
+# strongSwan exit node (set it per host, in host_vars/<host>/ or hosts.yml)
+#
+# true lets the devices whose strongswan_clients entry names this host in
+# exit_via send ALL their internet traffic (IPv4 and IPv6) through it, and
+# their DNS lookups to its resolver, as a WireGuard exit node does
+# (wireguard_exit_node, which explains what changes on the host, and
+# exit_node_blocked_networks, which the devices never reach through it).
+# Learn: roles/strongswan/README.md#an-exit-node
+# -----------------------------------------------------------------------------
+strongswan_exit_node: false
+
 # §doc knockd.enable-setting — Port knocking on or off, and the sequence
 # -----------------------------------------------------------------------------
 # Port knocking — pre-authentication barrier for SSH

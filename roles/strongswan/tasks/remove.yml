@@ -1,0 +1,107 @@
+---
+# §doc strongswan.remove — Turning the VPN off
+# =============================================================================
+# strongswan_enabled: false takes the server away: the daemon and ipsec0
+# stop, the package goes, and so do the server's key, its certificate and
+# the devices' (the controller keeps the CA and the devices' profiles,
+# which other hosts may still use). Only where this role set strongSwan up
+# (its swanctl file or its interface unit is there): a strongSwan installed
+# for something else is left alone.
+#
+# Not while this run connects through the VPN: taking it away would cut
+# the run off, so it refuses, and says to connect another way first.
+# =============================================================================
+
+- name: Check whether this role set strongSwan up
+  ansible.builtin.stat:
+    path: /etc/systemd/system/strongswan-ipsec0.service
+  register: _strongswan_was_on
+
+- name: Take the VPN server away
+  when: _strongswan_was_on.stat.exists
+  block:
+    - name: Read the address this SSH session arrived on
+      ansible.builtin.command: printenv SSH_CONNECTION
+      become: false
+      register: _strongswan_ssh_session
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Refuse taking the VPN away while this run connects through it
+      ansible.builtin.assert:
+        that: ((_strongswan_ssh_session.stdout | trim).split() + ['', '', ''])[2]
+              not in [strongswan_subnet | regex_replace('\.0/24$', '.1'),
+                      strongswan_subnet6 | regex_replace('::/64$', '::1')]
+        fail_msg: >-
+          strongswan_enabled is false, but this run reaches
+          {{ inventory_hostname }} through the strongSwan VPN: taking it away
+          would cut the run off. Connect another way (set ansible_host to
+          another address in hosts.yml, and open public SSH first if it is
+          closed), then run again.
+        quiet: true
+
+    - name: Stop strongSwan and its interface, and keep them from starting at boot
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop: ["{{ strongswan_service }}", strongswan-ipsec0.service]
+      failed_when: false
+
+    - name: Remove strongSwan
+      ansible.builtin.package:
+        name: "{{ strongswan_packages | difference(['openssl']) }}"
+        state: absent
+
+    - name: Remove the server's keys, certificates, configuration and units
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ strongswan_swanctl_conf }}"
+        - "{{ strongswan_server_key }}"
+        - "{{ strongswan_server_cert }}"
+        - "{{ strongswan_server_cert }}.san"
+        - "{{ strongswan_ca_cert }}"
+        - "{{ strongswan_conf_dir }}/teamhardened.conf"
+        - "/etc/systemd/system/{{ strongswan_service }}.service.d/teamhardened.conf"
+        - /etc/systemd/system/strongswan-ipsec0.service
+        - /etc/systemd/resolved.conf.d/strongswan-exit.conf
+      register: _strongswan_removed_files
+
+    - name: Find the devices' certificates on the host
+      ansible.builtin.find:
+        paths: "{{ strongswan_swanctl_dir }}/x509"
+        patterns: "th-client-*.crt"
+      register: _strongswan_left_certs
+
+    - name: Remove the devices' certificates
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ _strongswan_left_certs.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+
+    - name: Remove the drop-in directory if it is empty
+      ansible.builtin.command: rmdir --ignore-fail-on-non-empty /etc/systemd/system/{{ strongswan_service }}.service.d
+      args:
+        removes: /etc/systemd/system/{{ strongswan_service }}.service.d
+      changed_when: false
+
+    - name: Reload systemd after removing the units
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    # Only where the exit node's DNS file was there to remove; 5 is
+    # systemd's "no such unit": a host without systemd-resolved.
+    - name: Stop answering DNS on the tunnel addresses
+      ansible.builtin.command: systemctl try-restart systemd-resolved.service # noqa: command-instead-of-module
+      register: _strongswan_resolved_restart
+      changed_when: _strongswan_resolved_restart.rc == 0
+      failed_when: _strongswan_resolved_restart.rc not in [0, 5]
+      when: >-
+        _strongswan_removed_files.results
+        | selectattr('item', 'equalto', '/etc/systemd/resolved.conf.d/strongswan-exit.conf')
+        | selectattr('changed') | list | length > 0

@@ -1,0 +1,41 @@
+---
+- name: Set charon's options
+  ansible.builtin.template:
+    src: strongswan-charon.conf.j2
+    dest: "{{ strongswan_conf_dir }}/teamhardened.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  register: _strongswan_options
+
+# Options are read at start only.
+- name: Restart strongSwan for its new options
+  ansible.builtin.systemd_service:
+    name: "{{ strongswan_service }}"
+    state: restarted
+  when: _strongswan_options is changed
+  notify: Load the VPN's configuration
+
+# §doc strongswan.mlkem — ML-KEM where this strongSwan has it
+# Asked of the running daemon, since it depends on the strongSwan release,
+# its plugins and the OpenSSL beneath them (Ubuntu 26.04 has it, Debian
+# 13's strongSwan 6.0.1 does not): a proposal it cannot compute would fail
+# every connection that picked it.
+- name: Ask strongSwan whether it can do ML-KEM
+  ansible.builtin.command: swanctl --list-algs
+  register: _strongswan_algs
+  changed_when: false
+  check_mode: false
+
+- name: Note whether to offer ML-KEM
+  ansible.builtin.set_fact:
+    _strongswan_mlkem: "{{ 'ML_KEM_768' in _strongswan_algs.stdout }}"
+
+- name: Write the VPN's connections and address pools
+  ansible.builtin.template:
+    src: swanctl.conf.j2
+    dest: "{{ strongswan_swanctl_conf }}"
+    owner: root
+    group: root
+    mode: "0640"
+  notify: Load the VPN's configuration

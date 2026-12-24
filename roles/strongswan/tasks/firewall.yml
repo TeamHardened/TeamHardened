@@ -1,0 +1,56 @@
+---
+# §doc strongswan.firewall — IKE's ports, and the tunnel trusted
+# IKE (500/udp) and IKE and ESP in UDP (4500/udp), from anywhere: the
+# devices roam. A sender without a certificate from this VPN's CA gets
+# no further than IKE_SA_INIT, the unauthenticated exchange that the
+# security fixes check (tasks/fixes.yml) is about.
+- name: Allow IKE inbound (500/udp, from any source)
+  community.general.ufw:
+    rule: allow
+    port: "500"
+    proto: udp
+    comment: "strongSwan VPN — IKE (only certificates issued to listed devices authenticate) [managed]"
+
+- name: Allow IKE and ESP in UDP inbound (4500/udp, from any source)
+  community.general.ufw:
+    rule: allow
+    port: "4500"
+    proto: udp
+    comment: "strongSwan VPN — IKE and ESP in UDP [managed]"
+
+# Everything that arrives on ipsec0 was decrypted with a listed device's
+# SA (the interface's unit explains), so it is trusted as wg0's traffic
+# is: SSH and the services bound to the tunnel address need no rule of
+# their own. What a device may send in the first place is its traffic
+# selector (local_ts): this host's tunnel address, or everything on an
+# exit node, whose forward block (firewall role) then decides.
+- name: Allow all inbound traffic on the VPN's interface (ipsec0)
+  community.general.ufw:
+    rule: allow
+    interface: "{{ strongswan_interface }}"
+    direction: in
+    comment: "strongSwan VPN — decrypted traffic of the listed devices only [managed]"
+
+# And outbound, for egress filtering's default-deny: what this host sends
+# a device leaves through ipsec0 before it is encrypted.
+- name: Allow outbound traffic into the VPN (ipsec0)
+  community.general.ufw:
+    rule: allow
+    interface: "{{ strongswan_interface }}"
+    direction: out
+    comment: "strongSwan VPN — traffic to the devices [managed]"
+
+# Recorded for the firewall role's prune (roles/firewall/README.md#rule-pruning):
+# turned off, the rules go on the next full run. Keep the comments
+# identical to the tasks above.
+- name: Record the strongSwan UFW rules as managed by the playbook
+  ansible.builtin.set_fact:
+    strongswan_ufw_managed_rules:
+      - port: "500"
+        proto: udp
+        comment: "strongSwan VPN — IKE (only certificates issued to listed devices authenticate) [managed]"
+      - port: "4500"
+        proto: udp
+        comment: "strongSwan VPN — IKE and ESP in UDP [managed]"
+      - comment: "strongSwan VPN — decrypted traffic of the listed devices only [managed]"
+      - comment: "strongSwan VPN — traffic to the devices [managed]"

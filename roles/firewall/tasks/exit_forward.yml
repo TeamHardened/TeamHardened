@@ -3,10 +3,11 @@
 # =============================================================================
 # firewall role — what an exit node forwards
 #
-# On an exit node (wireguard_exit_node) admins' workstations send all their
-# internet traffic through a tunnel to this host, which passes it on (the
-# base role turns packet forwarding on; the tunnel hides the clients behind
-# this host's address). UFW's forward policy drops everything (Step 2), so
+# On an exit node (wireguard_exit_node, strongswan_exit_node) admins'
+# workstations and devices send all their internet traffic through a
+# tunnel to this host (wg0, ipsec0), which passes it on (the base role
+# turns packet forwarding on; the tunnel hides the clients behind this
+# host's address). UFW's forward policy drops everything (Step 2), so
 # a block in before.rules accepts what those clients may do: leave for the
 # internet, and never reach a private network, a link-local address or the
 # cloud's metadata service (exit_node_blocked_networks), nor each other.
@@ -22,7 +23,8 @@
 - name: Note the tunnels whose clients leave through this host
   ansible.builtin.set_fact:
     _firewall_exit_interfaces: >-
-      {{ ['wg0'] if (wireguard_enabled | bool and wireguard_exit_node | bool) else [] }}
+      {{ (['wg0'] if (wireguard_enabled | bool and wireguard_exit_node | bool) else [])
+         + (['ipsec0'] if (strongswan_enabled | bool and strongswan_exit_node | bool) else []) }}
 
 - name: Check the exit node's block
   when: _firewall_exit_interfaces | length > 0

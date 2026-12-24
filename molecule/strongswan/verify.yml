@@ -1,0 +1,365 @@
+---
+# =============================================================================
+# molecule/strongswan/verify.yml — the VPN, from both sides
+#
+#   1. The server: strongSwan and ipsec0 up, one connection per device, the
+#      sandbox, IKE's ports and ipsec0 in UFW, the exit node's NAT; the
+#      profiles on the controller parse.
+#   2. alice-laptop (exit_via the server) connects with its swanctl
+#      profile: X25519 negotiated, an address from the exit pool, the
+#      server reached over the tunnel, the internet through it, the cloud
+#      metadata address refused by the exit node.
+#   3. bob-phone, which reaches only the server, asks for everything (as
+#      an iPhone does): the server narrows it to its own tunnel address.
+#   4. mallory, whose certificate the CA signed but the list does not
+#      name, is refused.
+#   5. The settings refused (refuse.yml), and a package without the
+#      security fixes refused on Ubuntu 26.04 and Rocky Linux 10.
+#   6. Turning it off: the server, ipsec0 and the NAT rule gone.
+# =============================================================================
+
+- name: Verify — the server
+  hosts: ss_servers
+  become: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Read the server's state
+      ansible.builtin.shell: |
+        set -u
+        echo "units: $(systemctl is-active strongswan strongswan-ipsec0 | tr '\n' ' ')"
+        echo "link: $(ip -d link show ipsec0 | grep -o 'xfrm if_id 0x[0-9a-f]*')"
+        echo "addr4: $(ip -4 -o addr show ipsec0 | awk '{print $4}')"
+        echo "addr6: $(ip -6 -o addr show ipsec0 | awk '{print $4}')"
+        echo "conns: $(swanctl --list-conns | grep -oE '^th-[a-z0-9-]+' | sort | tr '\n' ' ')"
+        echo "sandbox: $(systemctl show strongswan -p ProtectSystem --value) $(systemctl show strongswan -p NoNewPrivileges --value)"
+        echo "nat: $(iptables -w -t nat -S POSTROUTING | grep -c -- '-s 10.102.0.0/24 ! -o ipsec0 -j MASQUERADE')"
+        echo "forward: $(sysctl -n net.ipv4.ip_forward)"
+        echo "key: $(stat -c %a /etc/swanctl/private/th-server.key)"
+        ufw status | grep -E '^(500/udp|4500/udp|Anywhere on ipsec0)' | sed 's/^/ufw: /'
+      register: _state
+      changed_when: false
+
+    - name: Check the server's state
+      ansible.builtin.assert:
+        that:
+          - "'units: active active' in _state.stdout"
+          - "'link: xfrm if_id 0x2a' in _state.stdout"
+          - "'addr4: 10.102.0.1/24' in _state.stdout"
+          - "'addr6: fd7a:57a1:3c9e:102::1/64' in _state.stdout"
+          - "'conns: th-alice-laptop th-bob-phone' in _state.stdout"
+          - "'sandbox: strict yes' in _state.stdout"
+          - "'nat: 1' in _state.stdout"
+          - "'forward: 1' in _state.stdout"
+          - "'key: 600' in _state.stdout"
+          - >-
+            _state.stdout_lines | select('match', 'ufw: 500/udp') | list | length > 0
+          - >-
+            _state.stdout_lines | select('match', 'ufw: 4500/udp') | list | length > 0
+          - >-
+            _state.stdout_lines | select('match', 'ufw: Anywhere on ipsec0') | list | length > 0
+        fail_msg: "{{ _state.stdout }}"
+
+    - name: Parse the devices' profiles on the controller
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -I
+          - -c
+          - |
+            import json, plistlib, sys
+            d = sys.argv[1]
+            for dev in ("alice-laptop", "bob-phone"):
+                p = plistlib.load(open(f"{d}/{dev}/ss-debian13.mobileconfig", "rb"))
+                vpn = p["PayloadContent"][0]["IKEv2"]
+                assert vpn["LocalIdentifier"] == dev and vpn["RemoteAddress"] == "ss-debian13", vpn
+                assert p["PayloadContent"][1]["PayloadContent"], "no PKCS#12"
+                j = json.load(open(f"{d}/{dev}/ss-debian13.sswan"))
+                assert j["local"]["id"] == dev and j["type"] == "ikev2-cert", j
+                assert ("split-tunneling" in j) == (dev == "bob-phone"), j
+            print("ok")
+          - "{{ strongswan_clients_dir }}"
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+- name: Verify — alice-laptop leaves through the server
+  hosts: ss_clients
+  vars_files:
+    - vars.yml
+  vars:
+    _out: "{{ strongswan_clients_dir }}"
+  tasks:
+    - name: Install alice-laptop's key, certificate and profile
+      ansible.builtin.copy:
+        src: "{{ _out }}/alice-laptop/{{ item.src }}"
+        dest: "/etc/swanctl/{{ item.dest }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: alice-laptop.key, dest: private/alice-laptop.key, mode: "0600" }
+        - { src: alice-laptop.crt, dest: x509/alice-laptop.crt, mode: "0644" }
+        - { src: ca.crt, dest: x509ca/th-ca.crt, mode: "0644" }
+        - { src: ss-debian13.swanctl.conf, dest: conf.d/ss-debian13.conf, mode: "0644" }
+
+    - name: Connect as alice-laptop
+      ansible.builtin.shell: |
+        set -e
+        systemctl restart strongswan
+        swanctl --load-all --noprompt >/dev/null
+        swanctl --initiate --child ss-debian13 --timeout 30
+      register: _up
+      changed_when: true
+
+    - name: Read the tunnel from the client's side
+      ansible.builtin.shell: |
+        set -u
+        swanctl --list-sas | sed 's/^/sa: /'
+        echo "vip: $(ip -4 -o addr show | grep -oE '10\.102\.0\.[0-9]+' | head -n1)"
+        ping -c 2 -W 3 10.102.0.1 >/dev/null && echo "server: yes" || echo "server: no"
+        ping -c 2 -W 3 9.9.9.9 >/dev/null && echo "internet: yes" || echo "internet: no"
+        ping -c 1 -W 3 169.254.169.254 >/dev/null && echo "metadata: yes" || echo "metadata: no"
+      register: _alice
+      changed_when: false
+
+    - name: Check alice-laptop's tunnel
+      ansible.builtin.assert:
+        that:
+          - "'ESTABLISHED' in _alice.stdout"
+          - "'AES_GCM_16-256/PRF_HMAC_SHA2_384/CURVE_25519' in _alice.stdout"
+          - >-
+            (_alice.stdout | regex_search('vip: 10\\.102\\.0\\.([0-9]+)', '\\1') | first | int) >= 128
+          - "'server: yes' in _alice.stdout"
+          - "'internet: yes' in _alice.stdout"
+          - "'metadata: no' in _alice.stdout"
+        fail_msg: "{{ _alice.stdout }}"
+
+- name: Verify — the exit node forwarded alice-laptop's traffic
+  hosts: ss_servers
+  become: true
+  tasks:
+    - name: Read the exit node's forward counters
+      ansible.builtin.command: iptables -w -L ufw-exit-forward -v -n -x
+      register: _counters
+      changed_when: false
+
+    - name: Check that the internet was reached and the metadata address refused through ipsec0
+      vars:
+        _accepted: "{{ _counters.stdout_lines | select('search', 'ACCEPT .* ipsec0 .*exit node') | map('split') | map('first') | map('int') | sum }}"
+        _refused: "{{ _counters.stdout_lines | select('search', 'REJECT .* ipsec0 .*169\\.254\\.0\\.0/16') | map('split') | map('first') | map('int') | sum }}"
+      ansible.builtin.assert:
+        that:
+          - _accepted | int > 0
+          - _refused | int > 0
+        fail_msg: "{{ _counters.stdout }}"
+
+- name: Verify — bob-phone asks for everything and gets the server alone
+  hosts: ss_clients
+  vars_files:
+    - vars.yml
+  vars:
+    _out: "{{ strongswan_clients_dir }}"
+  tasks:
+    - name: Take alice-laptop's profile off the client
+      ansible.builtin.file:
+        path: "/etc/swanctl/{{ item }}"
+        state: absent
+      loop: [private/alice-laptop.key, x509/alice-laptop.crt, conf.d/ss-debian13.conf]
+
+    - name: Install bob-phone's key, certificate and profile
+      ansible.builtin.copy:
+        src: "{{ _out }}/bob-phone/{{ item.src }}"
+        dest: "/etc/swanctl/{{ item.dest }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: bob-phone.key, dest: private/bob-phone.key, mode: "0600" }
+        - { src: bob-phone.crt, dest: x509/bob-phone.crt, mode: "0644" }
+        - { src: ss-debian13.swanctl.conf, dest: conf.d/ss-debian13.conf, mode: "0644" }
+
+    # An iPhone always asks for everything: the server must narrow it.
+    - name: Have bob-phone ask for all traffic
+      ansible.builtin.replace:
+        path: /etc/swanctl/conf.d/ss-debian13.conf
+        regexp: 'remote_ts = .*'
+        replace: 'remote_ts = 0.0.0.0/0, ::/0'
+
+    - name: Connect as bob-phone
+      ansible.builtin.shell: |
+        set -e
+        swanctl --terminate --ike ss-debian13 >/dev/null 2>&1 || true
+        systemctl restart strongswan
+        swanctl --load-all --noprompt >/dev/null
+        swanctl --initiate --child ss-debian13 --timeout 30
+      register: _up
+      changed_when: true
+
+    - name: Read bob-phone's tunnel
+      ansible.builtin.shell: |
+        set -u
+        swanctl --list-sas | sed 's/^/sa: /'
+        echo "vip: $(ip -4 -o addr show | grep -oE '10\.102\.0\.[0-9]+' | head -n1)"
+        ping -c 2 -W 3 10.102.0.1 >/dev/null && echo "server: yes" || echo "server: no"
+      register: _bob
+      changed_when: false
+
+    - name: Check that bob-phone reaches the server alone
+      ansible.builtin.assert:
+        that:
+          - "'ESTABLISHED' in _bob.stdout"
+          - _bob.stdout_lines | select('search', 'remote 10\.102\.0\.1/32') | list | length > 0
+          - _bob.stdout_lines | select('search', 'remote 0\.0\.0\.0/0') | list | length == 0
+          - >-
+            (_bob.stdout | regex_search('vip: 10\\.102\\.0\\.([0-9]+)', '\\1') | first | int) < 128
+          - "'server: yes' in _bob.stdout"
+        fail_msg: "{{ _bob.stdout }}"
+
+- name: Verify — a certificate the CA signed but the list does not name
+  hosts: ss_clients
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Issue mallory's certificate with the VPN's own CA, on the controller
+      ansible.builtin.shell: |
+        set -euo pipefail
+        d={{ strongswan_pki_dir | quote }}; t={{ (strongswan_pki_dir ~ '/../mallory') | quote }}
+        mkdir -p "$t"
+        openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-384 -out "$t/mallory.key"
+        printf 'subjectAltName = DNS:mallory\nextendedKeyUsage = clientAuth\n' > "$t/ext"
+        openssl req -new -key "$t/mallory.key" -subj /CN=mallory \
+          | openssl x509 -req -sha384 -CA "$d/ca.crt" -CAkey "$d/ca.key" -set_serial 7 \
+              -days 30 -extfile "$t/ext" -out "$t/mallory.crt"
+      args:
+        executable: /bin/bash
+      delegate_to: localhost
+      changed_when: true
+
+    - name: Install mallory's key and certificate, in bob-phone's profile
+      ansible.builtin.copy:
+        src: "{{ strongswan_pki_dir }}/../mallory/{{ item.src }}"
+        dest: "/etc/swanctl/{{ item.dest }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: mallory.key, dest: private/mallory.key, mode: "0600" }
+        - { src: mallory.crt, dest: x509/mallory.crt, mode: "0644" }
+
+    - name: Make the profile mallory's
+      ansible.builtin.replace:
+        path: /etc/swanctl/conf.d/ss-debian13.conf
+        regexp: "{{ item.re }}"
+        replace: "{{ item.to }}"
+      loop:
+        - { re: 'certs = bob-phone\.crt', to: 'certs = mallory.crt' }
+        - { re: 'id = bob-phone', to: 'id = mallory' }
+
+    - name: Try to connect as mallory
+      ansible.builtin.shell: |
+        swanctl --terminate --ike ss-debian13 >/dev/null 2>&1 || true
+        rm -f /etc/swanctl/private/bob-phone.key /etc/swanctl/x509/bob-phone.crt
+        systemctl restart strongswan
+        swanctl --load-all --noprompt >/dev/null
+        swanctl --initiate --child ss-debian13 --timeout 20
+      register: _mallory
+      changed_when: false
+      failed_when: false
+
+    - name: Check that mallory was refused
+      ansible.builtin.assert:
+        that:
+          - _mallory.rc != 0
+          - "'ESTABLISHED' not in _mallory.stdout"
+        fail_msg: "{{ _mallory.stdout }}"
+
+- name: Verify — the settings refused
+  hosts: ss_servers
+  become: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Run the role's checks with each refused setting
+      ansible.builtin.include_tasks: refuse.yml
+      loop:
+        - { label: no device, clients: [] }
+        - { label: bad name, clients: [{name: Alice_Laptop}] }
+        - { label: same name twice, clients: [{name: a}, {name: a}] }
+        - { label: exit via no exit node, clients: [{name: a, exit_via: ss-client}] }
+        - { label: public subnet, clients: [{name: a}], subnet: 8.8.8.0/24 }
+      loop_control:
+        loop_var: case
+        label: "{{ case.label }}"
+
+    - name: Check that every one was refused
+      ansible.builtin.assert:
+        that: (_refused | default([])) == ['no device', 'bad name', 'same name twice', 'exit via no exit node', 'public subnet']
+        fail_msg: "Refused: {{ _refused | default([]) }}; the others passed the checks."
+
+- name: Verify — a strongSwan without the security fixes is refused
+  hosts: ss_unpatched
+  become: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Run the role on a host whose package lacks fixes
+      block:
+        # One device of its own: vars.yml's name an exit node outside this
+        # play. On the include, because vars_files outrank play vars.
+        - name: Run the strongswan role
+          ansible.builtin.include_role:
+            name: strongswan
+          vars:
+            strongswan_clients: [{name: carol}]
+        - name: Note that it ran
+          ansible.builtin.set_fact:
+            _ran: true
+      rescue:
+        - name: Note the refusal
+          ansible.builtin.set_fact:
+            _refusal: "{{ ansible_failed_result.msg | default('') }}"
+
+    - name: Read whether strongSwan runs
+      ansible.builtin.command: systemctl is-active strongswan
+      register: _active
+      changed_when: false
+      failed_when: false
+
+    - name: Check the refusal
+      ansible.builtin.assert:
+        that:
+          - not (_ran | default(false))
+          - _refusal is search(_expected)
+          - _active.stdout != 'active'
+        fail_msg: "Ran: {{ _ran | default(false) }}; refusal: {{ _refusal | default('') }}; strongSwan {{ _active.stdout }}"
+      vars:
+        # Ubuntu's has the 6.1.0 fixes but not 6.2.0's; EPEL's neither.
+        _expected: "{{ 'CVE-2026-132817' if ansible_facts.distribution == 'Ubuntu' else 'CVE-2026-78133' }}"
+
+- name: Verify — turning it off
+  hosts: ss_servers
+  become: true
+  vars_files:
+    - vars.yml
+  pre_tasks:
+    # vars.yml turns it on, and vars_files outrank play vars: only a fact
+    # (or a role parameter) ranks above them.
+    - name: Turn the VPN off for this run
+      ansible.builtin.set_fact:
+        strongswan_enabled: false
+  roles:
+    - role: strongswan
+  post_tasks:
+    - name: Look for what the role leaves behind
+      ansible.builtin.shell: |
+        set -u
+        ip link show ipsec0 >/dev/null 2>&1 && echo "ipsec0 still there"
+        iptables -w -t nat -S POSTROUTING | grep -q 10.102.0.0/24 && echo "NAT rule still there"
+        for f in /etc/swanctl/conf.d/teamhardened.conf /etc/swanctl/private/th-server.key \
+                 /etc/systemd/system/strongswan-ipsec0.service /usr/sbin/charon-systemd; do
+          [ -e "$f" ] && echo "$f still there"
+        done
+        ls /etc/swanctl/x509/th-client-* 2>/dev/null
+        true
+      register: _left
+      changed_when: false
+
+    - name: Check that the VPN server is gone
+      ansible.builtin.assert:
+        that: _left.stdout | length == 0
+        fail_msg: "{{ _left.stdout }}"

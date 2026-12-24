@@ -50,3 +50,9 @@ samples/syslog-collector/.env
 # WireGuard client configs for admin workstations (wireguard role); each admin
 # pastes their private key into theirs
 wireguard-clients/
+
+# The strongSwan VPN's CA and the devices' keys (strongswan role,
+# strongswan_pki_dir), and the profiles that carry those keys
+# (strongswan_clients_dir): private keys, never committed
+strongswan-pki/
+strongswan-clients/

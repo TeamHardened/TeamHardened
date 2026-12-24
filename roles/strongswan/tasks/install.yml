@@ -1,0 +1,13 @@
+---
+# strongSwan from the distribution (EPEL on Rocky and AlmaLinux): charon,
+# the IKE daemon, started by systemd as charon-systemd, and swanctl, which
+# loads its configuration over a local socket (vici). No ipsec.conf and no
+# starter: that legacy path is not installed.
+#
+# Debian and Ubuntu start the daemon as the package installs, with no
+# connection loaded: it answers no device, and UFW keeps IKE's ports closed
+# until tasks/firewall.yml, after the security fixes check, opens them.
+- name: Install strongSwan
+  ansible.builtin.package:
+    name: "{{ strongswan_packages }}"
+    state: present

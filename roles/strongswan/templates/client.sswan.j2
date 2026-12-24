@@ -1,0 +1,17 @@
+{#- The strongSwan app for Android: a profile it imports (Profiles,
+    import), carrying the VPN's CA and the device's PKCS#12 file. The app
+    asks for the file's password, which is in <device>.p12-password.
+    Format: docs.strongswan.org/docs/latest/os/androidVpnClientProfiles.html -#}
+{% set p = {
+  'uuid': ('local.teamhardened.vpn.' ~ inventory_hostname ~ '.' ~ strongswan_profile_client ~ '.sswan') | to_uuid,
+  'name': inventory_hostname ~ ' (IPsec)',
+  'type': 'ikev2-cert',
+  'remote': {'addr': strongswan_server_name, 'id': strongswan_server_name, 'cert': _ca_b64},
+  'local': {'p12': _p12_b64, 'id': strongswan_profile_client},
+  'ike-proposal': 'aes256gcm16-prfsha384-x25519',
+  'esp-proposal': 'aes256gcm16-x25519',
+} %}
+{% if not strongswan_profile_exit %}
+{%   set _ = p.update({'split-tunneling': {'subnets': strongswan_server_ip ~ '/32 ' ~ strongswan_server_ip6 ~ '/128'}}) %}
+{% endif %}
+{{ p | to_nice_json(indent=2) }}

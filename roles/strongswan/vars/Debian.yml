@@ -1,0 +1,13 @@
+---
+# Debian and Ubuntu: charon-systemd, the daemon that systemd runs (no
+# starter, no ipsec.conf), and swanctl, which loads its configuration.
+strongswan_packages: [charon-systemd, strongswan-swanctl, openssl]
+strongswan_service: strongswan
+strongswan_swanctl_dir: /etc/swanctl
+strongswan_conf_dir: /etc/strongswan.d
+
+# The installed release and its changelog, for the security fixes check
+# (tasks/fixes.yml). Every binary package of the strongswan source carries
+# the source's changelog; libstrongswan is the one always installed.
+strongswan_version_command: "dpkg-query -W -f='${Version}' libstrongswan"
+strongswan_changelog_command: "zcat /usr/share/doc/libstrongswan/changelog.Debian.gz"

@@ -1,0 +1,138 @@
+---
+# =============================================================================
+# molecule/strongswan/molecule.yml — the strongswan role, a real VPN
+#
+# A Debian 13 server (the one family whose strongSwan has every listed
+# security fix today) converges the firewall role with egress filtering
+# and the strongswan role as an exit node, with two devices: alice-laptop
+# leaves through it, bob-phone reaches only the server. A Debian 13
+# client container connects as each with the swanctl profile the role
+# writes, and as a device whose certificate the CA signed but the list
+# does not name. Ubuntu 26.04 and Rocky Linux 10 containers check the
+# refusal of a package without the fixes.
+#
+# Needs a kernel with XFRM interfaces (CONFIG_XFRM_INTERFACE), which
+# distribution kernels and CI runners have and WSL2's lacks: on WSL, run
+# it against a Docker daemon in a VM (DOCKER_HOST), see molecule/README.md.
+#
+# Run from the project root:
+#   molecule test -s strongswan
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: ss-debian13
+    groups: [ss_servers]
+    docker_networks:
+      - name: molecule-strongswan
+    networks:
+      - name: molecule-strongswan
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    keep_volumes: false
+    privileged: true
+    cgroupns_mode: private
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
+
+  - name: ss-client
+    groups: [ss_clients]
+    docker_networks:
+      - name: molecule-strongswan
+    networks:
+      - name: molecule-strongswan
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    keep_volumes: false
+    privileged: true
+    cgroupns_mode: private
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
+
+  - name: ss-ubuntu2604
+    groups: [ss_unpatched]
+    docker_networks:
+      - name: molecule-strongswan
+    networks:
+      - name: molecule-strongswan
+    image: "geerlingguy/docker-ubuntu2604-ansible:latest"
+    pre_build_image: true
+    keep_volumes: false
+    privileged: true
+    cgroupns_mode: private
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
+
+  - name: ss-rockylinux10
+    groups: [ss_unpatched]
+    docker_networks:
+      - name: molecule-strongswan
+    networks:
+      - name: molecule-strongswan
+    image: "geerlingguy/docker-rockylinux10-ansible:latest"
+    pre_build_image: true
+    keep_volumes: false
+    privileged: true
+    cgroupns_mode: private
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /usr/lib/systemd/systemd'
+
+provisioner:
+  name: ansible
+  inventory:
+    # Connect as root inside the test containers (the images have no other
+    # account; the community.docker connection plugin honours ansible_user).
+    group_vars:
+      all:
+        ansible_user: root
+        ansible_python_interpreter: /usr/bin/python3
+    host_vars:
+      ss-debian13:
+        # The exit node alice-laptop's traffic leaves through.
+        strongswan_exit_node: true
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+    # Molecule runs ansible-playbook with its own generated config, not the
+    # project's ansible.cfg, so fact injection is switched off here too.
+    ANSIBLE_INJECT_FACT_VARS: "False"
+
+verifier:
+  name: ansible
+
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    # converge.yml again with --check, on the converged server: the preview
+    # an admin runs before a full run must not fail.
+    - check
+    - verify
+    - destroy

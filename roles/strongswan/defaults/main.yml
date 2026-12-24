@@ -1,0 +1,48 @@
+---
+# =============================================================================
+# strongswan role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml . The
+# on/off switch, the devices, the tunnel's IPv4 addresses and the exit node
+# are shared settings, in roles/common/defaults/main/access.yml .
+# =============================================================================
+
+# §doc strongswan.settings — The server's name, IPv6, certificates
+# =============================================================================
+# strongSwan — advanced options (only active when strongswan_enabled: true)
+# Learn: roles/strongswan/README.md#certificates-from-your-own-ca
+# =============================================================================
+
+# The name or address the devices connect to. It goes into the server's
+# certificate, and each device checks it there: a device that dialled
+# another name refuses the server. A DNS name that points at this host is
+# best (it survives a new address); the default is the address Ansible
+# reaches the host at, which must then be the public one.
+strongswan_server_name: "{{ ansible_host | default(inventory_hostname) }}"
+
+# IPv6 in the tunnel, for the devices that leave through an exit node:
+# without it, a device whose network has IPv6 would send that part of its
+# traffic outside the tunnel. A unique local prefix (fd00::/8) ending in
+# ::/64; the server takes ::1, the devices the rest.
+strongswan_subnet6: "fd7a:57a1:3c9e:102::/64"
+
+# How long certificates last, in days. The server's is renewed on any run
+# in its last 30 days, without touching the devices. A device's lasts
+# longer, since a new one means importing its profile again: the run warns
+# 60 days ahead, and issues a new one once it has expired.
+strongswan_server_cert_days: 397
+strongswan_client_cert_days: 1095
+strongswan_ca_days: 3650
+
+# Where the controller keeps the CA, the devices' keys and their profiles
+# (relative paths are relative to the repository root; both are
+# git-ignored). strongswan-pki/ca.key signs every certificate: back it up
+# with your vault password. strongswan-clients/<device>/ holds what each
+# device imports, its private key included.
+strongswan_pki_dir: "strongswan-pki"
+strongswan_clients_dir: "strongswan-clients"
+
+# The tunnel interface's MTU. ESP in UDP adds up to about 73 bytes to each
+# packet over IPv4 and 93 over IPv6; 1400 leaves room for both on a
+# 1500-byte network, so packets are not fragmented.
+strongswan_mtu: 1400

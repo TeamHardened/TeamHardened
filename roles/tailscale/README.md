@@ -190,7 +190,7 @@ Tags and the coordination server are applied at enrollment only. Change tags on 
 
 ### Exit node and subnet routes
 
-[`tailscale_advertise_exit_node`](../common/defaults/main/access.yml#L231 "§doc tailscale.exit-setting") lets other members send their internet traffic through this server (approve it in the admin console; mind the bandwidth). The base role turns [packet forwarding](../base/tasks/forwarding.yml#L2 "§doc base.forwarding") on for it, which an exit node needs to pass that traffic on; every other host keeps it off. `tailscale_accept_routes` lets this server use subnet routes other members advertise.
+[`tailscale_advertise_exit_node`](../common/defaults/main/access.yml#L286 "§doc tailscale.exit-setting") lets other members send their internet traffic through this server (approve it in the admin console; mind the bandwidth). The base role turns [packet forwarding](../base/tasks/forwarding.yml#L2 "§doc base.forwarding") on for it, which an exit node needs to pass that traffic on; every other host keeps it off. `tailscale_accept_routes` lets this server use subnet routes other members advertise.
 
 ### Package updates
 
@@ -198,7 +198,7 @@ Tailscale's packages come from its own repository, kept current by the base role
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off, tags, login server](../common/defaults/main/access.yml#L7 "§doc tailscale.enable-setting"); [the exit node](../common/defaults/main/access.yml#L231 "§doc tailscale.exit-setting") (shared: the base role reads it too); [routes, DNS, Tailscale SSH](defaults/main.yml#L13 "§doc tailscale.settings"); `vault_tailscale_authkey` (`secrets.yml`).
+- **Settings you change:** [on or off, tags, login server](../common/defaults/main/access.yml#L7 "§doc tailscale.enable-setting"); [the exit node](../common/defaults/main/access.yml#L286 "§doc tailscale.exit-setting") (shared: the base role reads it too); [routes, DNS, Tailscale SSH](defaults/main.yml#L13 "§doc tailscale.settings"); `vault_tailscale_authkey` (`secrets.yml`).
 - **The role:** [what it sets up](tasks/main.yml#L2 "§doc tailscale.overview") · [the key check](tasks/install.yml#L101 "§doc tailscale.key") · [the pin](vars/Debian.yml#L30 "§doc tailscale.fingerprint") · [enrollment](tasks/configure.yml#L76 "§doc tailscale.enroll") · [settings kept in step](tasks/configure.yml#L105 "§doc tailscale.converge") · [the firewall rules](tasks/main.yml#L83 "§doc tailscale.firewall") · [the Tailscale SSH warning](tasks/main.yml#L164 "§doc tailscale.ssh-warning") · [turning it off](tasks/main.yml#L53 "§doc tailscale.disable") · [the logout](tasks/remove.yml#L46 "§doc tailscale.logout")
 - **Firewall:** [the egress rules](../firewall/tasks/egress.yml#L557 "§doc firewall.egress-tailscale")
 - **Tests:** [tests/kernel/tailscale-dns.yml](../../tests/kernel/README.md#tailscale-beside-a-dns-provider) enrolls real VMs with Headscale and checks where names go with a DNS provider; the [tailscale scenario](../../molecule/README.md#moleculetailscale--a-headscale-tailnet-firewall--tailscale-roles) enrolls two nodes with a Headscale server through egress filtering and checks direct paths, DNS, tunnel-only reachability and removal.

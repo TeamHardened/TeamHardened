@@ -1,0 +1,21 @@
+---
+# =============================================================================
+# molecule/strongswan/converge.yml — firewall (egress filtering on) and
+# strongswan on the Debian server, an exit node for alice-laptop
+# =============================================================================
+
+- name: Converge — firewall and strongswan
+  hosts: ss_servers
+  become: true
+  vars_files:
+    - vars.yml
+  # The base role's packet forwarding (an exit node's), without the rest of
+  # the base role.
+  pre_tasks:
+    - name: Forward packets on the exit node
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: forwarding.yml
+  roles:
+    - role: firewall
+    - role: strongswan

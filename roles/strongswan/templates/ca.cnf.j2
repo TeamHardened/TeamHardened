@@ -1,0 +1,23 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: strongswan)
+# OpenSSL configuration for the VPN's CA certificate, used ONCE on the
+# Ansible controller by `openssl req -x509` (roles/strongswan/tasks/pki.yml).
+# A self-contained file (not the system openssl.cnf) so the CA gets exactly
+# the extensions below on every controller OS.
+
+[req]
+distinguished_name = dn
+prompt = no
+x509_extensions = v3_ca
+
+[dn]
+# Apple's profiles name the CA by this (ServerCertificateIssuerCommonName).
+CN = {{ strongswan_ca_cn }}
+
+[v3_ca]
+# CA:TRUE with pathlen:0 — this CA signs the server's and the devices'
+# certificates but no intermediate CA, so a stolen certificate's key can
+# never mint further certificates.
+basicConstraints = critical, CA:TRUE, pathlen:0
+# Only certificate (and CRL) signing; the CA key never authenticates IKE.
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash

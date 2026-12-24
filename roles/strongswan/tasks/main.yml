@@ -1,0 +1,79 @@
+---
+# §doc strongswan.overview — What the role sets up
+# =============================================================================
+# Role: strongswan — an IKEv2 VPN server for the admins' devices
+#
+# What this role does (strongswan_enabled: true):
+#   1. Checks the settings: at least one device, each with a valid name,
+#      and exit_via naming an exit node of this play.
+#   2. Installs strongSwan (charon-systemd and swanctl), and refuses to run
+#      it when the package lacks a security fix that reaches this server
+#      (vars/main.yml lists them).
+#   3. Makes a CA on the controller (once), the server's key on this host
+#      (it never leaves), and a key and certificate per device on the
+#      controller, for its profiles.
+#   4. Brings up ipsec0, an XFRM interface: what the devices send arrives
+#      there decrypted, so the firewall trusts it the way it trusts wg0.
+#   5. Writes one connection per device, each accepting only that device's
+#      certificate, and the address pools; loads them into the running
+#      daemon.
+#   6. Opens IKE's ports (500 and 4500/udp) and trusts ipsec0; on an exit
+#      node, answers the exit devices' DNS on the tunnel addresses.
+#   7. Writes each device's profiles (Apple, Windows, Android, Linux) to
+#      strongswan-clients/<device>/ on the controller.
+#   strongswan_enabled false: tasks/remove.yml takes the server away, its
+#   keys included.
+#
+# Packet forwarding (exit nodes) is the base role's, and what an exit
+# node's devices may reach is the firewall role's (exit_forward.yml): both
+# read strongswan_exit_node.
+#
+# Tag: strongswan
+# =============================================================================
+
+- name: Load OS-family-specific variables
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
+
+- name: Check the VPN's settings
+  ansible.builtin.include_tasks: validate.yml
+  when: strongswan_enabled | bool
+
+- name: Install strongSwan
+  ansible.builtin.include_tasks: install.yml
+  when: strongswan_enabled | bool
+
+- name: Refuse a strongSwan without the security fixes
+  ansible.builtin.include_tasks: fixes.yml
+  when: strongswan_enabled | bool
+
+- name: Issue the certificates
+  ansible.builtin.include_tasks: pki.yml
+  when: strongswan_enabled | bool
+
+- name: Bring up the tunnel interface
+  ansible.builtin.include_tasks: interface.yml
+  when: strongswan_enabled | bool
+
+- name: Answer the exit node's devices' DNS lookups
+  ansible.builtin.include_tasks: exit.yml
+  when: strongswan_enabled | bool
+
+- name: Configure the VPN server
+  ansible.builtin.include_tasks: configure.yml
+  when: strongswan_enabled | bool
+
+- name: Open the VPN's ports and trust its interface in UFW
+  ansible.builtin.include_tasks: firewall.yml
+  when: strongswan_enabled | bool
+
+- name: Write the devices' profiles
+  ansible.builtin.include_tasks: clients.yml
+  when: strongswan_enabled | bool
+
+# Always runs, like the wireguard and tor roles: turning the feature off
+# must take the server away, not leave it listening with the last
+# configuration. (Never a `meta: end_host` self-skip: it ends the whole
+# play for the host; CI rejects it.)
+- name: Remove the VPN server (strongswan_enabled is false)
+  ansible.builtin.include_tasks: remove.yml
+  when: not (strongswan_enabled | bool)

@@ -1,0 +1,45 @@
+---
+# =============================================================================
+# molecule/strongswan/prepare.yml — package caches, ufw's modules, the
+# client's strongSwan, EPEL on Rocky
+# =============================================================================
+
+- name: Prepare — the servers
+  hosts: ss_servers:ss_unpatched
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Refresh dnf metadata (RHEL family)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_facts.os_family == 'RedHat'
+
+    # See molecule/firewall/prepare.yml: on WSL2, load ip6table_filter on the
+    # host once before testing.
+    - name: Load iptables/ip6tables filter modules (required by ufw)
+      community.general.modprobe:
+        name: "{{ item }}"
+      loop:
+        - iptable_filter
+        - ip6table_filter
+      failed_when: false
+      when: inventory_hostname in groups['ss_servers']
+
+- name: Prepare — the client container's strongSwan
+  hosts: ss_clients
+  tasks:
+    - name: Install strongSwan and ping on the client
+      ansible.builtin.apt:
+        name: [charon-systemd, strongswan-swanctl, iputils-ping, iproute2, openssl]
+        update_cache: true
+
+- name: Prepare — EPEL on Rocky (the firewall role enables it on real hosts)
+  hosts: ss-rockylinux10
+  tasks:
+    - name: Install EPEL
+      ansible.builtin.dnf:
+        name: epel-release

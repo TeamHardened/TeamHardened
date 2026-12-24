@@ -1,0 +1,130 @@
+{#- An Apple configuration profile (iPhone, iPad, Mac) for one device and
+    one VPN server: the VPN's CA, the device's key and certificate
+    (PKCS#12), and the IKEv2 connection. The UUIDs are derived from the
+    names, so a run that changes nothing writes the same file.
+    Keys: Apple's "VPN" payload reference, and
+    docs.strongswan.org/docs/latest/interop/appleIkev2Profile.html -#}
+{% set id = 'local.teamhardened.vpn.' ~ inventory_hostname ~ '.' ~ strongswan_profile_client %}
+{% set u_vpn = (id ~ '.vpn') | to_uuid | upper %}
+{% set u_p12 = (id ~ '.p12') | to_uuid | upper %}
+{% set u_ca = (id ~ '.ca') | to_uuid | upper %}
+{% set u_all = id | to_uuid | upper %}
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadType</key>
+      <string>com.apple.vpn.managed</string>
+      <key>PayloadIdentifier</key>
+      <string>{{ id }}.vpn</string>
+      <key>PayloadUUID</key>
+      <string>{{ u_vpn }}</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadDisplayName</key>
+      <string>{{ inventory_hostname }} (IPsec)</string>
+      <key>UserDefinedName</key>
+      <string>{{ inventory_hostname }} (IPsec)</string>
+      <key>VPNType</key>
+      <string>IKEv2</string>
+      <key>IKEv2</key>
+      <dict>
+        <key>RemoteAddress</key>
+        <string>{{ strongswan_server_name }}</string>
+        <key>RemoteIdentifier</key>
+        <string>{{ strongswan_server_name }}</string>
+        <key>LocalIdentifier</key>
+        <string>{{ strongswan_profile_client }}</string>
+        <key>AuthenticationMethod</key>
+        <string>Certificate</string>
+        <key>CertificateType</key>
+        <string>ECDSA384</string>
+        <key>PayloadCertificateUUID</key>
+        <string>{{ u_p12 }}</string>
+        <key>ServerCertificateIssuerCommonName</key>
+        <string>{{ strongswan_ca_cn }}</string>
+        <key>ServerCertificateCommonName</key>
+        <string>{{ strongswan_server_name }}</string>
+        <key>ExtendedAuthEnabled</key>
+        <integer>0</integer>
+        <key>EnablePFS</key>
+        <integer>1</integer>
+        <key>DeadPeerDetectionRate</key>
+        <string>Medium</string>
+        <key>IKESecurityAssociationParameters</key>
+        <dict>
+          <key>EncryptionAlgorithm</key>
+          <string>AES-256-GCM</string>
+          <key>IntegrityAlgorithm</key>
+          <string>SHA2-384</string>
+          <key>DiffieHellmanGroup</key>
+          <integer>20</integer>
+          <key>LifeTimeInMinutes</key>
+          <integer>240</integer>
+        </dict>
+        <key>ChildSecurityAssociationParameters</key>
+        <dict>
+          <key>EncryptionAlgorithm</key>
+          <string>AES-256-GCM</string>
+          <key>IntegrityAlgorithm</key>
+          <string>SHA2-384</string>
+          <key>DiffieHellmanGroup</key>
+          <integer>20</integer>
+          <key>LifeTimeInMinutes</key>
+          <integer>60</integer>
+        </dict>
+      </dict>
+      <key>IPv4</key>
+      <dict>
+        <key>OverridePrimary</key>
+        <integer>{{ 1 if strongswan_profile_exit else 0 }}</integer>
+      </dict>
+    </dict>
+    <dict>
+      <key>PayloadType</key>
+      <string>com.apple.security.pkcs12</string>
+      <key>PayloadIdentifier</key>
+      <string>{{ id }}.p12</string>
+      <key>PayloadUUID</key>
+      <string>{{ u_p12 }}</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadDisplayName</key>
+      <string>{{ strongswan_profile_client }} (VPN certificate)</string>
+      <key>Password</key>
+      <string>{{ _p12_password }}</string>
+      <key>PayloadContent</key>
+      <data>{{ _p12_b64 }}</data>
+    </dict>
+    <dict>
+      <key>PayloadType</key>
+      <string>com.apple.security.root</string>
+      <key>PayloadIdentifier</key>
+      <string>{{ id }}.ca</string>
+      <key>PayloadUUID</key>
+      <string>{{ u_ca }}</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadDisplayName</key>
+      <string>{{ strongswan_ca_cn }}</string>
+      <key>PayloadContent</key>
+      <data>{{ _ca_b64 }}</data>
+    </dict>
+  </array>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadIdentifier</key>
+  <string>{{ id }}</string>
+  <key>PayloadUUID</key>
+  <string>{{ u_all }}</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+  <key>PayloadDisplayName</key>
+  <string>{{ inventory_hostname }} VPN ({{ strongswan_profile_client }})</string>
+  <key>PayloadDescription</key>
+  <string>IPsec VPN to {{ inventory_hostname }}{{ ', all traffic' if strongswan_profile_exit else '' }}. Holds this device's private key.</string>
+</dict>
+</plist>

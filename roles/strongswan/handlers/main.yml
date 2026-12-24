@@ -1,0 +1,8 @@
+---
+# Loads the connections, pools, certificates and the server's key into the
+# running daemon: established connections stay up, removed ones close.
+# Fails the run when swanctl refuses the configuration (and the daemon
+# keeps the one it had).
+- name: Load the VPN's configuration
+  ansible.builtin.command: swanctl --load-all --noprompt
+  changed_when: true

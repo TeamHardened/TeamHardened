@@ -1,0 +1,19 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: strongswan)
+# Options for charon, strongSwan's IKE daemon (charon-systemd reads the
+# charon section too). Everything not set here keeps strongSwan's default.
+charon {
+    # The XFRM interface routes the devices' traffic (its subnet is
+    # ipsec0's), so charon adds no routes of its own (table 220), which
+    # would send that traffic past the interface and the firewall's rules
+    # for it.
+    install_routes = no
+
+    # Never fetch a certificate from a URL a peer names (hash-and-URL):
+    # an unauthenticated peer could make the server fetch from anywhere.
+    # Off by default; set here so it stays off.
+    hash_and_url = no
+
+    # Tell no peer which software and version answers (vendor ID payloads):
+    # a scanner would learn which flaws to try.
+    send_vendor_id = no
+}

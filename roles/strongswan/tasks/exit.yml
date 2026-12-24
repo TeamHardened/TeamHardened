@@ -1,0 +1,78 @@
+---
+# §doc strongswan.exit-dns — The exit node answers its devices' DNS
+# =============================================================================
+# A device that leaves through this host sends all its traffic into the
+# tunnel, and the address pool it gets an address from names this host's
+# tunnel addresses as its DNS servers. systemd-resolved answers there too,
+# and sends the lookups on the way the host's own go (DNS over TLS to
+# dns_provider, the dns role): the network the device sits on sees neither
+# the names nor the answers. As for a WireGuard exit node
+# (roles/wireguard/tasks/exit.yml), only the tunnel reaches these
+# addresses, and where systemd-resolved does not run the devices keep
+# their own DNS, and the run says so.
+# =============================================================================
+
+- name: Read which services run
+  ansible.builtin.service_facts:
+
+- name: Note this exit node's DNS addresses for its devices
+  ansible.builtin.set_fact:
+    strongswan_exit_dns: >-
+      {{ [strongswan_server_ip, strongswan_server_ip6]
+         if (strongswan_exit_node | bool and _strongswan_exit_clients | length > 0
+             and (ansible_facts.services['systemd-resolved.service'] | default({})).state | default('') == 'running')
+         else [] }}
+
+- name: Warn that the exit node's devices keep their own DNS
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  systemd-resolved does not run on {{ inventory_hostname }}, so the
+      devices that leave through it keep their own DNS server: the network
+      they sit on sees the names they look up. Set a dns_provider (the dns
+      role runs systemd-resolved) to have this host answer them.
+  when:
+    - strongswan_exit_node | bool
+    - _strongswan_exit_clients | length > 0
+    - strongswan_exit_dns | length == 0
+
+- name: Create systemd-resolved's settings directory
+  ansible.builtin.file:
+    path: /etc/systemd/resolved.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: strongswan_exit_dns | length > 0
+
+- name: Answer DNS on the tunnel addresses (exit node)
+  ansible.builtin.copy:
+    dest: /etc/systemd/resolved.conf.d/strongswan-exit.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (strongswan role, tasks/exit.yml) — do not edit manually.
+      # This host is an exit node (strongswan_exit_node): the devices that
+      # leave through it ask it for names, and the lookups go on as the
+      # host's own do.
+      [Resolve]
+      DNSStubListenerExtra={{ strongswan_server_ip }}
+      DNSStubListenerExtra=[{{ strongswan_server_ip6 }}]
+  register: _strongswan_exit_dns_on
+  when: strongswan_exit_dns | length > 0
+
+- name: Stop answering DNS on the tunnel addresses (not an exit node)
+  ansible.builtin.file:
+    path: /etc/systemd/resolved.conf.d/strongswan-exit.conf
+    state: absent
+  register: _strongswan_exit_dns_off
+  when: strongswan_exit_dns | length == 0
+
+# 5 is systemd's "no such unit": resolved was removed since the file was
+# written, and there is nothing to restart.
+- name: Have systemd-resolved read the change
+  ansible.builtin.command: systemctl try-restart systemd-resolved.service # noqa: command-instead-of-module
+  register: _strongswan_resolved_restart
+  changed_when: _strongswan_resolved_restart.rc == 0
+  failed_when: _strongswan_resolved_restart.rc not in [0, 5]
+  when: _strongswan_exit_dns_on is changed or _strongswan_exit_dns_off is changed
