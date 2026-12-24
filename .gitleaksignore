@@ -32,3 +32,11 @@ d798d6ff9bdd6d050ad917ccf4a1e2cad7991410:molecule/backup/side_effect.yml:generic
 2a1cc192c66f433e23d7c7d511efefc1db7af6db:packer/variables/vsphere.pkr.hcl:hashicorp-tf-password:29
 # example command; the password is read from a file
 fcfa1b883eb7196e37a79e9c539540d129120852:roles/monitoring_server/README.md:curl-auth-user:174
+# Molecule test: the password is a Jinja variable, filled in when the test runs
+1e1a6a32d6ff73935f5568f541f628e2ba4f232b:molecule/monitoring_samples/verify.yml:curl-auth-user:29
+# Molecule test: the password is a Jinja variable, filled in when the test runs
+1e1a6a32d6ff73935f5568f541f628e2ba4f232b:molecule/monitoring_samples/verify.yml:curl-auth-user:30
+# Molecule test: the password is a Jinja variable, filled in when the test runs
+1e1a6a32d6ff73935f5568f541f628e2ba4f232b:molecule/monitoring_samples/verify.yml:curl-auth-user:74
+# example command; the password is read from a file
+47671614c499b3b00d82677f1e459886e22f648f:roles/monitoring_server/README.md:curl-auth-user:178
