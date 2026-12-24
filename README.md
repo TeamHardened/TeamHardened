@@ -152,58 +152,51 @@ Every setting, its default and why it is set that way are in the roles: each rol
 
 **A first website, from the prompts alone:** on a host with no projects, the first run offers a website behind the WAF, with a free certificate. Give it the site's host name (its DNS already pointing at the server), then press Enter for the [hardened WordPress sample](samples/wordpress/README.md), or give a Git repository with a Compose file of your own. For the sample, the playbook completes WordPress's installer itself, so no visitor can claim the site first. The profiles above start with the same sample: their first run asks for its host name.
 
+**1. The first run**, as the account your server came with, since no admin account exists yet. Pick the row for how the server was made:
+
+| Your server | Log in as | At "BECOME password" |
+|---|---|---|
+| A cloud server with a root password from the provider | `-u root -k`, and that password | press Enter |
+| One you installed yourself (Ubuntu, or Debian without a root password) | `-u <installer-account> -k`, the account the installer created; log in to it once by hand first (`ssh <installer-account>@<server>`), to check and trust the host's key | the same password |
+| A cloud server made with `scripts/servers/first-boot.sh` ([docs/servers-by-hand.md](docs/servers-by-hand.md)) | `-u <your-admin-name>`, with your key | press Enter |
+
 ```bash
-# Activate the Ansible virtual environment (once per terminal — see prerequisites above)
-. .venv/bin/activate
-
-# First run (fresh server, default SSH port 22), as the provider's account and its
-# password, since no admin account exists yet. At "BECOME password" press Enter
-# for root, or give that account's sudo password. Without inventories/production
-# the prompts create it; without its secrets.yml they ask for the SMTP login and
-# a new vault password, and create the file, encrypted (so no --ask-vault-pass
-# yet). At the end the run prints your next steps
+. .venv/bin/activate        # once per terminal (see the prerequisites above)
 ansible-playbook playbook.yml -i inventories/production -u root -k
+```
 
-# A server you installed yourself (Ubuntu, or Debian without a root password)
-# has no root login over SSH: give the account the installer created, and its
-# password at both prompts. Log in to it once by hand first, to check and trust
-# the host's key (with a password Ansible cannot ask)
-ssh <installer-account>@<server>
-ansible-playbook playbook.yml -i inventories/production -u <installer-account> -k
+Without `inventories/production`, the run asks for your server and creates it; without its `secrets.yml`, it asks for the mail login and a new vault password, and creates the file, encrypted. It ends with your next steps.
 
-# A cloud server made from the provider's stock image with scripts/servers/first-boot.sh
-# (docs/servers-by-hand.md) has your admin account with your key, and no root or
-# password logins: log in as it, without -k, and press Enter at BECOME password
-ssh <your-admin-name>@<server>
-ansible-playbook playbook.yml -i inventories/production -u <your-admin-name>
+**2. Each admin logs in once**, to set up their one-time code and, for superusers, a sudo password: `ssh -t <your-admin-name>@<server>`.
 
-# Then each admin logs in once, to set up TOTP and (superusers) a sudo password
-ssh -t <your-admin-name>@<server>
+**3. Every run after that** is made as your own account. Ansible cannot type a one-time code, so first open one logged-in connection to each host, which Ansible then reuses ([why](roles/ssh/README.md#running-the-playbook-after-enrollment); with a jump host, `ssh_jump_host`, one code serves every host). Each run asks for your sudo password ("BECOME password") and the vault password:
 
-# Subsequent runs, as your own admin account: first log in to each host once with
-# your TOTP code (Ansible cannot type it; see roles/ssh/README.md, "Running the
-# playbook after enrollment"; with a jump host, ssh_jump_host, one code for all).
-# Every run asks for your sudo password
-# ("BECOME password"; ansible.cfg sets become_ask_pass); only ansible-playbook asks
-# for the vault password
+```bash
 scripts/ansible-connect.py -i inventories/production
 ansible-playbook playbook.yml -i inventories/production --ask-vault-pass
 scripts/ansible-connect.py -i inventories/production --close
+```
 
-# Dry run — see what would change without applying it
+**Everyday variations:**
+
+```bash
+# Dry run: what a run would change, changing nothing
 ansible-playbook playbook.yml -i inventories/production --check --diff --ask-vault-pass
 
-# Run a single role (pre_tasks are tagged "always" so derived facts exist; never add --skip-tags always)
+# One role (the checks and settings every run needs still run, tagged "always":
+# never add --skip-tags always)
 ansible-playbook playbook.yml -i inventories/production --tags <role_name> --ask-vault-pass
 
 # A security fix out now: install it on every host at once, restart what used
 # the old code, and list the hosts that need a reboot (docs/security-updates.md)
 ansible-playbook emergency-patch.yml -i inventories/production --ask-vault-pass
 
-# Change a secret: decrypts into your $EDITOR (vi when unset; EDITOR=nano for nano)
+# Change a secret: opens it decrypted in $EDITOR (vi when unset; EDITOR=nano for nano),
 # and encrypts it again when you save and quit
 ansible-vault edit inventories/production/group_vars/all/secrets.yml
 ```
+
+[Running a server](docs/running-a-server.md) shows the whole setup step by step, the routine that follows, and how to share the work.
 
 **Or create the servers from golden images:** [packer/](packer/README.md) builds an image with the bootstrap roles already applied, and [launch.yml](roles/launch/README.md) creates the servers you list in `hosts.yml` from it, on Linode, Hetzner Cloud, Proxmox VE or vSphere. Each new server is hardened from its first boot, so the first run above becomes each admin's first login and the full run. This is optional: servers you already have need neither Packer nor `launch.yml`. **Making the servers by hand** (Hyper-V, Proxmox VE, vSphere, or a Linode or Hetzner server from the provider's image): [scripts that create or check them](docs/servers-by-hand.md) set what the playbook cannot reach from inside, such as Secure Boot, the hypervisor's network guards, and the provider account's two-factor login.
 
