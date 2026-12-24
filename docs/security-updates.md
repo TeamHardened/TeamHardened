@@ -58,11 +58,28 @@ A routine release waits 7 days before it is pinned: a malicious or broken releas
 
 ### Where vulnerabilities are announced
 
-Follow the projects whose software faces the network:
+Follow the projects whose software faces the network, and the providers you depend on, in a feed reader ([Tools that help](tools.md#following-the-news)) or by email. A dash means we found no feed: read the page.
 
-- **Everything at once:** the [oss-security 🡽](https://www.openwall.com/lists/oss-security/) list, and [CISA's list of exploited vulnerabilities 🡽](https://www.cisa.gov/known-exploited-vulnerabilities-catalog).
-- **The distributions:** [Debian DSA 🡽](https://www.debian.org/security/), [Ubuntu USN 🡽](https://ubuntu.com/security/notices), [Rocky Linux errata 🡽](https://errata.rockylinux.org/) and [openSUSE 🡽](https://lists.opensuse.org/archives/list/security-announce@lists.opensuse.org/).
-- **The services:** [OpenSSH 🡽](https://www.openssh.org/security.html), [nginx 🡽](https://nginx.org/en/security_advisories.html), [OpenSSL 🡽](https://openssl-library.org/news/vulnerabilities/), and the release pages of [BunkerWeb 🡽](https://github.com/bunkerity/bunkerweb/releases) and every other pinned project (GitHub: *Watch → Custom → Releases*).
+| Who | Announcements | Subscribe |
+|---|---|---|
+| Everyone at once | [oss-security 🡽](https://www.openwall.com/lists/oss-security/) | mailing list, from [Openwall's lists 🡽](https://www.openwall.com/lists/) |
+| What attackers exploit now | [CISA's catalog of exploited vulnerabilities 🡽](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) | [email 🡽](https://www.cisa.gov/subscribe-updates-cisa), or [JSON 🡽](https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json) for scripts |
+| Debian | [Debian security advisories 🡽](https://www.debian.org/security/) | [RSS 🡽](https://www.debian.org/security/dsa) |
+| Ubuntu | [Ubuntu security notices 🡽](https://ubuntu.com/security/notices) | [RSS 🡽](https://ubuntu.com/security/notices/rss.xml) |
+| Rocky Linux, AlmaLinux | [Rocky errata 🡽](https://errata.rockylinux.org/), [Alma errata 🡽](https://errata.almalinux.org/) | — |
+| openSUSE | [security-announce 🡽](https://lists.opensuse.org/archives/list/security-announce@lists.opensuse.org/) | mailing list, on that page |
+| OpenSSH, nginx, OpenSSL | [OpenSSH 🡽](https://www.openssh.org/security.html), [nginx 🡽](https://nginx.org/en/security_advisories.html), [OpenSSL 🡽](https://openssl-library.org/news/vulnerabilities/) | — |
+| Projects on GitHub, such as BunkerWeb and every other pinned project | [BunkerWeb's releases 🡽](https://github.com/bunkerity/bunkerweb/releases) | Atom: the releases page's address plus `.atom` ([BunkerWeb's 🡽](https://github.com/bunkerity/bunkerweb/releases.atom)); or *Watch → Custom → Releases* |
+| Projects on Forgejo (Codeberg, Codefloe) | the releases page | RSS: its address plus `.rss` ([Forgejo's own 🡽](https://codeberg.org/forgejo/forgejo/releases.rss)) |
+| Docker | [Docker security announcements 🡽](https://docs.docker.com/security/security-announcements/) | [RSS 🡽](https://docs.docker.com/security/security-announcements/index.xml) |
+| Tailscale | [Tailscale security bulletins 🡽](https://tailscale.com/security-bulletins) | [RSS 🡽](https://tailscale.com/security-bulletins/index.xml) |
+| Linode | [Linode status 🡽](https://status.linode.com/) | [Atom 🡽](https://status.linode.com/history.atom) |
+| Hetzner | [Hetzner status 🡽](https://status.hetzner.com/) | email, set up in Hetzner's console |
+| Cloudflare | [Cloudflare status 🡽](https://www.cloudflarestatus.com/) | [Atom 🡽](https://www.cloudflarestatus.com/history.atom) |
+| Proxmox VE | [Proxmox security advisories 🡽](https://forum.proxmox.com/forums/security-advisories.26/) | — |
+| vSphere | [VMware security advisories 🡽](https://www.broadcom.com/support/vmware-security-advisories) | [email 🡽](https://go-vmware.broadcom.com/vmsa_email_alert) |
+
+Add the applications your projects run: each one's own security announcements, which this playbook cannot follow for you.
 
 Since 2026 AI tools find bugs in these projects faster than before, and different researchers often find the same bug within days. OpenSSH now releases fixes as they come rather than batching them. Expect more advisories, closer together, and treat the time between an advisory and an exploit as short.
 
