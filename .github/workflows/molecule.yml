@@ -285,17 +285,22 @@ jobs:
           key: ${{ runner.os }}-pip-${{ hashFiles('ci/requirements.txt') }}
           restore-keys: ${{ runner.os }}-pip-
 
-      # GitHub's own runners leave about 14 GB of disk free: too little for
-      # a scenario's systemd containers and the images some of them run
-      # inside. Their preinstalled toolchains, which Molecule never uses,
-      # take about 30 GB more. A runner of your own skips this.
+      # GitHub's own runners leave from 14 GB of disk free (their
+      # documentation) to about 85 GB (seen in December 2026). 14 GB is too
+      # little for a scenario's systemd containers and the images some of
+      # them run inside, so below 30 GB the preinstalled toolchains, which
+      # Molecule never uses, go: about 30 GB more. Deleting them takes a
+      # minute or two, spent only when needed. A runner of your own skips this.
       - name: Make room on GitHub's runner
         if: runner.environment == 'github-hosted'
         run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
-          df -h /
+          free_gb="$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)"
+          echo "${free_gb} GB free on /"
+          if [ "$free_gb" -lt 30 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+              /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+            df -h /
+          fi
 
       # Checks Docker and that no container of this scenario exists yet,
       # installs the pinned tools into a virtualenv of the job's own, runs
