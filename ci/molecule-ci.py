@@ -643,8 +643,14 @@ def diagnose(scenario):
 
     with LogGroup("The runner's kernel (the containers share it)"):
         print(run_text(["uname", "-r"]).strip())
+        # The pipe limits: a user over fs.pipe-user-pages-soft gets one-page
+        # pipes, which some container runtimes cannot pass a seccomp filter
+        # through. Containers without a user namespace of their own share
+        # the runner's UIDs, so test hosts' project accounts add up.
         for key in ("kernel.apparmor_restrict_unprivileged_userns",
-                    "kernel.unprivileged_userns_clone", "user.max_user_namespaces"):
+                    "kernel.unprivileged_userns_clone", "user.max_user_namespaces",
+                    "fs.pipe-user-pages-soft", "fs.pipe-user-pages-hard",
+                    "fs.pipe-max-size"):
             path = Path("/proc/sys") / key.replace(".", "/")
             try:
                 print(f"{key} = {path.read_text().strip()}")
@@ -652,8 +658,7 @@ def diagnose(scenario):
                 print(f"{key}: not in this kernel")
         if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
             log = run_text(["sudo", "-n", "dmesg"])
-            refused = [line for line in log.splitlines()
-                       if 'apparmor="DENIED"' in line or "apparmor: " in line.lower()]
+            refused = [line for line in log.splitlines() if 'apparmor="DENIED"' in line]
             print(f"AppArmor refusals in the kernel log: {len(refused)}, the last ones:")
             print("\n".join(refused[-60:]) or "(none)")
         else:
