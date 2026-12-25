@@ -1,0 +1,111 @@
+---
+# =============================================================================
+# tasks/configure.yml — the namespace, the daemon, the routes, the check
+# =============================================================================
+
+- name: Note the tunnels whose clients leave through the exit VPN
+  ansible.builtin.set_fact:
+    exit_vpn_interfaces: >-
+      {{ _exit_vpn.clients_from | map('extract', exit_vpn_client_interfaces) | list }}
+
+# §doc exit_vpn.table — The routing table, by name
+# A named table, so `ip rule` and `ip route show table exitvpn` read
+# plainly. A drop-in of its own: the distribution's rt_tables stays as
+# shipped.
+- name: Name the exit VPN's routing table
+  ansible.builtin.copy:
+    dest: /etc/iproute2/rt_tables.d/exitvpn.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (exit_vpn role) — do not edit manually.
+      {{ exit_vpn_route_table }} exitvpn
+
+- name: Create the exit VPN's settings directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ exit_vpn_etc_dir }}", mode: "0700" }
+    - { path: "/etc/netns/{{ exit_vpn_netns }}", mode: "0755" }
+
+# The namespace's own resolver: `ip netns exec` (the health check) shows
+# this file as /etc/resolv.conf, and the daemon's unit binds it there.
+# Mullvad's resolver answers only through the tunnel, so a lookup from the
+# namespace never leaves outside it. The daemon rewrites it once connected.
+- name: Give the namespace its own resolv.conf
+  ansible.builtin.copy:
+    dest: "/etc/netns/{{ exit_vpn_netns }}/resolv.conf"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      nameserver {{ exit_vpn_mullvad_dns }}
+    force: false
+
+# §doc exit_vpn.account — The account number, root's alone
+# The number is the account: whoever has it can use the subscription and
+# its device slots. Root-only (0600), never in a log (no_log), and the
+# configure script hands it to `mullvad account login` on standard input.
+- name: Write the Mullvad account number
+  ansible.builtin.copy:
+    dest: "{{ exit_vpn_account_file }}"
+    content: "{{ vault_mullvad_account | string | regex_replace('\\s', '') }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Install the exit VPN's scripts
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/usr/local/sbin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0750"
+  loop: [exitvpn-mullvad, exitvpn-check]
+  notify: Restart the Mullvad daemon
+
+- name: Install the exit VPN's units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - exitvpn-routing.service
+    - exitvpn-netns.service
+    - exitvpn-mullvad.service
+    - exitvpn-setup.service
+    - exitvpn-watchdog.service
+    - exitvpn-check.service
+    - exitvpn-check.timer
+  register: _exit_vpn_units
+  notify: Restart the Mullvad daemon
+
+# The routes first, then the namespace: the clients' traffic is refused
+# (fail closed) before anything could carry it.
+- name: Start the routes and the namespace
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: "{{ 'restarted' if _exit_vpn_units is changed else 'started' }}"
+    enabled: true
+    daemon_reload: true
+  loop: [exitvpn-routing.service, exitvpn-netns.service]
+
+- name: Start Mullvad's daemon, its settings, the watchdog and the check
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop:
+    - exitvpn-mullvad.service
+    - exitvpn-setup.service
+    - exitvpn-watchdog.service
+    - exitvpn-check.timer
+  when: not (exit_vpn_test_no_mullvad | bool)

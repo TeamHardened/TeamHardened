@@ -1,0 +1,59 @@
+# Managed by Ansible (exit_vpn role) — do not edit manually.
+{# §doc exit_vpn.routing — The clients' traffic into the namespace, and nowhere else #}
+# Policy routing: a packet that arrives from an exit node's clients
+# ({{ exit_vpn_interfaces | join(', ') }}) is looked up in the table "exitvpn" ({{ exit_vpn_route_table }}), not
+# the host's own. That table has two routes:
+#   - default via the namespace ({{ exit_vpn_veth_ns_ip }}), added by exitvpn-netns.service
+#     while the namespace exists;
+#   - unreachable default, metric 4000: when the namespace is down, the
+#     packet is refused, never looked up in the main table, so a client's
+#     traffic never leaves through the host's own uplink (fail closed).
+# The host's own traffic does not arrive on these interfaces, and its
+# routes are untouched. Traffic for the host itself (SSH over the tunnel,
+# DNS to its address) is matched by the local table, read first.
+#
+# Started before the tunnels, so there is no moment at boot when a client
+# connects and its traffic leaves directly. A rule for an interface that
+# does not exist yet matches once it does.
+[Unit]
+Description=Route the exit node's clients into the exit VPN, fail closed
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target wg-quick@wg0.service strongswan.service strongswan-ipsec0.service tailscaled.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/ip route replace unreachable default metric 4000 table {{ exit_vpn_route_table }}
+ExecStart=/usr/sbin/ip -6 route replace unreachable default metric 4000 table {{ exit_vpn_route_table }}
+{% for i in exit_vpn_interfaces %}
+ExecStart=/bin/sh -c 'ip rule show pref {{ exit_vpn_rule_priority + loop.index0 }} | grep -q . || ip rule add pref {{ exit_vpn_rule_priority + loop.index0 }} iif {{ i }} lookup {{ exit_vpn_route_table }}'
+# IPv6: the namespace has none, so the clients' IPv6 meets only the
+# unreachable route. Their systems fall back to IPv4, through Mullvad.
+ExecStart=/bin/sh -c 'ip -6 rule show pref {{ exit_vpn_rule_priority + loop.index0 }} | grep -q . || ip -6 rule add pref {{ exit_vpn_rule_priority + loop.index0 }} iif {{ i }} lookup {{ exit_vpn_route_table }}'
+{% endfor %}
+# The namespace's own traffic (to Mullvad's relays and API) leaves through
+# the uplink, hidden behind the host's address.
+ExecStart=/bin/sh -c 'iptables -w -t nat -C POSTROUTING -s {{ exit_vpn_veth_subnet }} ! -o {{ exit_vpn_veth_host }} -j MASQUERADE 2>/dev/null || iptables -w -t nat -A POSTROUTING -s {{ exit_vpn_veth_subnet }} ! -o {{ exit_vpn_veth_host }} -j MASQUERADE'
+{# §doc exit_vpn.dns — The clients' DNS through the tunnel #}
+# The clients ask this host for names (the wireguard and strongswan roles'
+# DNSStubListenerExtra); without this, the host would look them up over
+# its own DNS over TLS, outside the tunnel. Their lookups (port 53, to any
+# address) are sent on to Mullvad's resolver instead, through the
+# namespace and the tunnel: the name and the answer then travel the same
+# way as the traffic that follows.
+{% for i in exit_vpn_interfaces %}
+{%   for p in ['udp', 'tcp'] %}
+ExecStart=/bin/sh -c 'iptables -w -t nat -C PREROUTING -i {{ i }} -p {{ p }} --dport 53 -j DNAT --to-destination {{ exit_vpn_mullvad_dns }} 2>/dev/null || iptables -w -t nat -I PREROUTING 1 -i {{ i }} -p {{ p }} --dport 53 -j DNAT --to-destination {{ exit_vpn_mullvad_dns }}'
+ExecStop=-/usr/sbin/iptables -w -t nat -D PREROUTING -i {{ i }} -p {{ p }} --dport 53 -j DNAT --to-destination {{ exit_vpn_mullvad_dns }}
+{%   endfor %}
+ExecStop=-/usr/sbin/ip rule del pref {{ exit_vpn_rule_priority + loop.index0 }}
+ExecStop=-/usr/sbin/ip -6 rule del pref {{ exit_vpn_rule_priority + loop.index0 }}
+{% endfor %}
+ExecStop=-/usr/sbin/iptables -w -t nat -D POSTROUTING -s {{ exit_vpn_veth_subnet }} ! -o {{ exit_vpn_veth_host }} -j MASQUERADE
+ExecStop=-/usr/sbin/ip route flush table {{ exit_vpn_route_table }}
+ExecStop=-/usr/sbin/ip -6 route flush table {{ exit_vpn_route_table }}
+
+[Install]
+WantedBy=multi-user.target

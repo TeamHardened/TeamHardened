@@ -1,0 +1,94 @@
+---
+# §doc exit_vpn.firewall — The clients into the namespace, the namespace to Mullvad
+# =============================================================================
+# A block in before.rules / before6.rules, like the firewall role's own
+# exit-node block (roles/firewall/tasks/exit_forward.yml): its order is
+# fixed, and UFW rebuilds it on every reload and at boot. It accepts:
+#   - the clients' traffic into the namespace (out exitvpn0, the host's end of the veth), and their
+#     DNS to Mullvad's resolver, which the exit-node block would refuse as
+#     a private address;
+#   - the namespace's own traffic to Mullvad: the one WireGuard port and
+#     HTTPS for its API;
+# and refuses the clients' traffic anywhere else, the uplink included.
+#
+# Its chain must be read before the exit-node block's, which accepts the
+# clients' traffic to any interface. Both insert themselves first in
+# ufw-before-forward, so the one written later in the file wins: this
+# block is kept after the firewall role's.
+#
+# Tailscale's clients: tailscaled accepts their forwarded traffic in its
+# own chain (ts-forward) before UFW's, so for them the policy routing
+# alone sends the traffic into the namespace, and fails closed.
+# =============================================================================
+
+- name: Read where the exit VPN's block and the exit-node block are
+  ansible.builtin.shell: |
+    set -euo pipefail
+    f=/etc/ufw/{{ item }}
+    ours=$(grep -n -m1 'BEGIN ANSIBLE MANAGED BLOCK — exit_vpn role' "$f" | cut -d: -f1 || true)
+    theirs=$(grep -n -m1 'BEGIN ANSIBLE MANAGED BLOCK — firewall role: an exit node' "$f" | cut -d: -f1 || true)
+    if [ -n "$ours" ] && [ -n "$theirs" ] && [ "$ours" -lt "$theirs" ]; then echo misordered; fi
+  args:
+    executable: /bin/bash
+  register: _exit_vpn_block_order
+  changed_when: false
+  check_mode: false
+  loop: [before.rules, before6.rules]
+
+# Written before the exit-node block (it was added after this one), this
+# block would be read second: taken out here, and written again at the end.
+- name: Take the exit VPN's block out where it comes first
+  ansible.builtin.blockinfile:
+    path: "/etc/ufw/{{ item.item }}"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK — exit_vpn role: the clients through the exit VPN only"
+    state: absent
+  loop: "{{ _exit_vpn_block_order.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stdout == 'misordered'
+
+# Checked in a throwaway network namespace first, with the firewall role's
+# validator: a block UFW cannot load would leave the host without its
+# firewall at the next reload.
+- name: Deploy the UFW block validator
+  ansible.builtin.copy:
+    src: ../../firewall/files/ufw-block-validate.sh
+    dest: /usr/local/sbin/ufw-block-validate
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Check the exit VPN's block for UFW
+  ansible.builtin.template:
+    src: ufw-exit-vpn.rules.j2
+    dest: "/etc/ufw/exit-vpn-v{{ item }}.rules.checked"
+    owner: root
+    group: root
+    mode: "0640"
+    validate: "/usr/local/sbin/ufw-block-validate {{ item }} %s"
+  vars:
+    exit_vpn_family: "{{ item }}"
+  loop: ["4", "6"]
+
+- name: Let the clients out through the exit VPN only (before.rules)
+  ansible.builtin.blockinfile:
+    path: "/etc/ufw/{{ item.file }}"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK — exit_vpn role: the clients through the exit VPN only"
+    insertafter: EOF
+    block: >-
+      {{ lookup('ansible.builtin.template', 'ufw-exit-vpn.rules.j2',
+                template_vars={'exit_vpn_family': item.family}) }}
+    owner: root
+    group: root
+    mode: "0640"
+  loop:
+    - { file: before.rules, family: "4" }
+    - { file: before6.rules, family: "6" }
+  loop_control:
+    label: "{{ item.file }}"
+  register: _exit_vpn_block
+
+- name: Reload UFW so it loads the exit VPN's block
+  ansible.builtin.command: ufw reload
+  changed_when: true
+  when: _exit_vpn_block is changed

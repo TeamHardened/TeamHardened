@@ -1,0 +1,9 @@
+---
+# A new package, script or unit: the daemon restarts with it, and its
+# settings are applied again (exitvpn-setup is PartOf the daemon).
+- name: Restart the Mullvad daemon
+  ansible.builtin.systemd_service:
+    name: exitvpn-mullvad.service
+    state: restarted
+    daemon_reload: true
+  when: not (exit_vpn_test_no_mullvad | bool)

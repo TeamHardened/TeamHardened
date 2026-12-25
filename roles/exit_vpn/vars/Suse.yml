@@ -1,0 +1,6 @@
+---
+# openSUSE Leap: what Mullvad's daemon links to (libdbus, libsystemd; it
+# needs neither D-Bus nor systemd to run), and what the run uses to check
+# and unpack the .deb (gpg2 has gpg and gpgv; ar from binutils, xz for its
+# data). The .deb is unpacked, never installed: rpm never sees it.
+exit_vpn_packages: [libdbus-1-3, libsystemd0, gpg2, binutils, xz, curl]

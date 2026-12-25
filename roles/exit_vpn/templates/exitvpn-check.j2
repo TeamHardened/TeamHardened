@@ -1,0 +1,80 @@
+#!/bin/sh
+# Managed by Ansible — do not edit manually.
+# Role: exit_vpn | Template: exitvpn-check.j2
+# Deployed to: /usr/local/sbin/exitvpn-check
+#
+{# §doc exit_vpn.check — Checked: the clients leave through Mullvad, the host does not #}
+# Raises an alert when the exit VPN is not doing its job, and a notice when
+# it is again. Run every {{ exit_vpn_check_interval_minutes }} minutes by exitvpn-check.timer.
+#
+# Two questions to Mullvad's own page (am.i.mullvad.net), which says
+# whether the address a request came from is one of Mullvad's:
+#   - from inside the namespace, where the clients' traffic leaves: it must
+#     be ("mullvad_exit_ip":true). If not, the clients have no internet (the
+#     routes fail closed), or, worse, something sends them out directly;
+#   - from the host itself: it must NOT be. If it is, the daemon's
+#     firewall or routes have taken over the host's own traffic.
+# Nothing else from the answer is kept or logged: not the addresses, not
+# the location.
+#
+#   exitvpn-check           alert once when wrong, notice once right again
+#   exitvpn-check --print   print the state, exit 1 when wrong
+#
+# Testing: HOST_ALERT_DRY_RUN=1 prints the emails instead of raising them.
+set -u
+
+STATE=/var/lib/host-alert/exitvpn.down
+URL=https://am.i.mullvad.net/json
+mkdir -p /var/lib/host-alert 2>/dev/null
+
+# 1 when the page says the request came from Mullvad, 0 when not, empty
+# when there was no answer.
+via_mullvad() {
+    out=$("$@" curl -fsS --proto '=https' --max-time 20 "$URL" 2>/dev/null) || { echo; return; }
+    case $out in
+        *'"mullvad_exit_ip":true'*|*'"mullvad_exit_ip": true'*) echo 1 ;;
+        *) echo 0 ;;
+    esac
+}
+
+problems=
+problem() { problems="${problems}  - $1
+"; }
+
+systemctl is-active --quiet exitvpn-mullvad.service \
+    || problem "Mullvad's daemon (exitvpn-mullvad.service) is not running: the clients have no internet."
+case $(via_mullvad ip netns exec {{ exit_vpn_netns }}) in
+    1) ;;
+    0) problem "Traffic from the namespace does NOT leave through Mullvad." ;;
+    *) problem "The namespace got no answer from $URL: the tunnel is down, and the clients have no internet." ;;
+esac
+case $(via_mullvad) in
+    1) problem "The host's OWN traffic leaves through Mullvad: the daemon's routes or firewall reach beyond its namespace." ;;
+    *) ;;
+esac
+
+if [ "${1:-}" = --print ]; then
+    [ -z "$problems" ] && { echo "The exit VPN works."; exit 0; }
+    printf '%s' "$problems"
+    exit 1
+fi
+
+if [ -n "$problems" ] && [ ! -e "$STATE" ]; then
+    {
+        echo "The exit VPN of {{ server_hostname }} is not working:"
+        echo
+        printf '%s' "$problems"
+        echo
+        echo "Look at: systemctl status exitvpn-mullvad exitvpn-setup exitvpn-netns exitvpn-routing"
+        echo "and: MULLVAD_RPC_SOCKET_PATH=/run/exitvpn/daemon.sock {{ exit_vpn_install_dir }}/bin/mullvad status"
+        echo "Another notice follows once it works again."
+    } | host-alert --tag exit-vpn --severity err \
+        --subject "The exit VPN of {{ server_hostname }} is not working" \
+        && touch "$STATE"
+elif [ -z "$problems" ] && [ -e "$STATE" ]; then
+    echo "The exit VPN of {{ server_hostname }} works again." \
+        | host-alert --tag exit-vpn --severity notice \
+            --subject "The exit VPN of {{ server_hostname }} works again" \
+        && rm -f "$STATE"
+fi
+exit 0

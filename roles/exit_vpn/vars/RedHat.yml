@@ -1,0 +1,7 @@
+---
+# Rocky Linux and AlmaLinux: what Mullvad's daemon links to (libdbus,
+# libsystemd; it needs neither D-Bus nor systemd to run), and what the run
+# uses to check and unpack the .deb (gnupg2 has gpg and gpgv; ar from
+# binutils, xz for its data). The .deb is unpacked, never installed: rpm
+# never sees it.
+exit_vpn_packages: [dbus-libs, systemd-libs, gnupg2, binutils, xz, curl]

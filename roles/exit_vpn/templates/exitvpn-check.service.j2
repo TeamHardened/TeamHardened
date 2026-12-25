@@ -1,0 +1,8 @@
+# Managed by Ansible (exit_vpn role) — do not edit manually.
+[Unit]
+Description=Alert when the exit VPN does not carry the clients' traffic
+After=exitvpn-setup.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/exitvpn-check

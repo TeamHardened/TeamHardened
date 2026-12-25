@@ -17,7 +17,7 @@ These have open-source client software but connect to a closed-source backend se
 | **CrowdSec** (cloud API) | BunkerWeb threat intelligence (`bunkerweb_use_crowdsec: true`) | Apache 2.0 | Proprietary SaaS — the community threat feed API at app.crowdsec.net is a closed service; the local CrowdSec agent is FOSS |
 | **CrowdSec** (Console enrollment) | Community blocklist subscription (`crowdsec_enroll_enabled: true` in settings.yml) | Apache 2.0 | Proprietary SaaS — same closed service at app.crowdsec.net; local-only CrowdSec (`crowdsec_enroll_enabled: false`, the default) requires no cloud dependency |
 | **Netdata Cloud** | Multi-host monitoring dashboard (`monitoring_cloud_enabled: true`) | GPL | Proprietary SaaS — the cloud dashboard is closed; the local Netdata agent is fully FOSS |
-| **Mullvad** | Egress for chosen projects, through the [mullvad-egress 🡽](https://codefloe.com/TeamHardened/mullvad-egress) sample (optional) | GPL-3.0 | Proprietary paid VPN service — the servers the projects' traffic leaves from are Mullvad's, and an account is needed |
+| **Mullvad** | Egress for chosen projects, through the [mullvad-egress 🡽](https://codefloe.com/TeamHardened/mullvad-egress) sample (optional), and for an exit node's clients, through the [exit_vpn](roles/exit_vpn/README.md) role (optional) | GPL-3.0 | Proprietary paid VPN service — the servers the projects' traffic leaves from are Mullvad's, and an account is needed |
 | **GitHub Actions** | CI/CD pipeline (`.github/workflows/`) | N/A | Proprietary SaaS — GitHub itself is proprietary; [Gitea Actions 🡽](https://docs.gitea.com/usage/actions/overview), [GitLab CI 🡽](https://docs.gitlab.com/ee/ci/), or [Forgejo 🡽](https://forgejo.org/) are FOSS self-hosted alternatives |
 
 ---

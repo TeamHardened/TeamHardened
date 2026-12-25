@@ -1,0 +1,71 @@
+---
+# =============================================================================
+# exit_vpn role — settings and their defaults
+#
+# Change any of them in your deployment's group_vars/all/settings.yml , or
+# per host in hosts.yml / host_vars. The account number is a secret:
+# vault_mullvad_account in secrets.yml (vault/secrets.yml.example).
+# =============================================================================
+
+# §doc exit_vpn.enable-setting — Exit clients out through a VPN provider
+# =============================================================================
+# An exit node (wireguard_exit_node, strongswan_exit_node,
+# tailscale_advertise_exit_node) sends its clients' internet traffic out
+# through its own uplink: the sites they visit see this host's address, and
+# its provider sees where they go. With exit_vpn, that traffic leaves through
+# a VPN provider's tunnel instead, run in a network namespace of its own;
+# the host's own traffic (updates, alert mail, DNS over TLS) stays direct.
+#
+# Off by default ({}). To turn it on, on an exit node:
+#   exit_vpn:
+#     provider: mullvad                 # the only provider for now
+#     clients_from: [wireguard, strongswan, tailscale]   # which exits' clients
+#     location: se                      # where the traffic leaves (optional)
+#     entry_location: ch                # multihop's entry server (optional)
+#     multihop: true                    # two servers, in two countries
+#     daita: true                       # DAITA: hides traffic patterns
+#     quantum_resistant: true           # post-quantum key exchange
+#     wireguard_port: 51820             # the one port the firewall lets out
+# Lockdown (nothing leaves the namespace except through the tunnel) is
+# always on: it cannot be turned off here.
+#
+# provider: nym is refused for now (NymVPN works as a sample only).
+# Turning it off again ({} on a host that had it) logs the daemon out of
+# the account, which frees its device slot, and removes everything.
+# Learn: roles/exit_vpn/README.md#out-through-a-vpn-provider
+# =============================================================================
+exit_vpn: {}
+
+# §doc exit_vpn.settings — The namespace, the routes, the check, the pin
+# =============================================================================
+# exit_vpn — advanced options (only active when exit_vpn is set)
+# Learn: roles/exit_vpn/README.md#a-network-namespace-of-its-own
+# =============================================================================
+
+# The /30 that links the host to the namespace (a veth pair): the host's
+# end takes its first address, the namespace's end its second. Pick one no
+# other network of the host uses.
+exit_vpn_veth_subnet: 10.203.0.0/30
+
+# The routing table the clients' traffic is looked up in (its number, named
+# "exitvpn" in /etc/iproute2/rt_tables.d/), and the priority of the rules
+# that send it there: lower than Tailscale's (5210 and up), so they are
+# read first.
+exit_vpn_route_table: 203
+exit_vpn_rule_priority: 1000
+
+# How often the tunnel is checked, in minutes: from inside the namespace,
+# Mullvad's own page must say the traffic leaves through Mullvad; from the
+# host, it must say the host's own traffic does not.
+exit_vpn_check_interval_minutes: 10
+
+# The Mullvad release, pinned: its version and the SHA-256 of its .deb
+# (amd64). The run also checks the package's signature against Mullvad's
+# code-signing key (files/mullvad-code-signing.asc, fingerprint pinned in
+# vars/main.yml). To move to a newer release, change both together.
+exit_vpn_mullvad_version: "2026.6"
+exit_vpn_mullvad_deb_sha256: 2fd44cb7c8f284ec03c98d0b8a519db49666f0a155c769792cce8c7ebf08174d
+
+# Tests only (a test that must not reach Mullvad): render and validate, but never
+# download Mullvad, start its daemon or log in. Leave it false.
+exit_vpn_test_no_mullvad: false

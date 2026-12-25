@@ -1,0 +1,48 @@
+{#- Block in /etc/ufw/before.rules ("4") and before6.rules ("6") on an exit
+    node with exit_vpn, written by tasks/firewall.yml. Variables:
+      exit_vpn_family      "4" or "6"
+      exit_vpn_interfaces  the tunnels whose clients leave through the VPN
+      exit_node_blocked_networks (common role)
+-#}
+{% set ufw = 'ufw6' if exit_vpn_family == '6' else 'ufw' %}
+{% set reject = 'icmp6-adm-prohibited' if exit_vpn_family == '6' else 'icmp-admin-prohibited' %}
+# The exit node's clients leave through the exit VPN's namespace
+# ({{ exit_vpn_veth_host }}) and nowhere else; the namespace may reach Mullvad and
+# nothing else. Read before the firewall role's exit-node block (this
+# block's chain is inserted first), whose refusals of private networks
+# still apply to everything this block does not accept.
+*filter
+:ufw-exit-vpn - [0:0]
+-I {{ ufw }}-before-forward 1 -j ufw-exit-vpn
+-A ufw-exit-vpn -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+{% if exit_vpn_family == '4' %}
+{%   for i in exit_vpn_interfaces %}
+# The clients' DNS, sent on to Mullvad's resolver (the routing unit's
+# DNAT): the one private address they may reach, and only on port 53.
+-A ufw-exit-vpn -i {{ i }} -o {{ exit_vpn_veth_host }} -d {{ exit_vpn_mullvad_dns }} -p udp --dport 53 -j ACCEPT
+-A ufw-exit-vpn -i {{ i }} -o {{ exit_vpn_veth_host }} -d {{ exit_vpn_mullvad_dns }} -p tcp --dport 53 -j ACCEPT
+{%     for n in exit_node_blocked_networks if ':' not in n %}
+-A ufw-exit-vpn -i {{ i }} -d {{ n }} -j REJECT --reject-with {{ reject }}
+{%     endfor %}
+-A ufw-exit-vpn -i {{ i }} -o {{ exit_vpn_veth_host }} -m comment --comment "exit VPN: {{ i }} clients into the namespace" -j ACCEPT
+# Anything else from the clients (out the uplink directly) is refused:
+# should the policy routing ever be missing, the firewall still keeps
+# their traffic from leaving outside the tunnel.
+-A ufw-exit-vpn -i {{ i }} -j REJECT --reject-with {{ reject }}
+{%   endfor %}
+# The namespace's own traffic: Mullvad's daemon reaching its relays (the
+# one WireGuard port) and its API (HTTPS), never a private network.
+{%   for n in exit_node_blocked_networks if ':' not in n %}
+-A ufw-exit-vpn -i {{ exit_vpn_veth_host }} -d {{ n }} -j REJECT --reject-with {{ reject }}
+{%   endfor %}
+-A ufw-exit-vpn -i {{ exit_vpn_veth_host }} -p udp --dport {{ _exit_vpn.wireguard_port | int }} -m comment --comment "exit VPN: Mullvad relays" -j ACCEPT
+-A ufw-exit-vpn -i {{ exit_vpn_veth_host }} -p tcp --dport 443 -m comment --comment "exit VPN: Mullvad API" -j ACCEPT
+-A ufw-exit-vpn -i {{ exit_vpn_veth_host }} -j REJECT --reject-with {{ reject }}
+{% else %}
+# IPv6: the namespace has none, so the clients' IPv6 is refused here as
+# well as by the routing table (unreachable): it never leaves directly.
+{%   for i in exit_vpn_interfaces %}
+-A ufw-exit-vpn -i {{ i }} -j REJECT --reject-with {{ reject }}
+{%   endfor %}
+{% endif %}
+COMMIT

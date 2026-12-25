@@ -1,0 +1,103 @@
+#!/bin/sh
+# Managed by Ansible — do not edit manually.
+# Role: exit_vpn | Template: exitvpn-mullvad.j2
+# Deployed to: /usr/local/sbin/exitvpn-mullvad
+#
+{# §doc exit_vpn.configure — Mullvad's settings, applied at every start #}
+#   exitvpn-mullvad configure   apply the settings, log in once, connect
+#   exitvpn-mullvad watch       reconnect after a minute blocked
+#
+# The settings are applied at every start, so a change made by hand with
+# `mullvad` is undone at the next one: the playbook's settings are the
+# truth. The same sequence as the mullvad-egress sample.
+set -eu
+umask 077
+
+MULLVAD={{ exit_vpn_install_dir }}/bin/mullvad
+export MULLVAD_RPC_SOCKET_PATH=/run/exitvpn/daemon.sock
+
+fail() { echo "exitvpn-mullvad: $*" >&2; exit 1; }
+m() { "$MULLVAD" "$@" >/dev/null; }
+
+configure() {
+    i=0
+    until "$MULLVAD" status >/dev/null 2>&1; do
+        i=$((i + 1)); [ $i -le 60 ] || fail "the daemon did not answer within a minute"
+        sleep 1
+    done
+
+    # Lockdown first: from here on nothing leaves the namespace except
+    # through the tunnel, and the daemon's own calls to Mullvad's API. If
+    # the tunnel drops, the clients' traffic stops instead of leaving
+    # directly.
+    m lockdown-mode set on
+    m auto-connect set on
+    m beta-program set off
+    # Mullvad's API directly, on 443 only. Its other ways in (bridges, an
+    # encrypted DNS proxy) use ports the firewall does not open; they are
+    # listed as "2. Mullvad Bridges *" (* = enabled) and turned off by number.
+    "$MULLVAD" api-access list | sed -n 's/^\([0-9][0-9]*\)\. \(.*\) \*$/\1 \2/p' |
+        while read -r n name; do
+            [ "$name" = Direct ] || m api-access disable "$n" \
+                || fail "could not turn off Mullvad's API access method \"$name\""
+        done
+    # Local network sharing off: the namespace's only "local network" is
+    # the veth to the host, and the clients' traffic must not reach the
+    # host's networks around the tunnel.
+    m lan set block
+    # One WireGuard port, never the other protocols "auto" would try, so
+    # the firewall lets out only this port and the API's 443.
+    m anti-censorship set wireguard-port --port {{ _exit_vpn.wireguard_port | int }}
+    m anti-censorship set mode wireguard-port
+    # WireGuard in the daemon itself: never the host's WireGuard module,
+    # which wg0 may be using.
+    m tunnel set userspace on
+    m tunnel set quantum-resistant {{ 'on' if _exit_vpn.quantum_resistant | bool else 'off' }}
+    m tunnel set daita {{ 'on' if _exit_vpn.daita | bool else 'off' }}
+    # Without it, DAITA picks an entry server of its own, and
+    # entry_location is ignored.
+    m tunnel set daita-direct-only on
+    m relay set multihop {{ 'on' if _exit_vpn.multihop | bool else 'off' }}
+{% if _exit_vpn.location | length > 0 %}
+    m relay set location {{ _exit_vpn.location }} \
+        || fail "Mullvad knows no location \"{{ _exit_vpn.location }}\" (mullvad relay list)"
+{% endif %}
+{% if _exit_vpn.entry_location | length > 0 %}
+    m relay set entry location {{ _exit_vpn.entry_location }} \
+        || fail "Mullvad knows no entry location \"{{ _exit_vpn.entry_location }}\" (mullvad relay list)"
+{% endif %}
+
+    # Log in only once: the device (its WireGuard key) is kept in the
+    # daemon's settings, so a restart reuses it instead of taking another
+    # of the account's five device slots. The number is read from a
+    # root-only file and given on standard input: it never shows in a
+    # process list or a log.
+    if "$MULLVAD" account get | grep -q '^Not logged in'; then
+        tr -d ' \t\r\n' < {{ exit_vpn_account_file }} | "$MULLVAD" account login >/dev/null \
+            || fail "Mullvad refused the login: check the account's time left, and that it has a free device slot (at most 5)"
+    fi
+    m connect
+}
+
+watch() {
+    blocked=0
+    while :; do
+        sleep 5
+        state=$("$MULLVAD" status 2>/dev/null | head -n 1) || state=
+        case $state in
+            Blocked*) blocked=$((blocked + 5)) ;;
+            *) blocked=0 ;;
+        esac
+        if [ "$blocked" -ge 60 ]; then
+            echo "exitvpn-mullvad: blocked for a minute (${state%%:*}); reconnecting" >&2
+            "$MULLVAD" reconnect >/dev/null 2>&1 || true
+            blocked=0
+        fi
+    done
+}
+
+case "${1:-}" in
+    configure) configure ;;
+    watch) watch ;;
+    *) echo "usage: exitvpn-mullvad configure|watch" >&2; exit 64 ;;
+esac

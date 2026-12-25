@@ -1,0 +1,58 @@
+# Managed by Ansible (exit_vpn role) — do not edit manually.
+{# §doc exit_vpn.netns — The namespace the tunnel lives in #}
+# The network namespace "{{ exit_vpn_netns }}": a network stack of its own
+# (interfaces, routes, firewall), where Mullvad's daemon runs. Its lockdown
+# firewall then governs only this namespace: the host's own traffic
+# (updates, alert mail, DNS over TLS) never meets it and stays direct.
+#
+# A veth pair links it to the host: {{ exit_vpn_veth_host }} ({{ exit_vpn_veth_host_ip }}) on the
+# host, {{ exit_vpn_veth_ns }} ({{ exit_vpn_veth_ns_ip }}) inside. The namespace's default route
+# points at the host, so Mullvad's own packets (to its relays and API)
+# leave through the host's uplink, where the firewall lets them reach only
+# Mullvad (exit_vpn role, tasks/firewall.yml).
+[Unit]
+Description=Network namespace for the exit VPN ({{ exit_vpn_netns }})
+After=network.target
+Before=exitvpn-mullvad.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# A namespace left over from a crash is removed first, so every start is
+# the same clean state.
+ExecStartPre=-/usr/sbin/ip netns delete {{ exit_vpn_netns }}
+ExecStartPre=-/usr/sbin/ip link delete {{ exit_vpn_veth_host }}
+ExecStart=/usr/sbin/ip netns add {{ exit_vpn_netns }}
+ExecStart=/usr/sbin/ip link add {{ exit_vpn_veth_host }} type veth peer name {{ exit_vpn_veth_ns }} netns {{ exit_vpn_netns }}
+ExecStart=/usr/sbin/ip address add {{ exit_vpn_veth_host_ip }}/30 dev {{ exit_vpn_veth_host }}
+ExecStart=/usr/sbin/ip link set {{ exit_vpn_veth_host }} up
+ExecStart=/usr/sbin/ip -n {{ exit_vpn_netns }} link set lo up
+ExecStart=/usr/sbin/ip -n {{ exit_vpn_netns }} address add {{ exit_vpn_veth_ns_ip }}/30 dev {{ exit_vpn_veth_ns }}
+ExecStart=/usr/sbin/ip -n {{ exit_vpn_netns }} link set {{ exit_vpn_veth_ns }} up
+ExecStart=/usr/sbin/ip -n {{ exit_vpn_netns }} route add default via {{ exit_vpn_veth_host_ip }}
+# No IPv6 inside: the clients' IPv6 is refused on the host (the routing
+# unit), so nothing here needs it, and nothing can leak over it.
+ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} sysctl -q -w net.ipv6.conf.all.disable_ipv6=1
+# The clients' traffic arrives on {{ exit_vpn_veth_ns }} and leaves through Mullvad's
+# tunnel: the namespace forwards it (its own setting, not the host's).
+ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} sysctl -q -w net.ipv4.ip_forward=1
+# The host already hides each client behind {{ exit_vpn_veth_host_ip }} (the tunnels' own
+# masquerade rules); here that address is hidden behind the tunnel's, so
+# Mullvad's relay sees one address it gave out, and replies find their way.
+ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} iptables -w -t nat -A POSTROUTING -s {{ exit_vpn_veth_host_ip }} ! -o {{ exit_vpn_veth_ns }} -j MASQUERADE
+{# §doc exit_vpn.f5 — Forwarding through Mullvad's lockdown: lab test F5 #}
+# Mullvad's daemon keeps its own nftables firewall in this namespace
+# (lockdown: nothing leaves except through the tunnel). Whether that
+# firewall passes FORWARDED traffic (the clients', arriving on
+# {{ exit_vpn_veth_ns }}) into the tunnel, or drops it as it drops everything not
+# its own, is what the lab feasibility test F5 is confirming. If it drops
+# it, the rule that lets it through belongs here, after F5 says which;
+# until then none is added, and the clients' traffic is dropped, never
+# leaked (the host's routes send it nowhere else).
+# The clients' DNS: the routing unit points their lookups at Mullvad's
+# resolver ({{ exit_vpn_mullvad_dns }}), which answers only through the tunnel.
+ExecStop=-/usr/sbin/ip netns delete {{ exit_vpn_netns }}
+ExecStop=-/usr/sbin/ip link delete {{ exit_vpn_veth_host }}
+
+[Install]
+WantedBy=multi-user.target

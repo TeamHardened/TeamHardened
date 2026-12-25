@@ -1,0 +1,106 @@
+---
+# §doc exit_vpn.checks — The settings checked before anything changes
+# =============================================================================
+# Each check stops the run with what to change, before the host is touched:
+#   - provider: mullvad only. nym is refused: NymVPN runs as a sample for
+#     now, and this role has no account to test it with;
+#   - no keys exit_vpn does not know (a misspelled "multi_hop" would
+#     otherwise be ignored, and the traffic leave through one server);
+#   - every client source in clients_from is an exit node on this host:
+#     routing clients that never arrive here would protect nothing, and a
+#     list that names none would set up a tunnel for no one;
+#   - the account number (vault_mullvad_account) is 16 digits;
+#   - an x86-64 host: the pinned package and its hash are amd64's.
+# =============================================================================
+
+- name: Refuse a provider this role does not run
+  ansible.builtin.assert:
+    that: _exit_vpn.provider == 'mullvad'
+    fail_msg: >-
+      {% if _exit_vpn.provider == 'nym' %}exit_vpn provider nym is not available
+      yet: NymVPN runs as a sample only, and this role has not been tested
+      with a Nym account. Use provider: mullvad, or run NymVPN as a project.
+      {% else %}exit_vpn provider must be mullvad, got
+      {{ _exit_vpn.provider | to_json }}.{% endif %}
+    quiet: true
+
+- name: Refuse keys exit_vpn does not know
+  ansible.builtin.assert:
+    that: _unknown | length == 0
+    fail_msg: >-
+      exit_vpn has keys it does not know: {{ _unknown | join(', ') }}. It
+      takes {{ exit_vpn_key_defaults.keys() | join(', ') }}
+      (roles/exit_vpn/defaults/main.yml).
+    quiet: true
+  vars:
+    _unknown: "{{ exit_vpn.keys() | difference(exit_vpn_key_defaults.keys()) }}"
+
+- name: Check the exit VPN's values
+  ansible.builtin.assert:
+    that:
+      - _exit_vpn.clients_from is sequence and _exit_vpn.clients_from is not string
+      - _exit_vpn.clients_from | length > 0
+      - _exit_vpn.clients_from | difference(exit_vpn_client_interfaces.keys()) | length == 0
+      - _exit_vpn.multihop is boolean
+      - _exit_vpn.daita is boolean
+      - _exit_vpn.quantum_resistant is boolean
+      # A location is what `mullvad relay set location` takes: a country
+      # code, then optionally a city and a server (se, se got,
+      # se-got-wg-001). Only those characters, so a value cannot add
+      # options of its own to the command.
+      - _exit_vpn.location is match('^([a-z][a-z0-9-]*( [a-z][a-z0-9-]*){0,2})?$')
+      - _exit_vpn.entry_location is match('^([a-z][a-z0-9-]*( [a-z][a-z0-9-]*){0,2})?$')
+      - _exit_vpn.wireguard_port | string is match('^[0-9]{1,5}$')
+      - _exit_vpn.wireguard_port | int >= 1 and _exit_vpn.wireguard_port | int <= 65535
+      - exit_vpn_veth_subnet is match('^10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}/30$')
+      - (exit_vpn_veth_subnet.split('/')[0].split('.')[3] | int) % 4 == 0
+    fail_msg: >-
+      exit_vpn: clients_from lists one or more of
+      {{ exit_vpn_client_interfaces.keys() | join(', ') }}; multihop, daita
+      and quantum_resistant are true or false; location and entry_location
+      are written as `mullvad relay list` shows them (se, se got,
+      se-got-wg-001); wireguard_port is a port number; exit_vpn_veth_subnet
+      is a 10.x.y.z/30 that starts at a multiple of 4. Got
+      {{ _exit_vpn | to_json }}, exit_vpn_veth_subnet
+      {{ exit_vpn_veth_subnet | to_json }}.
+    quiet: true
+
+# §doc exit_vpn.exit-check — Only an exit node's clients
+- name: Refuse client sources this host is not an exit node for
+  ansible.builtin.assert:
+    that: _not_exit | length == 0
+    fail_msg: >-
+      exit_vpn lists clients_from {{ _not_exit | join(', ') }}, but
+      {{ inventory_hostname }} is not an exit node for them: set
+      {{ _not_exit | map('extract', _switch) | join(', ') }} on this host,
+      or take them out of clients_from.
+    quiet: true
+  vars:
+    _switch:
+      wireguard: "wireguard_enabled and wireguard_exit_node"
+      strongswan: "strongswan_enabled and strongswan_exit_node"
+      tailscale: "tailscale_enabled and tailscale_advertise_exit_node"
+    _exits: >-
+      {{ (['wireguard'] if (wireguard_enabled | bool and wireguard_exit_node | bool) else [])
+         + (['strongswan'] if (strongswan_enabled | bool and strongswan_exit_node | bool) else [])
+         + (['tailscale'] if (tailscale_enabled | bool and tailscale_advertise_exit_node | bool) else []) }}
+    _not_exit: "{{ _exit_vpn.clients_from | difference(_exits) }}"
+
+- name: Refuse a missing or malformed Mullvad account number
+  ansible.builtin.assert:
+    that: (vault_mullvad_account | default('') | string | regex_replace('\s', '')) is match('^[0-9]{16}$')
+    fail_msg: >-
+      exit_vpn needs your Mullvad account number, 16 digits, as
+      vault_mullvad_account in your deployment's secrets.yml
+      (ansible-vault edit; vault/secrets.yml.example shows where).
+    quiet: true
+  no_log: true
+
+- name: Refuse a host the pinned package is not built for
+  ansible.builtin.assert:
+    that: ansible_facts.architecture == 'x86_64'
+    fail_msg: >-
+      exit_vpn pins Mullvad's amd64 package, and {{ inventory_hostname }} is
+      {{ ansible_facts.architecture }}. Other architectures are not
+      supported yet.
+    quiet: true

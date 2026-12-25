@@ -52,7 +52,7 @@ Writing to the log needs no privilege, so anyone on the server could write a lin
 | Logs deleted after a break-in | [forwarded to a remote collector](tasks/remote_syslog.yml#L26 "§doc logging.remote") as they are written |
 | The forwarded logs read or forged in transit | [TLS with a verified certificate](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") |
 | Logs lost while the collector is down | [a disk queue](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") |
-| A disk filled by logs, or rotation silently stopped | [one logrotate stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate"), [each rotated early past its size, checked hourly](tasks/logrotate.yml#L46 "§doc logging.logrotate-hourly"), [checked on every run](../../playbook.yml#L2304 "§doc logging.logrotate-check") |
+| A disk filled by logs, or rotation silently stopped | [one logrotate stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate"), [each rotated early past its size, checked hourly](tasks/logrotate.yml#L46 "§doc logging.logrotate-hourly"), [checked on every run](../../playbook.yml#L2316 "§doc logging.logrotate-check") |
 | History too short for a late discovery | [a year for the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate") and [for every log this playbook creates](tasks/logrotate.yml#L82 "§doc logging.security-logrotate") |
 | A broken logging configuration stopping all logging | [checked before syslog-ng restarts](tasks/main.yml#L70 "§doc logging.check") |
 | A blocked call-out going unnoticed | [egress block log and daily digest](tasks/egress_alert.yml#L2 "§doc logging.egress-alert") |
@@ -188,7 +188,7 @@ These commands only read; they are safe on a production server.
 
 ### Sending logs to a collector
 
-Set [`syslog_remote_host`](../common/defaults/main/logging.yml#L7 "§doc logging.remote-setting") and `syslog_remote_port`, put the collector's CA certificate in [`vault_syslog_ca_cert`](../../vault/secrets.yml.example#L118 "§doc logging.vault"), and run the playbook. For a collector that authenticates clients, also set `syslog_mtls_enabled: true` and the client certificate and key. Use ECDSA-384 or stronger certificates with short lifetimes; see [PQC_ROADMAP.md](../../PQC_ROADMAP.md) for post-quantum certificates. To stop forwarding, empty `syslog_remote_host` and run the playbook.
+Set [`syslog_remote_host`](../common/defaults/main/logging.yml#L7 "§doc logging.remote-setting") and `syslog_remote_port`, put the collector's CA certificate in [`vault_syslog_ca_cert`](../../vault/secrets.yml.example#L129 "§doc logging.vault"), and run the playbook. For a collector that authenticates clients, also set `syslog_mtls_enabled: true` and the client certificate and key. Use ECDSA-384 or stronger certificates with short lifetimes; see [PQC_ROADMAP.md](../../PQC_ROADMAP.md) for post-quantum certificates. To stop forwarding, empty `syslog_remote_host` and run the playbook.
 
 ### Who sends the alert email
 
@@ -203,11 +203,11 @@ By default this server does. To let the remote collector send it instead, set up
 
 ## Where it lives in the code
 
-- **Settings you change:** [the remote collector](../common/defaults/main/logging.yml#L7 "§doc logging.remote-setting"), [rotation and the queue](defaults/main.yml#L18 "§doc logging.settings"), [the certificates](../../vault/secrets.yml.example#L118 "§doc logging.vault") (`secrets.yml`).
+- **Settings you change:** [the remote collector](../common/defaults/main/logging.yml#L7 "§doc logging.remote-setting"), [rotation and the queue](defaults/main.yml#L18 "§doc logging.settings"), [the certificates](../../vault/secrets.yml.example#L129 "§doc logging.vault") (`secrets.yml`).
 - **syslog-ng**, `templates/syslog-ng.conf.j2`: [the system log](templates/syslog-ng.conf.j2#L65 "§doc logging.source-system") · [fail2ban's ban log](templates/syslog-ng.conf.j2#L120 "§doc logging.source-fail2ban") · [the audit log](templates/syslog-ng.conf.j2#L152 "§doc logging.source-audit") · [the log files](templates/syslog-ng.conf.j2#L281 "§doc logging.files"); the remote copy, `templates/syslog-ng-remote.conf.j2`: [TLS and the disk queue](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") · [what is forwarded](templates/syslog-ng-remote.conf.j2#L102 "§doc logging.remote-filter")
 - **The tasks:** [syslog-ng replaces rsyslog](tasks/syslog_ng.yml#L18 "§doc logging.syslog-ng") · [the audit log under SELinux](tasks/syslog_ng.yml#L108 "§doc logging.audit-selinux") · [checked before a restart](tasks/main.yml#L70 "§doc logging.check") · [one stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate") · [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate") · [logs this playbook creates](tasks/logrotate.yml#L82 "§doc logging.security-logrotate") · [remote forwarding](tasks/remote_syslog.yml#L26 "§doc logging.remote") · [egress block alerts](tasks/egress_alert.yml#L2 "§doc logging.egress-alert")
 - **Alerts**: [collected](templates/syslog-ng-host-alerts.conf.j2#L5 "§doc logging.host-alerts") · [who counts](templates/syslog-ng.conf.j2#L259 "§doc logging.trusted-alerts") · [the mailer](files/host-alert-mail.py#L7 "§doc logging.alert-mailer") · [its tasks](tasks/host_alerts.yml#L2 "§doc logging.host-alerts-tasks")
-- **The end-of-run logrotate check**, [playbook.yml](../../playbook.yml#L2304 "§doc logging.logrotate-check"); **per distribution**, the file names: `vars/Debian.yml`, `vars/RedHat.yml`, `vars/Suse.yml`.
+- **The end-of-run logrotate check**, [playbook.yml](../../playbook.yml#L2316 "§doc logging.logrotate-check"); **per distribution**, the file names: `vars/Debian.yml`, `vars/RedHat.yml`, `vars/Suse.yml`.
 
 ## Trade-offs
 

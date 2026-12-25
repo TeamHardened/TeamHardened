@@ -1,0 +1,126 @@
+---
+# §doc exit_vpn.install — Mullvad's daemon, from its signed package
+# =============================================================================
+# Mullvad publishes its Linux app as a .deb and an .rpm, and apt and rpm
+# repositories. This role takes neither repository: the packages are the
+# desktop app, and pull in the dependencies of its Electron interface, and
+# their install scripts start the daemon in the host's own network
+# namespace, where its firewall would take over the host's traffic. So the
+# run takes only what it needs out of the .deb (the daemon, its command line
+# and two of its resources) into /opt/mullvad/<version>/, the same way
+# on every distribution.
+#
+# Two checks before anything is unpacked, as in the mullvad-egress sample:
+#   - its SHA-256 is the one pinned in exit_vpn_mullvad_deb_sha256: the
+#     exact bytes tested, so a replaced file on GitHub is refused;
+#   - its signature was made by Mullvad's code-signing key, whose
+#     fingerprint is pinned (vars/main.yml): the bytes are Mullvad's.
+# The download runs on the host as root, out on HTTPS (443), which egress
+# filtering lets out for package updates (firewall role).
+# =============================================================================
+
+- name: Install the libraries the daemon needs, and the tools that check the package
+  ansible.builtin.package:
+    name: "{{ exit_vpn_packages }}"
+    state: present
+
+- name: Create the download directory
+  ansible.builtin.file:
+    path: "{{ exit_vpn_download_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Check whether this version is unpacked already
+  ansible.builtin.stat:
+    path: "{{ exit_vpn_install_dir }}/bin/mullvad-daemon"
+  register: _exit_vpn_installed
+
+- name: Download, check and unpack Mullvad's package
+  when: not _exit_vpn_installed.stat.exists
+  block:
+    # get_url verifies the checksum before it puts the file in place.
+    - name: Download Mullvad's package (hash pinned)
+      ansible.builtin.get_url:
+        url: "{{ exit_vpn_mullvad_url }}"
+        dest: "{{ exit_vpn_download_dir }}/mullvad-{{ exit_vpn_mullvad_version }}.deb"
+        checksum: "sha256:{{ exit_vpn_mullvad_deb_sha256 }}"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Download the package's signature
+      ansible.builtin.get_url:
+        url: "{{ exit_vpn_mullvad_url }}.asc"
+        dest: "{{ exit_vpn_download_dir }}/mullvad-{{ exit_vpn_mullvad_version }}.deb.asc"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Copy Mullvad's code-signing key
+      ansible.builtin.copy:
+        src: mullvad-code-signing.asc
+        dest: "{{ exit_vpn_download_dir }}/mullvad-code-signing.asc"
+        owner: root
+        group: root
+        mode: "0600"
+
+    # §doc exit_vpn.signature — The signature checked against the pinned key
+    # gpgv prints VALIDSIG only for a good signature, and its last field is
+    # the signing key's primary fingerprint: a signature by any other key,
+    # or none, fails here. The key is unpacked into a keyring of its own,
+    # never root's: nothing else on the host comes to trust it.
+    - name: Check the package's signature against Mullvad's key
+      ansible.builtin.shell: |
+        set -eu
+        cd {{ exit_vpn_download_dir }}
+        gpg --batch --yes --dearmor -o mullvad-code-signing.gpg < mullvad-code-signing.asc
+        gpgv --status-fd 1 --keyring ./mullvad-code-signing.gpg \
+          mullvad-{{ exit_vpn_mullvad_version }}.deb.asc mullvad-{{ exit_vpn_mullvad_version }}.deb \
+          > verify.txt 2>&1 || true
+        grep -q '^\[GNUPG:\] VALIDSIG .* {{ exit_vpn_mullvad_key_fingerprint }}$' verify.txt
+      changed_when: false
+
+    # A .deb is an ar archive; its files are in data.tar.* . Unpacked with
+    # ar and tar, not dpkg, which RHEL and SUSE do not have: the package is
+    # never installed, and no install script of its runs. Of the
+    # resources, only the relay list and the CA that pins the API's
+    # certificate: not the desktop app (Electron).
+    - name: Unpack the daemon, its command line and its resources
+      ansible.builtin.shell: |
+        set -eu
+        work=$(mktemp -d {{ exit_vpn_download_dir }}/unpack.XXXXXX)
+        trap 'rm -rf "$work"' EXIT
+        cd "$work"
+        ar x {{ exit_vpn_download_dir }}/mullvad-{{ exit_vpn_mullvad_version }}.deb
+        mkdir x
+        tar -C x -xf data.tar.*
+        install -d -m 0755 {{ exit_vpn_install_dir }}/bin {{ exit_vpn_install_dir }}/resources
+        install -m 0755 x/usr/bin/mullvad x/usr/bin/mullvad-daemon {{ exit_vpn_install_dir }}/bin/
+        install -m 0644 "x/opt/Mullvad VPN/resources/relays.json" \
+          "x/opt/Mullvad VPN/resources/ca.crt" {{ exit_vpn_install_dir }}/resources/
+        chown -R root:root {{ exit_vpn_install_dir }}
+      args:
+        creates: "{{ exit_vpn_install_dir }}/bin/mullvad-daemon"
+      notify: Restart the Mullvad daemon
+
+- name: Find older Mullvad versions
+  ansible.builtin.find:
+    paths: /opt/mullvad
+    file_type: directory
+    excludes: ["{{ exit_vpn_mullvad_version }}"]
+  register: _exit_vpn_old
+
+- name: Remove older Mullvad versions
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ _exit_vpn_old.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Remove the downloads once unpacked
+  ansible.builtin.file:
+    path: "{{ exit_vpn_download_dir }}"
+    state: absent

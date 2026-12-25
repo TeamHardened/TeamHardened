@@ -2042,6 +2042,18 @@
       tags: [strongswan]
 
     # -------------------------------------------------------------------------
+    # 8d. Exit VPN — an exit node's clients (WireGuard, strongSwan,
+    #    Tailscale) leave through Mullvad instead of this host's own uplink,
+    #    from a network namespace of its own; the host's own traffic stays
+    #    direct. Runs after the roles that make the host an exit node, whose
+    #    settings it checks, and after the firewall's exit-node block, which
+    #    its own block must follow. Always runs: with exit_vpn: {} (default)
+    #    it logs out and takes away an exit VPN it set up.
+    # -------------------------------------------------------------------------
+    - role: exit_vpn
+      tags: [exit_vpn]
+
+    # -------------------------------------------------------------------------
     # 9. auditd — comprehensive syscall audit rules: identity changes, sudo/su
     #    usage, privileged commands, network config, kernel module loading.
     # -------------------------------------------------------------------------

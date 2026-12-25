@@ -1,0 +1,60 @@
+---
+# exit_vpn role — fixed values, the same on every family.
+
+# The keys exit_vpn takes, with the values a key left out gets.
+exit_vpn_key_defaults:
+  provider: mullvad
+  clients_from: []
+  location: ""
+  entry_location: ""
+  multihop: true
+  daita: true
+  quantum_resistant: true
+  wireguard_port: 51820
+
+# exit_vpn with the defaults filled in.
+_exit_vpn: "{{ exit_vpn_key_defaults | combine(exit_vpn) }}"
+
+# The tunnel interface each kind of exit node's clients arrive on.
+exit_vpn_client_interfaces:
+  wireguard: wg0
+  strongswan: ipsec0
+  tailscale: tailscale0
+
+# The netns, its veth pair (host end, namespace end) and their addresses.
+exit_vpn_netns: exitvpn
+exit_vpn_veth_host: exitvpn0
+exit_vpn_veth_ns: exitvpn1
+_exit_vpn_veth_base: "{{ exit_vpn_veth_subnet.split('/')[0].split('.') }}"
+exit_vpn_veth_host_ip: "{{ _exit_vpn_veth_base[:3] | join('.') }}.{{ _exit_vpn_veth_base[3] | int + 1 }}"
+exit_vpn_veth_ns_ip: "{{ _exit_vpn_veth_base[:3] | join('.') }}.{{ _exit_vpn_veth_base[3] | int + 2 }}"
+
+# Mullvad's resolver, reachable only through its tunnel.
+exit_vpn_mullvad_dns: 10.64.0.1
+
+# §doc exit_vpn.fingerprint — Mullvad's code-signing key, pinned
+# The primary fingerprint of Mullvad's code-signing key, as Mullvad
+# publishes it (https://mullvad.net/en/help/verifying-signatures): a
+# package whose signature was made by any other key, or carries none, is
+# refused, and nothing is installed.
+exit_vpn_mullvad_key_fingerprint: A1198702FC3E0A09A9AE5B75D5A1D4F266DE8DDF
+exit_vpn_mullvad_url: >-
+  https://github.com/mullvad/mullvadvpn-app/releases/download/{{ exit_vpn_mullvad_version
+  }}/MullvadVPN-{{ exit_vpn_mullvad_version }}_amd64.deb
+
+# Where things live.
+exit_vpn_install_dir: "/opt/mullvad/{{ exit_vpn_mullvad_version }}"
+exit_vpn_download_dir: /var/cache/exitvpn
+exit_vpn_etc_dir: /etc/exitvpn
+exit_vpn_account_file: /etc/exitvpn/mullvad-account
+exit_vpn_state_dir: /var/lib/exitvpn
+
+# Every unit this role installs, in the order they are stopped.
+exit_vpn_units:
+  - exitvpn-check.timer
+  - exitvpn-check.service
+  - exitvpn-watchdog.service
+  - exitvpn-setup.service
+  - exitvpn-mullvad.service
+  - exitvpn-netns.service
+  - exitvpn-routing.service

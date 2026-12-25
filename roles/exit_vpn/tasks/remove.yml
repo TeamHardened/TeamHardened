@@ -1,0 +1,85 @@
+---
+# §doc exit_vpn.remove — Turning it off: logged out, routes and files gone
+# =============================================================================
+# tasks/remove.yml — exit_vpn is {}
+#
+# Runs on every host with the feature off, and changes nothing on one that
+# never had it (no exitvpn-netns.service). Where this role set it up:
+#   1. logs the daemon out of the account, which frees its device slot (an
+#      account has five; a host taken away without this keeps one until
+#      it is removed on Mullvad's site);
+#   2. stops and removes the units: the routes, the namespace, the daemon;
+#   3. removes the firewall block, the table's name, the account file and
+#      Mullvad's files.
+# The clients then leave through the host's own uplink again, as an exit
+# node without exit_vpn does.
+# =============================================================================
+
+- name: Check whether this role set up an exit VPN
+  ansible.builtin.stat:
+    path: /etc/systemd/system/exitvpn-netns.service
+  register: _exit_vpn_present
+
+- name: Take the exit VPN away
+  when: _exit_vpn_present.stat.exists
+  block:
+    - name: Log Mullvad's daemon out of the account (frees its device slot)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        export MULLVAD_RPC_SOCKET_PATH=/run/exitvpn/daemon.sock
+        for m in /opt/mullvad/*/bin/mullvad; do
+          [ -x "$m" ] || continue
+          if "$m" account get 2>/dev/null | grep -q '^Not logged in'; then echo out; exit 0; fi
+          "$m" account logout >/dev/null && echo logged-out && exit 0
+        done
+        echo none
+      args:
+        executable: /bin/bash
+      register: _exit_vpn_logout
+      changed_when: _exit_vpn_logout.stdout == 'logged-out'
+      failed_when: false
+
+    - name: Warn when the daemon could not be logged out
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️  Mullvad's daemon on {{ inventory_hostname }} could not be logged
+          out (it was not running). Its device keeps one of the account's
+          five slots: remove it under Devices on mullvad.net.
+      when: _exit_vpn_logout.stdout == 'none'
+
+    - name: Stop and disable the exit VPN's units
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop: "{{ exit_vpn_units }}"
+      failed_when: false
+
+    - name: Remove the exit VPN's firewall block
+      ansible.builtin.blockinfile:
+        path: "/etc/ufw/{{ item }}"
+        marker: "# {mark} ANSIBLE MANAGED BLOCK — exit_vpn role: the clients through the exit VPN only"
+        state: absent
+      loop: [before.rules, before6.rules]
+      register: _exit_vpn_block_gone
+
+    - name: Remove the exit VPN's files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: >-
+        {{ exit_vpn_units | map('regex_replace', '^', '/etc/systemd/system/') | list
+           + ['/usr/local/sbin/exitvpn-mullvad', '/usr/local/sbin/exitvpn-check',
+              '/etc/iproute2/rt_tables.d/exitvpn.conf', '/etc/netns/' ~ exit_vpn_netns,
+              '/etc/ufw/exit-vpn-v4.rules.checked', '/etc/ufw/exit-vpn-v6.rules.checked',
+              exit_vpn_etc_dir, exit_vpn_state_dir, '/var/cache/exitvpn-mullvad',
+              exit_vpn_download_dir, '/opt/mullvad', '/var/lib/host-alert/exitvpn.down'] }}
+
+    - name: Have systemd forget the removed units
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Reload UFW without the exit VPN's block
+      ansible.builtin.command: ufw reload
+      changed_when: true
+      when: _exit_vpn_block_gone is changed

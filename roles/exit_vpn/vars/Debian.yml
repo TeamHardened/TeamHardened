@@ -1,0 +1,5 @@
+---
+# Debian and Ubuntu: what Mullvad's daemon links to (libdbus, libsystemd;
+# it needs neither D-Bus nor systemd to run), and what the run uses to
+# check and unpack the .deb (gpg, gpgv; ar from binutils, xz for its data).
+exit_vpn_packages: [libdbus-1-3, libsystemd0, gpg, gpgv, binutils, xz-utils, curl]

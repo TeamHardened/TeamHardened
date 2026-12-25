@@ -1,0 +1,73 @@
+# Managed by Ansible (exit_vpn role) — do not edit manually.
+{# §doc exit_vpn.daemon — Mullvad's daemon, inside the namespace, sandboxed #}
+# Mullvad's daemon, run inside the namespace "{{ exit_vpn_netns }}"
+# (NetworkNamespacePath): the tunnel, its routes and its lockdown firewall
+# exist there alone. It runs as root, as Mullvad's own unit does, but with
+# only the capabilities below, and a read-only view of the system.
+[Unit]
+Description=Mullvad VPN daemon for the exit node's clients (in {{ exit_vpn_netns }})
+Requires=exitvpn-netns.service
+After=exitvpn-netns.service
+
+[Service]
+NetworkNamespacePath=/run/netns/{{ exit_vpn_netns }}
+# Where it keeps its settings and device (a restart is the same device,
+# not another of the account's five slots), its caches, logs and control
+# socket. The static-file DNS module: it writes the tunnel's resolver into
+# /etc/resolv.conf itself, with no systemd-resolved or NetworkManager.
+Environment=MULLVAD_RESOURCE_DIR={{ exit_vpn_install_dir }}/resources
+Environment=MULLVAD_SETTINGS_DIR={{ exit_vpn_state_dir }}/settings
+Environment=MULLVAD_CACHE_DIR=/var/cache/exitvpn-mullvad
+Environment=MULLVAD_LOG_DIR=/run/exitvpn/log
+Environment=MULLVAD_RPC_SOCKET_PATH=/run/exitvpn/daemon.sock
+Environment=TALPID_DNS_MODULE=static-file
+ExecStart={{ exit_vpn_install_dir }}/bin/mullvad-daemon --disable-stdout-timestamps
+Restart=on-failure
+RestartSec=10
+
+# ---- sandbox -----------------------------------------------------------
+# The file /etc/resolv.conf it writes is the namespace's own copy, bound
+# over the host's in this service's view: it can never change the host's
+# resolver.
+BindPaths=/etc/netns/{{ exit_vpn_netns }}/resolv.conf:/etc/resolv.conf
+StateDirectory=exitvpn
+CacheDirectory=exitvpn-mullvad
+RuntimeDirectory=exitvpn
+RuntimeDirectoryMode=0700
+# A read-only system, no home directories, a /tmp of its own: a bug in the
+# daemon cannot plant files for other programs to run or read.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+# Not ProtectKernelTunables: the daemon sets the namespace's
+# net.ipv4.conf.*.src_valid_mark itself, which WireGuard's routing needs.
+# Its writes reach only this namespace's network settings.
+# Only the tunnel device, no other device node.
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# The capabilities it needs, and nothing else:
+#   CAP_NET_ADMIN  the tunnel device, its routes, its nftables firewall;
+#   CAP_NET_RAW    the ICMP echo it sends through the tunnel to check that
+#                  the tunnel works (the mullvad-egress sample found it
+#                  stays "connecting" without it).
+# Not CAP_SYS_ADMIN (mounts), CAP_SYS_MODULE, CAP_DAC_OVERRIDE: what it
+# writes is its own, under the directories above.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target
