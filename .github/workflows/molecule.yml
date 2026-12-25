@@ -286,7 +286,7 @@ jobs:
           restore-keys: ${{ runner.os }}-pip-
 
       # The test containers share the runner's kernel, so on GitHub's own
-      # runners (a throwaway Ubuntu machine each) three things are set up
+      # runners (a throwaway Ubuntu machine each) four things are set up
       # first. A runner of your own skips this step.
       # - Disk: GitHub's runners leave from 14 GB free (their documentation)
       #   to about 85 GB (seen in December 2026). 14 GB is too little for a
@@ -297,6 +297,12 @@ jobs:
       #   it (roles/projects/tasks/dockerd.yml). A real host loads it; in a
       #   container the role leaves it to the machine that owns the kernel,
       #   and GitHub's runners do not load it.
+      # - The pipe cap (fs.pipe-user-pages-soft): Rocky's crun 1.31 cannot
+      #   start a container for an account over it (crun issue 2537). The
+      #   base role raises it on RHEL-family hosts, but the projects
+      #   scenarios do not apply the base role's kernel settings, and the
+      #   containers' project accounts share the runner's UIDs (no user
+      #   namespace of their own), so they reach the cap together.
       # - AppArmor: Ubuntu confines some programs by their path, and a
       #   privileged container's programs are matched too. Its wg-quick
       #   profile, written for Ubuntu's layout, stops Rocky's wg-quick from
@@ -315,6 +321,7 @@ jobs:
             df -h /
           fi
           sudo modprobe br_netfilter
+          sudo sysctl -w fs.pipe-user-pages-soft=65536
           profiles=/sys/kernel/security/apparmor/profiles
           for p in wg-quick pasta passt; do
             if sudo grep -q "^$p (" "$profiles" 2>/dev/null; then
