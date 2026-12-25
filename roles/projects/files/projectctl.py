@@ -101,6 +101,9 @@ PRIVATE_ROOT = os.path.join(IMAGES_DIR, "projects")
 BUILD_ROOT = os.path.join(IMAGES_DIR, "builds")
 LOG_FILE = S["log_file"]
 ENGINE = S.get("engine", "podman")             # podman | docker
+# The OOM score (oom_score_adj) a rootless Podman container gets from the
+# account's systemd, which starts every unit at 200 (write_override).
+PODMAN_OOM_SCORE_ADJ = 200
 ENGINE_CLI = S.get("engine_cli", "/usr/bin/podman")
 ENGINE_SOCKET = S.get("engine_socket", "podman/podman.sock")  # under /run/user/<uid>
 
@@ -427,6 +430,8 @@ def save_state(name, st):
 def write_override(name, images, services, cfg):
     """Point every service at a verified image ID; add no-new-privileges.
 
+    On Podman, also the OOM score every rootless container starts with.
+
     The project's Compose file is never modified. This file is root-owned
     and readable by the project account only (root:ct-<project> 0640).
     """
@@ -448,6 +453,20 @@ def write_override(name, images, services, cfg):
             # Compose file already sets it: Compose merges security_opt lists
             # and rejects a duplicate entry (found in testing).
             entry["security_opt"] = ["no-new-privileges:true"]
+        # On Podman, the OOM score rootless containers start with anyway
+        # (PODMAN_OOM_SCORE_ADJ), written into the container. Compose sends
+        # Podman's Docker API an OOM score of 0 for every container. Podman
+        # raises it at start, but copies the 0 into each command run inside
+        # the container (podman exec, and so every health check), and
+        # crun 1.31 writes it there. Under the account's systemd, which runs
+        # at 200 and may not go below 100, the kernel refuses the write:
+        # every health check fails and the project never starts (Podman
+        # issue 30245, fixed in Podman 6.2.1; EL10.3 ships 6.1.4). Nothing
+        # changes for the containers themselves; a higher score in the
+        # Compose file is kept.
+        own_oom = cfg.get("services", {}).get(svc, {}).get("oom_score_adj")
+        if ENGINE == "podman" and not (isinstance(own_oom, int) and own_oom >= PODMAN_OOM_SCORE_ADJ):
+            entry["oom_score_adj"] = PODMAN_OOM_SCORE_ADJ
         # Configuration files from the host (configs): their directory,
         # read-only, at the path the project's own files mount theirs
         # (Compose merges volumes by target, so this one replaces it). A
