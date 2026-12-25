@@ -98,3 +98,7 @@ base_usbguard_packages: [usbguard, usbguard-tools]
 # Every run warns while it is enabled but off for this reason
 # (roles/base/tasks/mounts.yml).
 base_proc_hidepid_on_compose_hosts: false
+
+# Pipe buffer pages per account (fs.pipe-user-pages-soft,
+# templates/sysctl-hardening.conf.j2): the kernel's default.
+base_pipe_user_pages_soft: 16384

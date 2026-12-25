@@ -127,3 +127,7 @@ base_usbguard_packages: [usbguard]
 # distribution's rootless runtime, crun (Podman, and the rootless Docker
 # daemons: docker_rootless_runtime), starts containers under it.
 base_proc_hidepid_on_compose_hosts: true
+
+# Pipe buffer pages per account (fs.pipe-user-pages-soft,
+# templates/sysctl-hardening.conf.j2): the kernel's default.
+base_pipe_user_pages_soft: 16384

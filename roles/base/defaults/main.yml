@@ -93,6 +93,10 @@ sysctl_defaults:
   fs.protected_symlinks: 1
   fs.protected_fifos: 2
   fs.protected_regular: 2
+  # The pipe buffer pages one account may hold before its new pipes shrink
+  # to two pages: the kernel's 16384, raised on RHEL-family hosts
+  # (vars/RedHat.yml, templates/sysctl-hardening.conf.j2).
+  fs.pipe-user-pages-soft: "{{ base_pipe_user_pages_soft }}"
   kernel.unprivileged_bpf_disabled: 1
   net.core.bpf_jit_harden: 2
 

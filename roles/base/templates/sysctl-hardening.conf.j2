@@ -295,6 +295,20 @@ net.ipv4.conf.{{ i | replace('.', '/') }}.rp_filter = 2
 {{ line('fs.protected_fifos') }}
 {{ line('fs.protected_regular') }}
 
+# How many pages of pipe buffers one account may hold before its new pipes
+# get two pages (8 KiB) instead of sixteen. The cap keeps one account from
+# filling kernel memory with pipes. The kernel's default is 16384 pages
+# (64 MiB); RHEL-family hosts get 65536 (256 MiB), a modest loss to that
+# protection, because crun 1.31 with libseccomp 2.5 (EL10.3) builds each
+# container's seccomp filter in a pipe, and the default filter (about 9 KiB)
+# does not fit in a two-page one: a project account over the cap cannot
+# start its containers ("the seccomp filter does not fit in a pipe").
+# https://github.com/containers/crun/issues/2537 ; fixed in crun's main
+# branch (it uses a memfd), so this goes back to the kernel's default once
+# the distribution ships that fix. A host that runs no containers can keep
+# the kernel's value: sysctl: {fs.pipe-user-pages-soft: 16384}.
+{{ line('fs.pipe-user-pages-soft') }}
+
 {# §doc base.sysctl-bpf — BPF #}
 # =============================================================================
 # BPF: unprivileged access and JIT hardening

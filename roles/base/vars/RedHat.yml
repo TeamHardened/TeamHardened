@@ -104,3 +104,9 @@ base_crypto_policy_modules:
 # distribution's rootless runtime, crun (Podman, and the rootless Docker
 # daemons: docker_rootless_runtime), starts containers under it.
 base_proc_hidepid_on_compose_hosts: true
+
+# Pipe buffer pages per account (fs.pipe-user-pages-soft,
+# templates/sysctl-hardening.conf.j2): four times the kernel's default, so
+# EL10.3's crun 1.31 can pass a container's seccomp filter through a pipe
+# (crun issue 2537). Back to 16384 once EL10 ships crun with the fix.
+base_pipe_user_pages_soft: 65536

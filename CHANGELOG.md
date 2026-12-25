@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-12-25
 
+- **Fixed: on Rocky Linux and AlmaLinux 10.3, a project's containers could fail to start** with "the seccomp filter does not fit in a pipe". EL10.3's crun 1.31 builds a container's seccomp filter in a pipe, and once a project account holds more pipe buffers than the kernel's per-account cap (`fs.pipe-user-pages-soft`, 16384 pages), its new pipes are too small for the filter ([crun issue 2537 🡽](https://github.com/containers/crun/issues/2537)). The base role raises the cap to 65536 pages on RHEL-family hosts, until the distribution ships crun's fix. Debian, Ubuntu and openSUSE keep the kernel's value. **Run the playbook** on Rocky and AlmaLinux hosts (`--tags sysctl` is enough).
 - **Fixed: IPv6 clients of an exit node got no DNS answer from it.** A WireGuard or strongSwan exit node answers its clients' lookups on its tunnel addresses, but systemd-resolved ignored the IPv6 one (it was written in brackets, which systemd accepts only with a port after them), so only its IPv4 address answered, and a client that tried the IPv6 one first waited for a timeout. **Run the playbook** on exit nodes (`wireguard_exit_node` or `strongswan_exit_node`).
 
 ## 2026-12-24
