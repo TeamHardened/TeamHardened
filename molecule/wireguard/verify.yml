@@ -256,7 +256,7 @@
       rescue:
         - name: Record the refusal
           ansible.builtin.set_fact:
-            no_vpn_refused: "{{ ansible_failed_result.msg is search('needs tailscale_enabled or\\s+wireguard_enabled') }}"
+            no_vpn_refused: "{{ ansible_failed_result.msg is search('needs tailscale_enabled,\\s+wireguard_enabled') }}"
 
     - name: Close public SSH while the session arrives on a public address
       block:
