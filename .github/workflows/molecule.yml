@@ -285,13 +285,26 @@ jobs:
           key: ${{ runner.os }}-pip-${{ hashFiles('ci/requirements.txt') }}
           restore-keys: ${{ runner.os }}-pip-
 
-      # GitHub's own runners leave from 14 GB of disk free (their
-      # documentation) to about 85 GB (seen in December 2026). 14 GB is too
-      # little for a scenario's systemd containers and the images some of
-      # them run inside, so below 30 GB the preinstalled toolchains, which
-      # Molecule never uses, go: about 30 GB more. Deleting them takes a
-      # minute or two, spent only when needed. A runner of your own skips this.
-      - name: Make room on GitHub's runner
+      # The test containers share the runner's kernel, so on GitHub's own
+      # runners (a throwaway Ubuntu machine each) three things are set up
+      # first. A runner of your own skips this step.
+      # - Disk: GitHub's runners leave from 14 GB free (their documentation)
+      #   to about 85 GB (seen in December 2026). 14 GB is too little for a
+      #   scenario's systemd containers and the images some run inside, so
+      #   below 30 GB the preinstalled toolchains, which Molecule never uses,
+      #   go: about 30 GB more, in a minute or two spent only when needed.
+      # - br_netfilter: each rootless Docker daemon refuses to start without
+      #   it (roles/projects/tasks/dockerd.yml). A real host loads it; in a
+      #   container the role leaves it to the machine that owns the kernel,
+      #   and GitHub's runners do not load it.
+      # - AppArmor: Ubuntu confines some programs by their path, and a
+      #   privileged container's programs are matched too. Its wg-quick
+      #   profile, written for Ubuntu's layout, stops Rocky's wg-quick from
+      #   running /usr/sbin/ip; its pasta profile refuses pasta reads it can
+      #   do without. Unloading them changes nothing outside this machine:
+      #   Rocky hosts have no AppArmor, and on Ubuntu hosts the profile fits
+      #   the programs it confines.
+      - name: Prepare GitHub's runner for the test containers
         if: runner.environment == 'github-hosted'
         run: |
           free_gb="$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)"
@@ -301,6 +314,14 @@ jobs:
               /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
             df -h /
           fi
+          sudo modprobe br_netfilter
+          profiles=/sys/kernel/security/apparmor/profiles
+          for p in wg-quick pasta passt; do
+            if sudo grep -q "^$p (" "$profiles" 2>/dev/null; then
+              printf '%s' "$p" | sudo tee /sys/kernel/security/apparmor/.remove >/dev/null
+              echo "AppArmor profile $p unloaded"
+            fi
+          done
 
       # Checks Docker and that no container of this scenario exists yet,
       # installs the pinned tools into a virtualenv of the job's own, runs
