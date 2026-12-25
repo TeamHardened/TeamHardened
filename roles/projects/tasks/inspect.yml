@@ -26,7 +26,10 @@
          + (['-f'] | product(_files | map('regex_replace', '^', _dir ~ '/')) | flatten)
          + ['config', '--format', 'json'] }}
     chdir: "{{ _dir }}"
+  # The entry's values for the Compose file (env), as projectctl gives them.
+  environment: "{{ dict(_env.keys() | zip(_env.values() | map('string'))) }}"
   vars:
+    _env: "{{ item.env | default({}) }}"
     _dir: "{{ item.dir | default(projects_dir ~ '/' ~ item.name) }}"
     _files: >-
       {{ [item.compose_file | default('docker-compose.yml')] if (item.compose_file | default('docker-compose.yml')) is string
@@ -167,6 +170,7 @@
           'waf_upstreams': r.item.waf_upstreams | default([]),
           'services': ns.services,
           'configs': r.item.configs | default([]),
+          'env': dict((r.item.env | default({})).keys() | zip((r.item.env | default({})).values() | map('string'))),
           'config_mounts': r.item.configs | default([]) | map('dict2items')
                            | map('selectattr', 'key', 'in', ['service', 'mount']) | map('items2dict') | list,
           'connects_to': local,

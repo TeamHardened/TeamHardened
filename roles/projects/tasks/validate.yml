@@ -216,6 +216,52 @@
   loop_control:
     label: "{{ item.name }}"
 
+# §doc projects.env-check — Values for the Compose file
+# env: this host's values for the ${VARIABLES} in the project's Compose
+# file, given to Compose as its environment (inspect.yml, projectctl.py),
+# where they win over the project's own .env. Compose, the engine's client
+# and the dynamic linker also read their own settings from that
+# environment, so those names are refused: COMPOSE_PROFILES could start the
+# services this host keeps off (the WAF's own, under a profile nothing
+# activates), DOCKER_HOST or CONTAINER_HOST could point Compose at another
+# engine, LD_PRELOAD could load a library into it. So is a name that looks
+# like a password: the values are in /etc/projects/projects.json, which
+# every account here can read, and in each container's description. A
+# password is a secret (secrets:). YAML reads true and false as booleans,
+# which Compose would see as "True": a value is text or a number.
+- name: Validate each project's values for its Compose file
+  ansible.builtin.assert:
+    that:
+      - _env is mapping
+      - _names | reject('match', '^[A-Za-z_][A-Za-z0-9_]{0,63}$') | list | length == 0
+      - _names | select('search', _reserved) | list | length == 0
+      - _names | select('search', _secretish) | list | length == 0
+      - _values | select('boolean') | list | length == 0
+      - _values | reject('string') | reject('number') | list | length == 0
+      - _values | map('string') | select('search', '[\r\n\x00]') | list | length == 0
+    fail_msg: >-
+      projects entry '{{ item.name }}': env maps each variable the Compose
+      file reads to its value on this host, such as {I2PD_PORT: "24713", TZ:
+      Europe/Berlin}. A name is letters, digits and "_" (not first), at most
+      64; a value is text or a number on one line, and true or false are
+      quoted. Names Compose or the engine read for themselves (COMPOSE_*,
+      DOCKER_*, PODMAN_*, CONTAINER_HOST, LD_*, PATH, HOME, the proxy
+      variables, ...) would change what Compose does, and names of
+      passwords, tokens and keys belong in secrets, which no other account
+      can read. Got the names {{ _names | to_json }}.
+    quiet: true
+  vars:
+    _env: "{{ item.env | default({}) }}"
+    _names: "{{ _env.keys() | map('string') | list if _env is mapping else [] }}"
+    _values: "{{ _env.values() | list if _env is mapping else [] }}"
+    _reserved: >-
+      (?i)^(COMPOSE_|DOCKER_|BUILDKIT_|BUILDX_|PODMAN_|CONTAINERS_|BUILDAH_|LD_|XDG_|DBUS_|SSL_|GIT_|PYTHON)|^(CONTAINER_(HOST|CONNECTION|SSHKEY|PASSPHRASE)|STORAGE_(DRIVER|OPTS)|REGISTRY_AUTH_FILE|GODEBUG|PATH|HOME|USER|LOGNAME|LANG|SHELL|TMPDIR|PWD|IFS|ENV|BASH_ENV|HOSTNAME|(HTTPS?|FTP|NO|ALL)_PROXY)$
+    _secretish: >-
+      (?i)(PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|PRIVATE_?KEY|API_?KEY|ENCRYPTION_?KEY|(^|_)PASS$)
+  loop: "{{ host_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+
 # §doc projects.configs-check — Configuration files from the host, checked
 # configs: per service, a directory of files the host writes (configs.yml).
 # A file's path stays inside that directory (no "..", no absolute path, no

@@ -226,6 +226,12 @@
   hosts: all
   become: true
   tasks:
+    - name: Read when plain's project started
+      ansible.builtin.command:
+        argv: [systemctl, show, -P, ActiveEnterTimestampMonotonic, project-plain.service]
+      register: plain_since
+      changed_when: false
+
     - name: Read when web's container started
       ansible.builtin.command:
         argv: [molecule-as, ct-webtest, podman, inspect, -f, "{% raw %}{{.State.StartedAt}}{% endraw %}", webtest-web-1]
@@ -237,6 +243,7 @@
   vars:
     given_value: given-two
     webtest_page: webtest-two
+    plain_note: note-two
 
 - name: Side effect — check the changed secret, then note second's data
   hosts: all
@@ -246,6 +253,8 @@
       ansible.builtin.shell: |
         printf 'given-in: %s\n' "$(molecule-as ct-second podman exec second-probe-1 cat /run/secrets/given)"
         printf 'unit: %s\n' "$(systemctl is-active project-second.service)"
+        printf 'note: %s\n' "$(molecule-as ct-plain podman exec plain-web-1 printenv NOTE)"
+        printf 'plain-since: %s\n' "$(systemctl show -P ActiveEnterTimestampMonotonic project-plain.service)"
         printf 'page: %s\n' "$(curl -s -m 5 http://127.0.0.1:20001/)"
         printf 'web-started: %s\n' "$(molecule-as ct-webtest podman inspect -f '{% raw %}{{.State.StartedAt}}{% endraw %}' webtest-web-1)"
         printf 'webtest-since: %s\n' "$(systemctl show -P ActiveEnterTimestampMonotonic project-webtest.service)"
@@ -262,6 +271,9 @@
           # restarted (on_change: reload).
           - "'page: webtest-two' in changed_secret.stdout"
           - "('web-started: ' ~ web_started.stdout) in changed_secret.stdout"
+          # A changed Compose value (env) restarted plain, for it alone.
+          - "'note: note-two' in changed_secret.stdout_lines"
+          - "('plain-since: ' ~ plain_since.stdout) not in changed_secret.stdout_lines"
         fail_msg: "{{ changed_secret.stdout }}"
 
     - name: Keep the token's checksum, to find it after the removal
@@ -273,6 +285,7 @@
   ansible.builtin.import_playbook: converge.yml
   vars:
     given_value: given-two
+    plain_note: note-two
     remove_second: true
     probe_config: true
 
@@ -334,6 +347,7 @@
   ansible.builtin.import_playbook: converge.yml
   vars:
     given_value: given-two
+    plain_note: note-two
     probe_config: true
 
 - name: Side effect — check that it found its data
@@ -360,6 +374,7 @@
   ansible.builtin.import_playbook: converge.yml
   vars:
     given_value: given-two
+    plain_note: note-two
     remove_second: true
     purge_second: true
     probe_config: true

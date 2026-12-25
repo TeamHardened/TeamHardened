@@ -80,7 +80,7 @@ configs:
 - **A directory, never single files.** A file is replaced by renaming a checked copy over it, so a reader never sees half a file. A single-file bind mount (what Compose's own `configs:` and `secrets:` are, outside Swarm) keeps showing the old file after such a rename, until the container is recreated; a mounted directory shows the new one (§7).
 - **The check.** The check runs the service's own verified image as the project's account, with no network, a read-only root and no capabilities, against the new file mounted read-only (`projectctl check <project> <service> …`). Only a file that passes replaces the live one. This is today's `promtool`/`amtool` validation, made generic. A rule file with a typo fails the run and never reaches the running Prometheus.
 - **The reload.** `projectctl signal <project> <service> HUP` (the engine's `kill --signal HUP`, as the account), or a restart of the service through projectctl.
-- **Extends:** the override's secret mapping ([projectctl override](../../roles/projects/files/projectctl.py#L419 "§doc projects.override")), [generated secrets](../../roles/projects/tasks/accounts.yml#L97 "§doc projects.secrets") and [SELinux labels](../../roles/projects/tasks/selinux.yml#L2 "§doc projects.selinux").
+- **Extends:** the override's secret mapping ([projectctl override](../../roles/projects/files/projectctl.py#L426 "§doc projects.override")), [generated secrets](../../roles/projects/tasks/accounts.yml#L97 "§doc projects.secrets") and [SELinux labels](../../roles/projects/tasks/selinux.yml#L2 "§doc projects.selinux").
 
 **F2. Links between projects on loopback** (`connects_to`).
 

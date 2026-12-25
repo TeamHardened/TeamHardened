@@ -1,0 +1,21 @@
+---
+# One env setting the projects role refuses (validate.yml): its settings
+# checks must stop at the Compose values check. The entry stands in for
+# the converged second.
+- name: Check a refused value
+  block:
+    - name: Run the projects role's settings checks
+      ansible.builtin.include_role:
+        name: projects
+        tasks_from: validate.yml
+      vars:
+        projects:
+          - { name: second, repo: "file:///srv/second", env: "{{ case.env }}" }
+
+    - name: Note that it was accepted
+      ansible.builtin.set_fact:
+        _refused: "{{ _refused + [case.name ~ ': accepted'] }}"
+  rescue:
+    - name: Note which check refused it
+      ansible.builtin.set_fact:
+        _refused: "{{ _refused + [case.name ~ ': ' ~ ansible_failed_task.name] }}"

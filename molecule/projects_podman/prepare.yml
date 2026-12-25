@@ -202,6 +202,12 @@
                 image: docker.io/library/busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
                 command: ["sleep", "infinity"]
                 secrets: [token, given]
+                # Values for the Compose file: the entry's env wins over
+                # .env, whose other values still apply.
+                environment:
+                  GREETING: "${MOLECULE_GREETING:?}"
+                  FROM_DOTENV: "${MOLECULE_DOTENV:-unset}"
+                  NUMBER: "${MOLECULE_NUMBER:-unset}"
                 # The radio as the file asks for it anywhere: the host's
                 # entry lists that path, so its mount takes the place of
                 # this device (which this host does not have).
@@ -220,12 +226,20 @@
                 file: ./token.txt
               given:
                 file: ./given.txt
+        - dest: /srv/second/.env
+          content: |
+            MOLECULE_GREETING=from-dotenv
+            MOLECULE_DOTENV=dotenv-ok
         - dest: /srv/plain/docker-compose.yml
           content: |
             services:
               web:
                 image: docker.io/library/busybox:1.37
                 command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+                # side_effect.yml changes the entry's value: the project
+                # restarts for it alone.
+                environment:
+                  NOTE: "${MOLECULE_NOTE:?}"
                 ports:
                   - "127.0.0.1:20002:8080"
                 volumes:

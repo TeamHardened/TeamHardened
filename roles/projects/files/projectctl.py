@@ -327,7 +327,14 @@ def compose(name, *args, with_override=True, check=True, timeout=1800):
             if f.endswith(".json"):
                 argv += ["-f", os.path.join(WAF_SITES_DIR, f)]
     argv += list(args)
-    return as_account(p["account"], argv, cwd=project_dir(name), check=check, timeout=timeout)
+    # The entry's values for the Compose file (env, validate.yml): in
+    # Compose's environment, where they win over the project's own .env,
+    # but never over the account's own (HOME, DOCKER_HOST, ...), which
+    # validate.yml refuses as names anyway.
+    own = account_env(p["account"])[1]
+    values = {k: v for k, v in (p.get("env") or {}).items() if k not in own}
+    return as_account(p["account"], argv, cwd=project_dir(name), check=check, timeout=timeout,
+                      extra_env=values or None)
 
 
 # §doc projects.ignored-services — BunkerWeb's own services: ignored here

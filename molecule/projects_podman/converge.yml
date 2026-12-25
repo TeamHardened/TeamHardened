@@ -170,6 +170,11 @@
         # Mounted into probe, whose Compose file does not name it.
         - { name: added, var: molecule_second_added, services: [probe] }
       keep_data_on_removal: true
+      # Values for the Compose file: a text that wins over the project's
+      # .env, and a number, given as its text.
+      env:
+        MOLECULE_GREETING: hello-one
+        MOLECULE_NUMBER: 30000
       # Host devices: a radio for probe, found by its properties (no udev
       # runs in the test containers: verify.yml makes its node and link as
       # udev would), one for probe's user 1000, and a node passed as it
@@ -211,6 +216,9 @@
       repo: "file:///srv/plain"
       branch: main
       update_enabled: true
+      # side_effect.yml changes it (plain_note): plain restarts for it alone.
+      env:
+        MOLECULE_NOTE: "{{ plain_note | default('note-one') }}"
       waf:
         server_names: [plain.molecule.test]
         upstream_port: 20002

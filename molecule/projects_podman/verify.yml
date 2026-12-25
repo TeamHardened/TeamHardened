@@ -148,6 +148,27 @@
           - "'no-marker-webtest: absent' in secrets_run.stdout"
         fail_msg: "{{ secrets_run.stdout }}"
 
+    # ---- values for the Compose file (env) ------------------------------------
+    - name: Read the Compose values in second's and plain's containers
+      ansible.builtin.shell: |
+        printf 'greeting: %s\n' "$(molecule-as ct-second podman exec second-probe-1 printenv GREETING)"
+        printf 'from-dotenv: %s\n' "$(molecule-as ct-second podman exec second-probe-1 printenv FROM_DOTENV)"
+        printf 'number: %s\n' "$(molecule-as ct-second podman exec second-probe-1 printenv NUMBER)"
+        printf 'note: %s\n' "$(molecule-as ct-plain podman exec plain-web-1 printenv NOTE)"
+        printf 'in-config: %s\n' "$(python3 -c 'import json; print(json.dumps(json.load(open("/etc/projects/projects.json"))["projects"]["second"]["env"], sort_keys=True))')"
+      register: env_run
+      changed_when: false
+
+    - name: Assert the entry's values reach the containers, over the project's .env
+      ansible.builtin.assert:
+        that:
+          - "'greeting: hello-one' in env_run.stdout_lines"
+          - "'from-dotenv: dotenv-ok' in env_run.stdout_lines"
+          - "'number: 30000' in env_run.stdout_lines"
+          - "'note: note-one' in env_run.stdout_lines"
+          - "'in-config: {\"MOLECULE_GREETING\": \"hello-one\", \"MOLECULE_NUMBER\": \"30000\"}' in env_run.stdout_lines"
+        fail_msg: "{{ env_run.stdout }}"
+
     # ---- configuration files from the host (F1), links (F2) ------------------
     - name: Read webtest's configuration files and second's link
       ansible.builtin.shell: |
@@ -1245,3 +1266,38 @@
   ansible.builtin.import_playbook: devices.yml
   vars:
     engine: podman
+
+- name: Verify — Compose values the projects role refuses
+  hosts: all
+  become: true
+  tasks:
+    - name: Start the list of refusals
+      ansible.builtin.set_fact:
+        _refused: []
+
+    - name: Run the projects role's checks with each refused value
+      ansible.builtin.include_tasks: env-refused.yml
+      loop:
+        - { name: "not a mapping", env: [MOLECULE_GREETING] }
+        - { name: "a name Compose reads", env: { COMPOSE_PROFILES: not-on-this-host } }
+        - { name: "the engine's address", env: { DOCKER_HOST: "unix:///run/user/0/docker.sock" } }
+        - { name: "a library to load", env: { LD_PRELOAD: /tmp/x.so } }
+        - { name: "a password", env: { DB_PASSWORD: hunter2hunter2 } }
+        - { name: "an unquoted boolean", env: { ENABLED: true } }
+        - { name: "a newline", env: { NOTE: "one\ntwo" } }
+        - { name: "a name starting with a digit", env: { 1NOTE: one } }
+        # Names like those refused, but read by no tool, and a number.
+        - name: "ordinary names"
+          env: { CONTAINER_NAME: one, PASSPORT: two, PUBLIC_KEY: three, LANGUAGE: de, PORT: 30000 }
+      loop_control:
+        loop_var: case
+        label: "{{ case.name }}"
+
+    - name: Assert each value was refused by the Compose values check, and ordinary names accepted
+      ansible.builtin.assert:
+        that:
+          - _refused | length == 9
+          - >-
+            _refused | reject('search', ": Validate each project's values for its Compose file$") | list
+            == ['ordinary names: accepted']
+        fail_msg: "{{ _refused }}"

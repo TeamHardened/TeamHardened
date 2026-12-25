@@ -24,6 +24,7 @@
         'secrets': p.secrets,
         'secret_services': p.secret_services,
         'configs': p.config_mounts,
+        'env': p.env,
         'links': p.links_json,
         'host_services': p.host_services,
         'vpn_ports': p.vpn_ports | map('community.general.dict_kv', 'port')

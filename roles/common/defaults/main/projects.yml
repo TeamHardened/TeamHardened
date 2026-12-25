@@ -144,6 +144,11 @@ projects: []
 #                                      # ("Generated secrets"). A value of your own comes from
 #                                      # the vault: {name: smtp_password, var: vault_<project>_smtp_password},
 #                                      # the variable's NAME, never "{{ ... }}" ("Secrets from the vault").
+#   env:                               # this host's values for the Compose file's ${VARIABLES},
+#     TZ: Europe/Berlin                # in place of a .env file (they win over the project's
+#     SITE_URL: https://app.example.org   # own). Settings, not secrets: every account can read
+#                                      # them. Quote true, false and numbers with a leading zero.
+#                                      # See roles/projects/README.md ("Values for the Compose file").
 #   keep_data_on_removal: false        # true: removing this entry keeps the project's account
 #                                      # and its home (volumes, secrets), so adding it back finds
 #                                      # them; projects_purge_kept_data deletes them

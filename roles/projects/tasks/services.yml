@@ -153,8 +153,8 @@
   # runs `projectctl start`, which brings them back. A sample project whose
   # files changed (project_repos.yml) restarts to read them, one whose
   # secret from the deployment changed (accounts.yml) to be given it, and
-  # one whose links or configuration mounts changed (accounts.yml) to get
-  # its new network and mounts.
+  # one whose links, configuration mounts or values for its Compose file
+  # changed (accounts.yml) to get its new network, mounts and values.
 
 # `state: started` also accepts a unit that is "activating" — a start still
 # in progress, or a failed start waiting for its automatic retry
