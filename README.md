@@ -688,7 +688,7 @@ With `monitoring_enabled: true`, the [monitoring_exporter](roles/monitoring_expo
 
 ### VPN and private access
 
-The [wireguard](roles/wireguard/README.md) and [tailscale](roles/tailscale/README.md) roles build an encrypted mesh between hosts so internal services never face the internet; the [cloudflared](roles/cloudflared/README.md) role exposes container services through an outbound-only Cloudflare Tunnel with no inbound firewall ports opened at all; and the [knockd](roles/knockd/README.md) role hides the SSH port from scanners behind a secret knock sequence. The [strongswan](roles/strongswan/README.md) role runs an IKEv2 VPN that admins' phones and laptops join with the client their system already has, and the [tor](roles/tor/README.md) role publishes SSH as an onion service only admins with a key can find. WireGuard and strongSwan hosts can also be exit nodes, carrying a device's whole internet traffic.
+The [wireguard](roles/wireguard/README.md) and [tailscale](roles/tailscale/README.md) roles build an encrypted mesh between hosts so internal services never face the internet; the [cloudflared](roles/cloudflared/README.md) role exposes container services through an outbound-only Cloudflare Tunnel with no inbound firewall ports opened at all; and the [knockd](roles/knockd/README.md) role hides the SSH port from scanners behind a secret knock sequence. The [strongswan](roles/strongswan/README.md) role runs an IKEv2 VPN that admins' phones and laptops join with the client their system already has, and the [tor](roles/tor/README.md) role publishes SSH as an onion service only admins with a key can find. WireGuard and strongSwan hosts can also be exit nodes, carrying a device's whole internet traffic. The [exit_vpn](roles/exit_vpn/README.md) role sends an exit node's clients on through Mullvad, so the sites they visit never see the host's address, and drops their traffic whenever the tunnel is down.
 
 [Choosing a remote-access role](docs/remote-access.md) has a decision tree for picking between them.
 
@@ -700,6 +700,7 @@ The [wireguard](roles/wireguard/README.md) and [tailscale](roles/tailscale/READM
 ☐ [IKEv2 VPN for phones and laptops, one certificate per device](roles/strongswan/README.md#only-the-listed-devices)<br>
 ☐ [Only a strongSwan with every listed security fix runs](roles/strongswan/README.md#only-a-patched-server-runs)<br>
 ☐ [Exit nodes that forward to the internet only](roles/wireguard/README.md#an-exit-node)<br>
+☐ [An exit node's clients out through Mullvad, dropped when the tunnel is down](roles/exit_vpn/README.md#forwarding-through-lockdown)<br>
 ☐ [SSH as a Tor onion service, found only with a key](roles/tor/README.md#found-only-by-the-admins-with-a-key)
 
 <details id="moving-ssh-to-a-non-standard-port-optional-post-provisioning">

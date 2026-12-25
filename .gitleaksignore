@@ -40,3 +40,9 @@ fcfa1b883eb7196e37a79e9c539540d129120852:roles/monitoring_server/README.md:curl-
 1e1a6a32d6ff73935f5568f541f628e2ba4f232b:molecule/monitoring_samples/verify.yml:curl-auth-user:74
 # example command; the password is read from a file
 47671614c499b3b00d82677f1e459886e22f648f:roles/monitoring_server/README.md:curl-auth-user:178
+
+# Mullvad's code-signing key: the primary fingerprint of a public OpenPGP key,
+# as Mullvad publishes it (roles/exit_vpn/vars/main.yml), not a secret
+ff13acfb021ef2428cdc9ed3cd57e99e66342222:roles/exit_vpn/vars/main.yml:generic-api-key:40
+# The same line in the branch's draft before it was rebased
+9966141ac76b9fe106ffe1389234a2f835f2c4de:roles/exit_vpn/vars/main.yml:generic-api-key:40
