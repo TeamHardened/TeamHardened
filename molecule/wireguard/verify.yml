@@ -153,7 +153,9 @@
         that: "exit_reach.stdout_lines == ['internet: open', 'metadata: refused', 'private: refused']"
         fail_msg: "{{ exit_reach.stdout_lines }}"
 
-    - name: Ask the exit node's tunnel address for a name
+    # Both tunnel addresses: systemd-resolved ignores a listener it cannot
+    # parse with only a log line, so each one is asked.
+    - name: Ask the exit node's tunnel addresses for a name
       ansible.builtin.command:
         argv:
           - python3
@@ -161,17 +163,21 @@
           - |
             import socket
             q = b'\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03com\x00\x00\x01\x00\x01'
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.settimeout(5)
-            s.sendto(q, ('10.100.0.1', 53))
-            r = s.recv(512)
-            print('answered' if r[:2] == b'\x12\x34' else 'garbled')
+            for family, address in ((socket.AF_INET, '10.100.0.1'), (socket.AF_INET6, 'fd7a:57a1:3c9e:100::1')):
+                s = socket.socket(family, socket.SOCK_DGRAM)
+                s.settimeout(5)
+                try:
+                    s.sendto(q, (address, 53))
+                    r = s.recv(512)
+                    print(address, 'answered' if r[:2] == b'\x12\x34' else 'garbled')
+                except OSError as e:
+                    print(address, 'no answer:', e)
       register: exit_dns
       changed_when: false
 
     - name: Assert the exit node answers DNS in the tunnel
       ansible.builtin.assert:
-        that: exit_dns.stdout == 'answered'
+        that: "exit_dns.stdout_lines == ['10.100.0.1 answered', 'fd7a:57a1:3c9e:100::1 answered']"
         fail_msg: "{{ exit_dns.stdout }} {{ exit_dns.stderr }}"
 
     - name: Ping the exit node's IPv6 tunnel address
@@ -281,6 +287,7 @@
         that:
           - no_vpn_refused | bool
           - public_refused | bool
+        fail_msg: "Refused without a VPN: {{ no_vpn_refused }}; refused from a public address: {{ public_refused }}"
 
     - name: Listen on port 22 (all addresses), for sshd
       ansible.builtin.shell: >-

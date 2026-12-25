@@ -57,7 +57,7 @@
       # host's own do.
       [Resolve]
       DNSStubListenerExtra={{ strongswan_server_ip }}
-      DNSStubListenerExtra=[{{ strongswan_server_ip6 }}]
+      DNSStubListenerExtra={{ strongswan_server_ip6 }}
   register: _strongswan_exit_dns_on
   when: strongswan_exit_dns | length > 0
 

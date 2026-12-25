@@ -58,7 +58,7 @@
       # ask it for names, and the lookups go on as the host's own do.
       [Resolve]
       {% for a in wireguard_exit_dns %}
-      DNSStubListenerExtra={{ ('[' ~ a ~ ']') if ':' in a else a }}
+      DNSStubListenerExtra={{ a }}
       {% endfor %}
   register: _wireguard_exit_dns_on
   when: wireguard_exit_dns | length > 0

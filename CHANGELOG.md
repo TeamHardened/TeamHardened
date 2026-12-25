@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-25
+
+- **Fixed: IPv6 clients of an exit node got no DNS answer from it.** A WireGuard or strongSwan exit node answers its clients' lookups on its tunnel addresses, but systemd-resolved ignored the IPv6 one (it was written in brackets, which systemd accepts only with a port after them), so only its IPv4 address answered, and a client that tried the IPv6 one first waited for a timeout. **Run the playbook** on exit nodes (`wireguard_exit_node` or `strongswan_exit_node`).
+
 ## 2026-12-24
 
 - **New: a project's values for its Compose file, in its entry.** `env: {I2PD_PORT: "24713", TZ: Europe/Berlin}` on a `projects` entry gives the Compose file's `${VARIABLES}` their values on this host, as a `.env` file would, so a sample needs no fork and no file placed on the server by hand for them. They win over the project's own `.env`, and a changed value restarts the project. They are not secrets (every account can read them), so names that look like passwords are refused, and so are the names Compose and the engine read for themselves (`COMPOSE_*`, `DOCKER_*`, `LD_*`, …). See [Values for the Compose file](roles/projects/README.md#values-for-the-compose-file).
