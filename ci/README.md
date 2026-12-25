@@ -571,12 +571,25 @@ You do not need to run everything manually before every commit. The same jobs ru
 | Every Monday 05:30 UTC, and changes to CI files, `ci/image-digests.lock` or `ci/check-image-digests.sh` | Image digest watch (fails if a pinned image tag was republished) | The forge's (GitHub; GitLab and Bitbucket in their scheduled pipeline) |
 | Every Monday 06:00 UTC, and pushes changing `requirements.yml` or `roles/bunkerweb/` | Trivy CVE scan of the deployed images, Galaxy collection version audit | The forge's |
 | Pushes changing `packer/` or the four bootstrap roles, and by hand | Packer golden image builds: on a push, a platform only where its token secret is set (without it the job skips its steps) | The forge's |
+| Every two hours, pull requests on Monday mornings (UTC) | Renovate: a pull request for each new release of a pin, once it is a week old ([Renovate](#renovate)) | Codefloe's hosted bot |
 
 **On Forgejo and Gitea**, the lint, scan and Packer jobs run on `ubuntu-latest` unless the repository variable `CI_RUNNER` names another runner label (Repository settings → Actions → Variables). They install amd64 builds of Packer, gitleaks and Trivy, and on some forges `ubuntu-latest` can also start an arm64 machine. Codefloe's can: there, set `CI_RUNNER` to `ubuntu-resolute`, its amd64-only Ubuntu 26.04. A job that lands on another architecture stops at its first install step and says so. The Python tools go into a virtualenv ([`ci/ci-venv.sh`](ci-venv.sh)), because a runner's image may have Python without pip.
 
 Every third-party action in `.github/workflows/` is pinned to a full commit SHA (with the release in a trailing comment), which a hijacked upstream tag cannot repoint (as happened in the March 2026 Trivy compromise, [GHSA-69fq-xp46-6x23 🡽](https://github.com/advisories/GHSA-69fq-xp46-6x23)), and every container image in the CI files uses an exact version tag rather than `latest` . The Forgejo and Gitea copies pin the same way, using full `https://github.com/...` action URLs so the runner can't resolve them against a different action host. Renovate ([`renovate.json5`](../renovate.json5)) proposes the action bumps in all three, as reviewable pull requests a week after each release, and keeps the Forgejo and Gitea copies on their majors; Bitbucket's and GitLab's images are bumped by hand. Because a tag can be republished, the [image digest watch](#9-image-digest-watch-check-image-digestssh) also checks that each image tag still points to its approved digest, and for images whose publisher signs them with cosign (currently Trivy) that the content carries the publisher's signature.
 
 Findings from the weekly CVE scan appear in **GitHub → Security → Code scanning alerts** — no action needed unless a CRITICAL or HIGH CVE is found in a container image used by the playbook.
+
+### Renovate
+
+[Renovate 🡽](https://docs.renovatebot.com/) opens a pull request for each new release of something this repository pins: the actions, the Python tools, the images the roles deploy, the tools' versions ([`renovate.json5`](../renovate.json5), whose header lists what each pull request still needs from you). Each sample's repository gets the same for its images, from the settings the samples share ([`renovate-samples.json5`](renovate-samples.json5)): each sample's `renovate.json5` only extends that file.
+
+On Codefloe it is [Codefloe's hosted bot 🡽](https://docs.codefloe.com/usage/renovate/), the `renovate-bot` account, which runs every two hours. Nothing to run or pay for, but its [defaults 🡽](https://codefloe.com/codefloe/renovate-config) would merge minor, patch and digest updates into the default branch by themselves, without waiting for the tests, and take a release after 3 days. The `SAFETY` settings in both files override every one of these: a pull request only, a release at least 7 days old, opened on Monday mornings. The default branches are protected too, so that a missed override still cannot merge anything. To set up a repository of your own the same way:
+
+1. Protect its default branch (Settings → Branches → Add a protection rule): pushes and merges allowed for its maintainers only, which leaves the bot out.
+2. Create the label `dependencies` (Issues → Labels). Renovate puts it on its pull requests, but does not create it on Forgejo.
+3. Give `renovate-bot` write access: in the organization, a team with Write permission on the repositories (Teams → New team), with `renovate-bot` as its member.
+
+Its first run opens the **Dependency Dashboard** issue: what waits for its age or its day, what a rule disables, with a box to open any of them now. Elsewhere, the same files work with Renovate's hosted app on GitHub and GitLab, or Renovate run on a schedule; Renovate's pull requests must open where the repository lives, never on a mirror, whose next sync would delete them.
 
 ---
 

@@ -28,9 +28,9 @@ Everything this repository pins by version waits for someone to raise the pin:
 - the images the roles run: the WAF (BunkerWeb, which brings its own nginx and OpenSSL) and the monitoring server (Prometheus, Alertmanager, Grafana), in `roles/*/vars/main.yml`, with their digests in `ci/image-digests.lock`;
 - the standalone tools' fallback pins and the Wazuh agent, in `roles/common/defaults/main/updates.yml`;
 - Docker Compose for Podman hosts, in `roles/projects/vars/main.yml`;
-- the samples' images, in `samples/*/docker-compose.yml`.
+- the samples' images, in the Compose files of each sample's own repository (`samples/<name>`).
 
-[Renovate 🡽](https://docs.renovatebot.com/) reads all of these ([`renovate.json5`](../renovate.json5)) and opens a pull request for each new release, as it does for the CI's own actions and Python tools. The file's header lists what a pull request still needs from you: the image digests, the checksums, the Wazuh manager first. Two scheduled CI jobs complement it:
+[Renovate 🡽](https://docs.renovatebot.com/) reads all of these ([`renovate.json5`](../renovate.json5), and for the samples [`ci/renovate-samples.json5`](../ci/renovate-samples.json5)) and opens a pull request for each new release once it is a week old, on Monday mornings, as it does for the CI's own actions and Python tools. Nothing merges without you ([ci/README.md](../ci/README.md#renovate)). The file's header lists what a pull request still needs from you: the image digests, the checksums, the Wazuh manager first. Two scheduled CI jobs complement it:
 
 - **the image digest watch** fails when a pinned tag is republished with different content;
 - **the Trivy scan** lists the critical and high vulnerabilities in the pinned images.

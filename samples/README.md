@@ -46,7 +46,7 @@ Two ties remain between a sample and the playbook:
 
 ### Changing a sample
 
-1. In the sample's repository: commit the change, add an entry to its `CHANGELOG.md`, tag the commit with an annotated tag (`git tag -a v1.2.0 -m v1.2.0`) and push both.
+1. In the sample's repository: commit the change, add an entry to its `CHANGELOG.md`, tag the commit with an annotated tag (`git tag -a v1.2.0 -m v1.2.0`) and push both. A newer image arrives there as a Renovate pull request ([`ci/renovate-samples.json5`](../ci/renovate-samples.json5)): merging it is such a change.
 2. Here, move the pin to that tag, set the same tag in `samples_pinned`, and commit both:
 
    ```bash

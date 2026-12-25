@@ -1,0 +1,71 @@
+// =============================================================================
+// ci/renovate-samples.json5 — the Renovate settings every sample shares
+//
+// Each sample (samples/<name>, a repository of its own) has a renovate.json5
+// that only extends this file:
+//   extends: ["local>TeamHardened/TeamHardened//ci/renovate-samples.json5"]
+// so a change here reaches every sample at the bot's next run, without a
+// commit in each. Renovate reads it from this repository's default branch.
+//
+// WHAT IT WATCHES: the images in a sample's Compose files, pinned
+// "tag@sha256:digest" (Renovate updates both together) or by tag alone.
+// A tag that names no version ("latest") is left as it is.
+//
+// WHAT A PULL REQUEST STILL NEEDS FROM YOU: the sample's own checks, a
+// CHANGELOG entry and a new tag in the sample; then TeamHardened moves its
+// pin to that tag (samples/README.md).
+//
+// WHERE IT RUNS, AND WHY THE SAFETY SETTINGS: ../renovate.json5 explains
+// both (Codefloe's hosted bot, and its defaults overridden here). Keep the
+// SAFETY settings of the two files in step.
+// =============================================================================
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  enabledManagers: ["docker-compose"],
+  // A release must be 7 days old, as every third-party release in
+  // TeamHardened (renovate.json5 says why).
+  minimumReleaseAge: "7 days",
+  internalChecksFilter: "strict",
+  // All the files that name one image change in one pull request.
+  separateMinorPatch: false,
+  prHourlyLimit: 4,
+  labels: ["dependencies"],
+  // SAFETY: nothing merges without the maintainer.
+  automerge: false,
+  platformAutomerge: false,
+  ignoreTests: false,
+  lockFileMaintenance: { enabled: false },
+  // Pull requests on Monday mornings (UTC), as for TeamHardened itself.
+  schedule: ["* 0-6 * * 1"],
+  timezone: "UTC",
+  dependencyDashboard: { enabled: true },
+  configMigration: false,
+  semanticCommits: "disabled",
+  packageRules: [
+    {
+      // MariaDB stays on its 11.8 long-term series (supported until 2028).
+      matchDepNames: ["mariadb"],
+      allowedVersions: "/^11\\.8\\./",
+    },
+    {
+      // The Wazuh server's three images are released together.
+      matchDepNames: ["wazuh/wazuh-manager", "wazuh/wazuh-indexer", "wazuh/wazuh-dashboard"],
+      groupName: "Wazuh",
+      prBodyNotes: ["Upgrade the Wazuh manager before its agents: https://codefloe.com/TeamHardened/TeamHardened/src/branch/master/roles/wazuh_agent/README.md#upgrading"],
+    },
+    {
+      matchDepNames: ["/^prom//", "grafana/grafana"],
+      groupName: "Monitoring",
+    },
+    {
+      // SAFETY, last so that they win over every rule before them,
+      // Codefloe's included.
+      matchPackageNames: ["*"],
+      automerge: false,
+    },
+    {
+      matchDatasources: ["docker"],
+      minimumReleaseAgeBehaviour: "timestamp-required",
+    },
+  ],
+}

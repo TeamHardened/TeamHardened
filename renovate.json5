@@ -36,12 +36,46 @@
 // the GitLab and Bitbucket images.
 //
 // WHAT IT LEAVES TO THE HOSTS: their packages update on the hosts.
+//
+// WHERE IT RUNS: Codefloe's hosted bot (the renovate-bot account, with write
+// access to this repository and to the samples through a team;
+// https://docs.codefloe.com/usage/renovate/), every two hours; the schedule
+// below lets it open pull requests on Monday mornings only. Its defaults
+// (https://codefloe.com/codefloe/renovate-config) merge minor, patch and
+// digest updates straight into the branch without waiting for the tests,
+// refresh lock files the same way, and take a release after 3 days, an
+// image without a release date at once. The SAFETY settings below override
+// every one of them, and the default branch is protected so that only the
+// maintainer pushes and merges, should an override ever be missed
+// (ci/README.md, "Renovate"). The samples, repositories of their own, share
+// ci/renovate-samples.json5 : keep its SAFETY settings in step with these.
 // =============================================================================
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
   // Only these managers: the others would read files nothing should
   // update automatically (GitLab's and Bitbucket's images, bumped by hand).
-  enabledManagers: ["custom.regex", "docker-compose", "github-actions", "pip_requirements"],
+  // The samples' Compose files are in their own repositories now
+  // (ci/renovate-samples.json5).
+  enabledManagers: ["custom.regex", "github-actions", "pip_requirements"],
+  // SAFETY: nothing merges without the maintainer (Codefloe's defaults
+  // would merge into the branch directly, without waiting for the tests).
+  automerge: false,
+  platformAutomerge: false,
+  ignoreTests: false,
+  lockFileMaintenance: { enabled: false },
+  // Pull requests on Monday mornings (UTC), reviewed in the week
+  // (docs/security-updates.md, "Weekly"). A vendor's security release may
+  // be taken sooner by hand.
+  schedule: ["* 0-6 * * 1"],
+  timezone: "UTC",
+  // The issue that lists what waits (minimum age, schedule) and what is
+  // disabled, with a box to open any of them now.
+  dependencyDashboard: { enabled: true },
+  // A migration pull request would rewrite this file without its comments;
+  // a deprecated option shows on the Dependency Dashboard instead.
+  configMigration: false,
+  // This repository's commit style ("area: what changed"), not "chore(deps):".
+  semanticCommits: "disabled",
   // A release must be 7 days old, as every third-party release in this
   // project: a malicious or broken one is usually found and pulled within
   // days (the Trivy releases of March 2026 were). A vendor's security
@@ -56,10 +90,6 @@
   pip_requirements: {
     // The control node's and CI's toolchain only.
     managerFilePatterns: ["/^ci/requirements(-[a-z]+)?\\.txt$/"],
-  },
-  "docker-compose": {
-    // The samples, pinned "tag@sha256:digest": both are updated together.
-    managerFilePatterns: ["/^samples/.+/docker-compose\\.ya?ml$/"],
   },
   customManagers: [
     {
@@ -182,6 +212,20 @@
     {
       matchDepNames: ["/^prom//", "grafana/grafana"],
       groupName: "Monitoring server",
+    },
+    {
+      // SAFETY, last so that they win over every rule before them,
+      // Codefloe's included: its rules merge minor, patch, pin and digest
+      // updates by themselves, and let an image without a release date
+      // skip the minimum age. Every image here is on Docker Hub, which
+      // dates its releases; one that is not waits on the Dependency
+      // Dashboard instead of arriving at once.
+      matchPackageNames: ["*"],
+      automerge: false,
+    },
+    {
+      matchDatasources: ["docker"],
+      minimumReleaseAgeBehaviour: "timestamp-required",
     },
   ],
 }
