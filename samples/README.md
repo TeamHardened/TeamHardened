@@ -34,6 +34,9 @@ Only some samples are here as submodules: WordPress, as a popular example of a w
 
 - [Node-RED 🡽](https://codefloe.com/TeamHardened/node-red): a network monitor that pings LAN segments and each WAN, polls and receives SNMPv3, and stores LoRaWAN readings in the TimescaleDB sample, with the editor locked down.
 - [ChirpStack 🡽](https://codefloe.com/TeamHardened/chirpstack): a fork of chirpstack-docker, a LoRaWAN network server whose broker needs a login per client, with no default web login and no database superuser.
+- [i2pd 🡽](https://codefloe.com/TeamHardened/i2pd): an I2P router that relays for the network (or, hidden, only uses it), publishes chosen projects as I2P sites and gives linked projects a proxy to I2P sites only, with its console behind a password on loopback. Its transit port is given in the project's entry ([values for the Compose file](../roles/projects/README.md#values-for-the-compose-file)).
+
+Reticulum has no sample: its license is not an open-source one, and its author regards machine-written guides derived from its documentation as a breach of it. [Its manual 🡽](https://reticulum.network/manual/) explains running a node.
 
 Each directory here is a git submodule: a repository of its own under [TeamHardened on Codefloe 🡽](https://codefloe.com/TeamHardened), with its own license, CHANGELOG and released versions, so it also serves as a hardened starting point on any Compose host, with or without this playbook. [`samples_pinned`](../roles/common/vars/main.yml#L704 "§doc samples.pinned") names the release each submodule is pinned to, the one this playbook was tested with; `git submodule status` shows the same. [`samples_repo_base`](../roles/common/defaults/main/projects.yml#L97 "§doc projects.samples-base") is where the repositories are, for the first run's prompt and the monitoring server: point it at a mirror or your fork's group.
 
