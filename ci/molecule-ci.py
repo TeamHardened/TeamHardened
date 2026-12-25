@@ -51,10 +51,10 @@ claimed by a CI job whose process is gone are its leftovers, and are removed.
 
 `diagnose` (ci/molecule-run.sh, after a failed test) prints what Molecule's
 own output leaves out: Ansible reports only that a service failed to start,
-not why. For each of the scenario's containers still running: its failed
-units with their status and journal, each project account's failed user
-units (rootless Podman and Docker run there) with that account's journal,
-and the journal's last lines. Then the runner's user-namespace settings and,
+not why. For each of the scenario's containers still running: the units
+that failed (still failed, or restarted since) with their status and
+journal, each project account's user units that failed (rootless Podman and
+Docker run there) likewise, and the journal's last lines. Then the runner's user-namespace settings and,
 on GitHub's own runners only, the AppArmor refusals its kernel logged (the
 containers share that kernel): a runner of your own may be someone's
 workstation, and a public repository's logs are public.
@@ -540,8 +540,41 @@ def first_words(listing):
 def journal_tail(container, *match, lines=150):
     out = run_text(["docker", "exec", container, "journalctl", "-b", "--no-pager",
                     "-o", "short-monotonic", "-n", str(lines * 4), *match])
-    kept = [line for line in out.splitlines() if not ANSIBLE_LINE.search(line)]
+    kept, in_ansible = [], False
+    for line in out.splitlines():
+        if ANSIBLE_LINE.search(line):
+            in_ansible = True  # and its continuation lines, indented
+        elif not (in_ansible and line.startswith(" ")):
+            in_ansible = False
+            kept.append(line)
     return "\n".join(kept[-lines:])
+
+
+# systemd's "<unit>: Failed with result ..." (SD_MESSAGE_UNIT_FAILURE_RESULT
+# in sd-messages.h), logged by the system manager with UNIT= and by each
+# account's user manager with USER_UNIT=: every unit that failed during the
+# run, a unit restarted since (and so no longer "failed") included.
+FAILURE_RESULT = "MESSAGE_ID=d9b373ed55a64feb8242e02dbe79a49c"
+
+
+def failed_during_run(container):
+    """The system units and the (UID, user unit) pairs that failed at any
+    time since the container started, in order of first failure."""
+    out = run_text(["docker", "exec", container, "journalctl", "-b", "--no-pager",
+                    "-o", "json", FAILURE_RESULT])
+    system, user = [], []
+    for line in out.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if entry.get("USER_UNIT") and entry.get("_UID"):
+            pair = (entry["_UID"], entry["USER_UNIT"])
+            if pair not in user:
+                user.append(pair)
+        elif entry.get("UNIT") and entry["UNIT"] not in system:
+            system.append(entry["UNIT"])
+    return system, user
 
 
 def diagnose_container(c):
@@ -551,30 +584,46 @@ def diagnose_container(c):
             pre += ["-u", str(user), "-e", f"XDG_RUNTIME_DIR=/run/user/{user}"]
         return run_text(pre + [c, *argv])
 
-    failed = first_words(sh("systemctl", "--failed", "--plain", "--no-legend", "--no-pager"))
-    with LogGroup(f"{c}: failed units ({len(failed)})"):
-        print(sh("systemctl", "--failed", "--no-legend", "--no-pager"))
-        for u in failed:
+    failed_now = first_words(sh("systemctl", "--failed", "--plain", "--no-legend", "--no-pager"))
+    failed_system, failed_user = failed_during_run(c)
+    system = failed_now + [u for u in failed_system if u not in failed_now]
+    with LogGroup(f"{c}: units that failed ({len(failed_now)} still failed, "
+                  f"{len(system) - len(failed_now)} restarted since)"):
+        for u in system:
             print(sh("systemctl", "status", "--no-pager", "-l", "-n", "0", u))
             print(journal_tail(c, "-u", u, lines=100))
             print()
 
+    # Each account's user units (rootless Podman and Docker run there): the
+    # ones failed now, which only its own user manager can list, and the
+    # ones that failed during the run.
     managers = sh("systemctl", "list-units", "user@*.service", "--state=running",
                   "--plain", "--no-legend", "--no-pager")
+    by_uid = {}
     for uid in re.findall(r"^user@(\d+)\.service", managers, re.M):
-        if uid == "0":
-            continue
-        out = sh("systemctl", "--user", "--failed", "--plain", "--no-legend", "--no-pager",
-                 user=uid)
-        units = first_words(out)
+        if uid != "0":
+            listing = sh("systemctl", "--user", "--failed", "--plain", "--no-legend",
+                         "--no-pager", user=uid)
+            by_uid[uid] = first_words(listing)
+    for uid, unit in failed_user:
+        if uid != "0":
+            units = by_uid.setdefault(uid, [])
+            if unit not in units:
+                units.append(unit)
+    for uid, units in by_uid.items():
         if not units:
             continue
         name = sh("id", "-nu", uid).strip() or uid
-        with LogGroup(f"{c}: {name}'s failed user units ({len(units)})"):
+        with LogGroup(f"{c}: {name}'s user units that failed ({len(units)})"):
             print(sh("systemctl", "--user", "status", "--no-pager", "-l", "-n", "0", *units,
                      user=uid))
-            print(f"--- the journal of {name} (UID {uid}), its last lines")
-            print(journal_tail(c, f"_UID={uid}", lines=150))
+            for u in units:
+                # What the unit's processes wrote, and what the account's
+                # user manager said about it.
+                print(f"--- {u} (UID {uid}), its journal")
+                print(journal_tail(c, f"_UID={uid}", f"_SYSTEMD_USER_UNIT={u}", "+",
+                                   f"_UID={uid}", f"USER_UNIT={u}", lines=100))
+                print()
 
     with LogGroup(f"{c}: the journal's last lines"):
         print(journal_tail(c, *OWN_TRANSPORTS, lines=150))
