@@ -16,7 +16,7 @@ runs"), and by hand:
 reads) and, on stderr, why each was chosen.
 
 WHY ONLY THE CHANGED SCENARIOS:
-  All 25 scenarios take about ten hours of runner time and pull about 25 GB
+  All 26 scenarios take about ten hours of runner time and pull about 25 GB
   of images and packages. A change to one role needs only the scenarios
   that run that role. "changed" maps each changed file to them:
 

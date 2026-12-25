@@ -1,0 +1,215 @@
+---
+# =============================================================================
+# molecule/exit_vpn/verify.yml — the exit VPN without its daemon
+#
+#   1. The host: Mullvad's package checked and unpacked, the routing and
+#      namespace units up, the daemon's unit in place but never started,
+#      the policy rules, the table's routes, the NAT rules, the namespace's
+#      forward policy, the firewall block read before the exit node's.
+#   2. The client (a namespace on wg0): its traffic goes into the namespace
+#      and stops there, as with Mullvad down; its DNS is sent towards
+#      Mullvad's resolver; the host's own traffic keeps the main table.
+#      With the namespace stopped, the client's traffic meets the
+#      unreachable route: never the host's uplink.
+#   3. The settings refused (refuse.yml).
+#   4. Turning it off (exit_vpn {}): nothing of it left.
+# =============================================================================
+
+- name: Verify — the exit node
+  hosts: exit_servers
+  become: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Read the exit node's state
+      ansible.builtin.shell: |
+        set -u
+        echo "units: $(systemctl is-active exitvpn-routing exitvpn-netns | tr '\n' ' ')"
+        echo "daemon: $(systemctl is-active exitvpn-mullvad) $(systemctl show exitvpn-mullvad -p NetworkNamespacePath --value)"
+        echo "cli: $(/opt/mullvad/2026.6/bin/mullvad --version 2>&1 | head -1)"
+        echo "download: $(ls /var/cache/exitvpn 2>/dev/null | wc -l)"
+        echo "account: $(stat -c '%a %U' /etc/exitvpn/mullvad-account)"
+        echo "rule4: $(ip rule show pref 1000)"
+        echo "rule6: $(ip -6 rule show pref 1000)"
+        ip route show table exitvpn | sed 's/^/table: /'
+        echo "veth: $(ip -o -4 addr show exitvpn0 | awk '{print $4}') $(ip -n exitvpn -o -4 addr show exitvpn1 | awk '{print $4}') rp_filter=$(sysctl -n net.ipv4.conf.exitvpn0.rp_filter)"
+        echo "nsforward: $(ip netns exec exitvpn iptables -w -S FORWARD | tr '\n' '|')"
+        echo "masquerade: $(iptables -w -t nat -S POSTROUTING | grep -c -- '-s 10.203.0.0/30 ! -o exitvpn0 -j MASQUERADE')"
+        echo "dnat: $(iptables -w -t nat -S PREROUTING | grep -c -- '-i wg0 -p .* --dport 53 -j DNAT --to-destination 10.64.0.1')"
+        echo "jump: $(iptables -w -S ufw-before-forward | sed -n 2p)"
+        echo "into-ns: $(iptables -w -S ufw-exit-vpn | grep -c -- '-i wg0 -o exitvpn0 .* -j ACCEPT')"
+        ours=$(grep -n -m1 'exit_vpn role' /etc/ufw/before.rules | cut -d: -f1)
+        theirs=$(grep -n -m1 'firewall role: an exit node' /etc/ufw/before.rules | cut -d: -f1)
+        echo "order: $([ "$ours" -gt "$theirs" ] && echo after || echo before)"
+        echo "networkd: $(grep -c '^ManageForeign.*=no' /etc/systemd/networkd.conf.d/exitvpn.conf)"
+      args:
+        executable: /bin/bash
+      register: _state
+      changed_when: false
+
+    - name: Check the exit node's state
+      ansible.builtin.assert:
+        that:
+          - "'units: active active' in _state.stdout"
+          - "'daemon: inactive /run/netns/exitvpn' in _state.stdout"
+          - "_state.stdout is search('cli: .*2026\\.6')"
+          - "'download: 0' in _state.stdout"
+          - "'account: 600 root' in _state.stdout"
+          - "_state.stdout is search('rule4: 1000:\\s+from all iif wg0 lookup exitvpn')"
+          - "_state.stdout is search('rule6: 1000:\\s+from all iif wg0 lookup exitvpn')"
+          - "'table: default via 10.203.0.2 dev exitvpn0 metric 100' in _state.stdout"
+          - "'table: unreachable default metric 4000' in _state.stdout"
+          - "'veth: 10.203.0.1/30 10.203.0.2/30 rp_filter=2' in _state.stdout"
+          - "'nsforward: -P FORWARD DROP|-A FORWARD -i exitvpn1 -o wg0-mullvad -j ACCEPT|' in _state.stdout"
+          - "'masquerade: 1' in _state.stdout"
+          - "'dnat: 2' in _state.stdout"
+          - "'jump: -A ufw-before-forward -j ufw-exit-vpn' in _state.stdout"
+          # The clients' DNS (UDP, TCP) to Mullvad's resolver, and the rest.
+          - "'into-ns: 3' in _state.stdout"
+          - "'order: after' in _state.stdout"
+          - "'networkd: 2' in _state.stdout"
+        fail_msg: "{{ _state.stdout }}"
+
+    # Without Mullvad's daemon, the namespace has no tunnel: the client's
+    # traffic must reach the namespace (its counters rise) and go no
+    # further (its forward policy drops it). Before the namespace had a
+    # policy of its own, this traffic went back out through the host to
+    # port 443, which the host lets the namespace reach.
+    - name: Send the client's traffic, with the namespace up and no tunnel
+      ansible.builtin.shell: |
+        set -u
+        client() { ip netns exec {{ client_netns }} "$@"; }
+        rx() { ip netns exec exitvpn cat /sys/class/net/exitvpn1/statistics/rx_packets; }
+        drops() { ip netns exec exitvpn iptables -w -L FORWARD -n -v -x | awk 'NR == 1 {print $5}'; }
+        dnat() { iptables -w -t nat -L PREROUTING -n -v -x | awk '/DNAT/ && /wg0/ && /udp/ {print $1}'; }
+        echo "gateway: $(client ping -c 1 -W 3 {{ client_gateway }} >/dev/null 2>&1 && echo answers || echo silent)"
+        rx0=$(rx) d0=$(drops) n0=$(dnat)
+        if client curl -s -m 6 -o /dev/null https://1.1.1.1/; then echo "https: reached"; else echo "https: blocked"; fi
+        if client curl -s -m 6 -o /dev/null http://1.1.1.1/; then echo "http: reached"; else echo "http: blocked"; fi
+        client bash -c 'echo query > /dev/udp/9.9.9.9/53' || true
+        sleep 1
+        echo "into-ns: $(( $(rx) > rx0 ))"
+        echo "dropped: $(( $(drops) > d0 ))"
+        echo "dns-dnat: $(( $(dnat) > n0 ))"
+        echo "client-route: $(ip -o route get 1.1.1.1 from {{ client_ip }} iif wg0 2>&1)"
+        echo "host-route: $(ip -o route get 1.1.1.1 2>&1)"
+      args:
+        executable: /bin/bash
+      register: _up
+      changed_when: false
+
+    - name: Check that the client's traffic stopped in the namespace
+      ansible.builtin.assert:
+        that:
+          - "'gateway: answers' in _up.stdout"
+          - "'https: blocked' in _up.stdout"
+          - "'http: blocked' in _up.stdout"
+          - "'into-ns: 1' in _up.stdout"
+          - "'dropped: 1' in _up.stdout"
+          - "'dns-dnat: 1' in _up.stdout"
+          - "_up.stdout is search('client-route: 1\\.1\\.1\\.1 from 10\\.100\\.0\\.2 via 10\\.203\\.0\\.2 dev exitvpn0 table exitvpn')"
+          - "_up.stdout is search('host-route: 1\\.1\\.1\\.1 via ')"
+          - "_up.stdout is not search('host-route: .*exitvpn')"
+        fail_msg: "{{ _up.stdout }}"
+
+    # The namespace gone (its unit stopped, or not yet started at boot):
+    # the table's unreachable route is all that is left for the client.
+    - name: Send the client's traffic with the namespace stopped
+      ansible.builtin.shell: |
+        set -u
+        systemctl stop exitvpn-netns
+        echo "netns: $(ip netns list | grep -cw exitvpn)"
+        echo "client-route: $(ip -o route get 1.1.1.1 from {{ client_ip }} iif wg0 2>&1)"
+        if ip netns exec {{ client_netns }} curl -s -m 6 -o /dev/null https://1.1.1.1/; then echo "https: reached"; else echo "https: blocked"; fi
+        systemctl start exitvpn-netns
+        echo "again: $(ip -o route get 1.1.1.1 from {{ client_ip }} iif wg0 2>&1)"
+      args:
+        executable: /bin/bash
+      register: _down
+      changed_when: false
+
+    - name: Check that the client met the unreachable route
+      ansible.builtin.assert:
+        that:
+          - "'netns: 0' in _down.stdout"
+          # The unreachable route, as the kernel reports it for a packet
+          # that arrived from elsewhere (EHOSTUNREACH).
+          - "_down.stdout is search('client-route: RTNETLINK answers: No route to host')"
+          - "'https: blocked' in _down.stdout"
+          - "_down.stdout is search('again: .*dev exitvpn0 table exitvpn')"
+        fail_msg: "{{ _down.stdout }}"
+
+- name: Verify — the settings refused
+  hosts: xv-debian13
+  become: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Run the role's checks on each setting
+      ansible.builtin.include_tasks: refuse.yml
+      loop:
+        - { label: valid, settings: { provider: mullvad, clients_from: [wireguard], location: se got } }
+        - { label: nym, settings: { provider: nym, clients_from: [wireguard] } }
+        - { label: unknown key, settings: { clients_from: [wireguard], multi_hop: true } }
+        - { label: no clients, settings: { provider: mullvad } }
+        - { label: no exit node, settings: { clients_from: [wireguard] }, exit: false }
+        - { label: strongswan not an exit node, settings: { clients_from: [strongswan] } }
+        - { label: option in location, settings: { clients_from: [wireguard], location: se --help } }
+        - { label: no account, settings: { clients_from: [wireguard] }, account: "" }
+        - { label: short account, settings: { clients_from: [wireguard] }, account: "1234" }
+      loop_control:
+        loop_var: case
+        label: "{{ case.label }}"
+
+    - name: Check that every bad setting was refused, and the valid one not
+      ansible.builtin.assert:
+        that:
+          - >-
+            _refused | default([]) == ['nym', 'unknown key', 'no clients', 'no exit node',
+            'strongswan not an exit node', 'option in location', 'no account', 'short account']
+        fail_msg: "Refused: {{ _refused | default([]) }}"
+
+- name: Verify — turning it off
+  hosts: exit_servers
+  become: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Run the role with exit_vpn empty
+      ansible.builtin.include_role:
+        name: exit_vpn
+      vars:
+        exit_vpn: {}
+
+    - name: Read what is left of the exit VPN
+      ansible.builtin.shell: |
+        set -u
+        echo "units: $(systemctl list-unit-files 'exitvpn-*' --no-legend | wc -l)"
+        echo "netns: $(ip netns list | grep -cw exitvpn)"
+        echo "link: $(ip link show exitvpn0 2>/dev/null | wc -l)"
+        echo "rules: $(( $(ip rule show | grep -cE 'lookup (exitvpn|203)') + $(ip -6 rule show | grep -cE 'lookup (exitvpn|203)') ))"
+        echo "table: $(( $(ip route show table 203 2>/dev/null | wc -l) + $(ip -6 route show table 203 2>/dev/null | wc -l) ))"
+        echo "nat: $(iptables -w -t nat -S | grep -cE '10\.203\.0\.0/30|10\.64\.0\.1')"
+        echo "ufw: $(cat /etc/ufw/before.rules /etc/ufw/before6.rules | grep -c 'exit_vpn role')"
+        echo "chain: $(( $(iptables -w -S ufw-exit-vpn 2>/dev/null | wc -l) + $(ip6tables -w -S ufw-exit-vpn 2>/dev/null | wc -l) ))"
+        echo "files: $(ls -d /opt/mullvad /etc/exitvpn /etc/netns/exitvpn /var/lib/exitvpn /var/cache/exitvpn \
+          /etc/iproute2/rt_tables.d/exitvpn.conf /etc/systemd/networkd.conf.d/exitvpn.conf \
+          /usr/local/sbin/exitvpn-mullvad /usr/local/sbin/exitvpn-check 2>/dev/null | wc -l)"
+      args:
+        executable: /bin/bash
+      register: _gone
+      changed_when: false
+
+    - name: Check that nothing of the exit VPN is left
+      ansible.builtin.assert:
+        that:
+          - "'units: 0' in _gone.stdout"
+          - "'netns: 0' in _gone.stdout"
+          - "'link: 0' in _gone.stdout"
+          - "'rules: 0' in _gone.stdout"
+          - "'table: 0' in _gone.stdout"
+          - "'nat: 0' in _gone.stdout"
+          - "'ufw: 0' in _gone.stdout"
+          - "'chain: 0' in _gone.stdout"
+          - "'files: 0' in _gone.stdout"
+        fail_msg: "{{ _gone.stdout }}"

@@ -1,0 +1,17 @@
+---
+# One setting (verify.yml): the role's checks must fail on it, or pass on
+# the one case marked valid.
+- name: Check the settings ({{ case.label }})
+  block:
+    - name: Run the role's checks ({{ case.label }})
+      ansible.builtin.include_role:
+        name: exit_vpn
+        tasks_from: validate.yml
+      vars:
+        exit_vpn: "{{ case.settings }}"
+        wireguard_exit_node: "{{ case.exit | default(true) }}"
+        vault_mullvad_account: "{{ case.account | default('0' * 16) }}"
+  rescue:
+    - name: Note the refusal ({{ case.label }})
+      ansible.builtin.set_fact:
+        _refused: "{{ (_refused | default([])) + [case.label] }}"

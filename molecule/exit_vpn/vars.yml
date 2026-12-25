@@ -1,0 +1,37 @@
+---
+# Test-only: the settings converge.yml and verify.yml give the firewall and
+# exit_vpn roles (play vars_files), kept in one place.
+ssh_port: 22
+server_hostname: "{{ inventory_hostname }}.molecule.test"
+alert_email_from: alerts@molecule.test
+alert_email: ops@molecule.test
+container_platform: docker_root
+port_knocking_enabled: false
+tailscale_enabled: false
+cloudflared_enabled: false
+webhook_enabled: false
+ids_enabled: false
+syslog_remote_host: ""
+# The package download goes out through egress filtering, as on a real
+# host.
+firewall_egress_enabled: true
+# No dns role here, so the container keeps its own resolver: let DNS
+# reach it (a provider would limit DNS egress to the provider's servers).
+dns_provider: dhcp
+# A WireGuard exit node, as far as the firewall and exit_vpn roles see it:
+# the wireguard role does not run. prepare.yml's client namespace is
+# joined to the host by a veth pair whose host end is named wg0.
+wireguard_enabled: true
+wireguard_exit_node: true
+exit_vpn:
+  provider: mullvad
+  clients_from: [wireguard]
+# Never started: the package is checked and unpacked, the daemon never runs.
+exit_vpn_test_no_mullvad: true
+# Sixteen digits, as the role's check asks: no account has it, and nothing
+# logs in with it.
+vault_mullvad_account: "{{ '0' * 16 }}"
+# The client namespace and its address (prepare.yml), and the host's end.
+client_netns: xvclient
+client_ip: 10.100.0.2
+client_gateway: 10.100.0.1

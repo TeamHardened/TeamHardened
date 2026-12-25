@@ -1,0 +1,67 @@
+---
+# =============================================================================
+# molecule/exit_vpn/prepare.yml — package caches, ufw's modules, test tools,
+# and a client network namespace standing in for a WireGuard client
+# =============================================================================
+
+- name: Prepare — the exit nodes
+  hosts: exit_servers
+  become: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Update apt cache (Debian/Ubuntu)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Refresh dnf metadata (RHEL family)
+      ansible.builtin.dnf:
+        update_cache: true
+      when: ansible_facts.os_family == 'RedHat'
+
+    # See molecule/firewall/prepare.yml: on WSL2, load ip6table_filter on the
+    # host once before testing.
+    - name: Load iptables/ip6tables filter modules (required by ufw)
+      community.general.modprobe:
+        name: "{{ item }}"
+      loop:
+        - iptable_filter
+        - ip6table_filter
+      failed_when: false
+
+    - name: Install ip, ping and curl (the client's tests)
+      ansible.builtin.package:
+        name: "{{ ['iproute2', 'iputils-ping', 'curl'] if ansible_facts.os_family == 'Debian'
+                  else ['iproute', 'iputils', 'curl'] }}"
+        state: present
+
+    # Where converge's forwarding task writes: Rocky Linux 10 ships without
+    # it, and in a playbook run the base role's sysctl task makes it first.
+    - name: Create the sysctl drop-in directory
+      ansible.builtin.file:
+        path: /etc/sysctl.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # A WireGuard client's packets arrive on wg0 from its tunnel address:
+    # here they arrive on wg0 from a namespace of their own, which the
+    # exit_vpn role cannot tell apart (it routes and filters by interface).
+    - name: Create the client's namespace, joined to the host as wg0
+      ansible.builtin.shell: |
+        set -eu
+        if ip netns list | grep -qw {{ client_netns }}; then echo present; exit 0; fi
+        ip netns add {{ client_netns }}
+        ip link add wg0 type veth peer name eth0 netns {{ client_netns }}
+        ip address add {{ client_gateway }}/24 dev wg0
+        ip link set wg0 up
+        ip -n {{ client_netns }} link set lo up
+        ip -n {{ client_netns }} address add {{ client_ip }}/24 dev eth0
+        ip -n {{ client_netns }} link set eth0 up
+        ip -n {{ client_netns }} route add default via {{ client_gateway }}
+        echo created
+      register: _client_ns
+      changed_when: _client_ns.stdout == 'created'

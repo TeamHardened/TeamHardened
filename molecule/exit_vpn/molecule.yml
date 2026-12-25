@@ -1,0 +1,138 @@
+---
+# =============================================================================
+# molecule/exit_vpn/molecule.yml — the exit_vpn role, without a Mullvad account
+#
+# Debian 13, Ubuntu 26.04 and Rocky Linux 10 converge the firewall role with
+# egress filtering, as WireGuard exit nodes, and the exit_vpn role with its
+# test switch (exit_vpn_test_no_mullvad): Mullvad's package is downloaded,
+# its hash and signature checked and unpacked, the namespace, routes and
+# firewall set up, but the daemon is never started and never logs in. A
+# client network namespace on each host, joined to it by a veth pair named
+# wg0, stands in for a WireGuard client: its traffic must go into the
+# namespace and no further (fail closed), as it would with Mullvad down.
+#
+# The daemon's own part (connecting, lockdown, multihop, DAITA) needs a
+# Mullvad account and one of its five device slots: tested in the lab
+# (roles/exit_vpn/README.md).
+#
+# Needs the internet: Mullvad's package comes from GitHub.
+#
+# Run from the project root:
+#   molecule test -s exit_vpn
+# =============================================================================
+
+dependency:
+  name: galaxy
+  options:
+    requirements-file: requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  - name: xv-debian13
+    groups: [exit_servers]
+    docker_networks:
+      - name: molecule-exit-vpn
+    networks:
+      - name: molecule-exit-vpn
+    image: "geerlingguy/docker-debian13-ansible:latest"
+    pre_build_image: true
+    # Its anonymous volumes (/var/lib/docker and the like) are deleted with
+    # it: Molecule keeps them by default, a few GB left behind per run.
+    keep_volumes: false
+    privileged: true
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
+
+  - name: xv-ubuntu2604
+    groups: [exit_servers]
+    docker_networks:
+      - name: molecule-exit-vpn
+    networks:
+      - name: molecule-exit-vpn
+    image: "geerlingguy/docker-ubuntu2604-ansible:latest"
+    pre_build_image: true
+    # Its anonymous volumes (/var/lib/docker and the like) are deleted with
+    # it: Molecule keeps them by default, a few GB left behind per run.
+    keep_volumes: false
+    privileged: true
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /lib/systemd/systemd'
+
+  - name: xv-rockylinux10
+    groups: [exit_servers]
+    docker_networks:
+      - name: molecule-exit-vpn
+    networks:
+      - name: molecule-exit-vpn
+    image: "geerlingguy/docker-rockylinux10-ansible:latest"
+    pre_build_image: true
+    keep_volumes: false
+    privileged: true
+    # Private cgroup namespace: systemd gets its own cgroup v2 root, isolated
+    # from the host. The image declares VOLUME /sys/fs/cgroup, which hides
+    # Docker's per-container cgroup mount behind an empty volume, so unmount
+    # that first, then hand PID 1 to systemd. (The older recipe — cgroupns host
+    # plus a /sys/fs/cgroup bind mount — breaks on Docker Desktop's
+    # containerized engine and would expose the host's cgroup tree.)
+    cgroupns_mode: private
+    # Mask systemd's binfmt_misc handling: a privileged container shares the
+    # host kernel's binfmt_misc table, and systemd-binfmt would clear every entry
+    # in it, including WSL2's Windows interop on the workstation running molecule.
+    command: >-
+      /bin/sh -c 'umount /sys/fs/cgroup
+      && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount
+      && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
+      && exec /usr/lib/systemd/systemd'
+
+provisioner:
+  name: ansible
+  inventory:
+    # Connect as root inside the test containers. ansible.cfg names no remote_user, so
+    # Ansible would connect as the local user name (each admin's own account
+    # on real servers), which the geerlingguy/docker-*-ansible images do not
+    # have; the community.docker connection plugin honours it (`docker exec -u`).
+    group_vars:
+      all:
+        ansible_user: root
+        ansible_python_interpreter: /usr/bin/python3
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+    # Molecule runs ansible-playbook with its own generated config, not the
+    # project's ansible.cfg, so fact injection is switched off here too: a
+    # top-level fact variable (ansible_os_family) left anywhere fails the
+    # scenario instead of breaking in ansible-core 2.24.
+    ANSIBLE_INJECT_FACT_VARS: "False"
+
+verifier:
+  name: ansible

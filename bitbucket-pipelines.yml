@@ -482,6 +482,13 @@ pipelines:
       #       10's packages are refused for missing security fixes. Needs XFRM
       #       interfaces in the kernel running the containers (WSL2's has none) and
       #       the internet.
+      #     - The exit_vpn scenario sets up the exit VPN on Debian 13, Ubuntu 26.04
+      #       and Rocky 10 exit nodes without a Mullvad account (its daemon never
+      #       starts): Mullvad's package is checked against its hash and signature
+      #       and unpacked, a client namespace's traffic goes into the exit VPN's
+      #       namespace and no further, with that namespace stopped it meets an
+      #       unreachable route, and turning it off leaves nothing. Needs the
+      #       internet (Mullvad's package).
       #     - The backup scenario runs real Restic backups of a Podman and a Docker
       #       host's volumes to a local repository: a restore compared with the
       #       original, the retention policy, the failure and stale-backup alerts, and
@@ -547,6 +554,7 @@ pipelines:
           - step: {<<: *molecule-own, name: "Molecule: tailscale", script: [ci/molecule-run.sh tailscale]}
           - step: {<<: *molecule-own, name: "Molecule: tor", script: [ci/molecule-run.sh tor]}
           - step: {<<: *molecule-own, name: "Molecule: strongswan", script: [ci/molecule-run.sh strongswan]}
+          - step: {<<: *molecule-own, name: "Molecule: exit_vpn", script: [ci/molecule-run.sh exit_vpn]}
           - step: {<<: *molecule-own, name: "Molecule: backup", script: [ci/molecule-run.sh backup]}
           - step: {<<: *molecule-own, name: "Molecule: updates", script: [ci/molecule-run.sh updates]}
 

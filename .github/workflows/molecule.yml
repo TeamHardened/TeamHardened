@@ -6,11 +6,11 @@
 #   webhook, monitoring_exporter, monitoring_server, projects_podman,
 #   projects_docker, honeypot, monitoring_samples, first_site, bunkerweb_k8s,
 #   security_scanning, knockd, wazuh_agent, wireguard, tailscale, tor,
-#   strongswan, backup, updates) against Debian 13,
+#   strongswan, exit_vpn, backup, updates) against Debian 13,
 # Ubuntu 26.04 and Rocky Linux 10, in Docker containers running systemd.
 #
 # WHERE IT RUNS (ci/README.md, "Where Molecule runs", sets it up):
-#   All 25 scenarios take about ten hours of runner time and pull about
+#   All 26 scenarios take about ten hours of runner time and pull about
 #   25 GB, more than a hosted plan's monthly allowance in one run, and most
 #   hosted runners cannot start the privileged containers they need. So:
 #   - push to main/master: the scenarios the push's changes need
@@ -117,6 +117,13 @@
 #       10's packages are refused for missing security fixes. Needs XFRM
 #       interfaces in the kernel running the containers (WSL2's has none) and
 #       the internet.
+#     - The exit_vpn scenario sets up the exit VPN on Debian 13, Ubuntu 26.04
+#       and Rocky 10 exit nodes without a Mullvad account (its daemon never
+#       starts): Mullvad's package is checked against its hash and signature
+#       and unpacked, a client namespace's traffic goes into the exit VPN's
+#       namespace and no further, with that namespace stopped it meets an
+#       unreachable route, and turning it off leaves nothing. Needs the
+#       internet (Mullvad's package).
 #     - The backup scenario runs real Restic backups of a Podman and a Docker
 #       host's volumes to a local repository: a restore compared with the
 #       original, the retention policy, the failure and stale-backup alerts, and
@@ -159,7 +166,7 @@ on:
         description: >-
           own = your runner (repository variable MOLECULE_RUNNER), no CI
           minutes used. hosted = the forge's runners. WARNING, hosted: about
-          30 CI minutes and 1 GB of downloads per scenario (all 25: about
+          30 CI minutes and 1 GB of downloads per scenario (all 26: about
           10 hours and 25 GB, likely more than a month's allowance), and
           many hosted runners cannot run them at all (privileged containers).
         type: choice
