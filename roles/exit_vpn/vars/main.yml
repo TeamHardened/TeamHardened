@@ -31,6 +31,9 @@ _exit_vpn_veth_base: "{{ exit_vpn_veth_subnet.split('/')[0].split('.') }}"
 exit_vpn_veth_host_ip: "{{ _exit_vpn_veth_base[:3] | join('.') }}.{{ _exit_vpn_veth_base[3] | int + 1 }}"
 exit_vpn_veth_ns_ip: "{{ _exit_vpn_veth_base[:3] | join('.') }}.{{ _exit_vpn_veth_base[3] | int + 2 }}"
 
+# The interface of Mullvad's tunnel in the namespace (with DAITA too).
+exit_vpn_mullvad_tunnel: wg0-mullvad
+
 # Mullvad's resolver, reachable only through its tunnel.
 exit_vpn_mullvad_dns: 10.64.0.1
 

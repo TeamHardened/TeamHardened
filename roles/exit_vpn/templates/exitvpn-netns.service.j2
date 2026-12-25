@@ -45,6 +45,18 @@ ExecStart=/usr/sbin/ip route replace default via {{ exit_vpn_veth_ns_ip }} dev {
 ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} sysctl -q -w net.ipv6.conf.all.disable_ipv6=1
 # The clients' traffic arrives on {{ exit_vpn_veth_ns }} and leaves through Mullvad's
 # tunnel: the namespace forwards it (its own setting, not the host's).
+{# §doc exit_vpn.netns-forward — The namespace forwards only into the tunnel #}
+# The namespace forwards only into Mullvad's tunnel ({{ exit_vpn_mullvad_tunnel }}) and the
+# answers back, set before forwarding is turned on. Mullvad's own firewall
+# (below) does the same while its daemon runs, but it lives in this
+# namespace, which every start of this unit makes anew: until the daemon
+# has started and put its rules back (and for good, should it fail to
+# start), this policy alone keeps the clients' traffic from going back
+# out through the host to the ports the namespace may reach (Mullvad's
+# relays, HTTPS).
+ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} iptables -w -P FORWARD DROP
+ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} iptables -w -A FORWARD -i {{ exit_vpn_veth_ns }} -o {{ exit_vpn_mullvad_tunnel }} -j ACCEPT
+ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} iptables -w -A FORWARD -i {{ exit_vpn_mullvad_tunnel }} -o {{ exit_vpn_veth_ns }} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} sysctl -q -w net.ipv4.ip_forward=1
 # The host already hides each client behind {{ exit_vpn_veth_host_ip }} (the tunnels' own
 # masquerade rules); here that address is hidden behind the tunnel's, so
@@ -53,7 +65,7 @@ ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} iptables -w -t nat -A POS
 {# §doc exit_vpn.f5 — Forwarding through Mullvad's lockdown #}
 # Mullvad's daemon keeps its own nftables firewall in this namespace. While
 # connected, its forward chain accepts whatever leaves through the tunnel
-# (oif wg0-mullvad), so the clients' traffic needs no rule of ours; while
+# (oif {{ exit_vpn_mullvad_tunnel }}), as the namespace's policy above does; while
 # disconnected or stopped (lockdown), it drops everything forwarded, and
 # the clients get no answer: they never leave outside the tunnel. Tested
 # in the lab with lockdown, multihop and DAITA (2026-12-25).

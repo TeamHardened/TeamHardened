@@ -40,9 +40,7 @@
 
 - name: Install Mullvad's daemon from its signed package
   ansible.builtin.include_tasks: install.yml
-  when:
-    - exit_vpn | length > 0
-    - not (exit_vpn_test_no_mullvad | bool)
+  when: exit_vpn | length > 0
 
 # The firewall first: the daemon reaches Mullvad's API through it as soon
 # as it starts.

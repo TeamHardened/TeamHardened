@@ -33,10 +33,10 @@ Mullvad's **lockdown mode** blocks everything in the namespace that does not go 
 | Threat | Mitigation in the code |
 |---|---|
 | The sites the clients visit, and the host's provider, linking their traffic to this host | [the clients' traffic routed into the namespace](templates/exitvpn-routing.service.j2#L2 "§doc exit_vpn.routing"), out through Mullvad |
-| The clients' traffic leaving directly when the tunnel is down | [an unreachable route under the namespace's](templates/exitvpn-routing.service.j2#L2 "§doc exit_vpn.routing"), [lockdown always on](templates/exitvpn-mullvad.j2#L6 "§doc exit_vpn.configure"), [the firewall refusing anything but the namespace](tasks/firewall.yml#L2 "§doc exit_vpn.firewall") |
+| The clients' traffic leaving directly when the tunnel is down | [an unreachable route under the namespace's](templates/exitvpn-routing.service.j2#L2 "§doc exit_vpn.routing"), [lockdown always on](templates/exitvpn-mullvad.j2#L6 "§doc exit_vpn.configure"), [the namespace forwarding only into the tunnel](templates/exitvpn-netns.service.j2#L48 "§doc exit_vpn.netns-forward"), [the firewall refusing anything but the namespace](tasks/firewall.yml#L2 "§doc exit_vpn.firewall") |
 | The clients' DNS lookups leaving outside the tunnel | [sent on to Mullvad's resolver](templates/exitvpn-routing.service.j2#L39 "§doc exit_vpn.dns") |
 | The VPN taking over the host's own traffic (updates, alerts) | [the daemon in a namespace of its own](templates/exitvpn-netns.service.j2#L2 "§doc exit_vpn.netns"); [checked every 10 minutes](templates/exitvpn-check.j2#L6 "§doc exit_vpn.check") |
-| A tampered package | [its hash pinned](tasks/install.yml#L2 "§doc exit_vpn.install"), [its signature checked](tasks/install.yml#L69 "§doc exit_vpn.signature") against [a pinned key](vars/main.yml#L37 "§doc exit_vpn.fingerprint") |
+| A tampered package | [its hash pinned](tasks/install.yml#L2 "§doc exit_vpn.install"), [its signature checked](tasks/install.yml#L69 "§doc exit_vpn.signature") against [a pinned key](vars/main.yml#L40 "§doc exit_vpn.fingerprint") |
 | A bug in the daemon turned into a foothold | [two capabilities, a read-only system, the tunnel device alone](templates/exitvpn-mullvad.service.j2#L2 "§doc exit_vpn.daemon") |
 | The namespace used to reach anything but Mullvad | [only the WireGuard port and the API's HTTPS](tasks/firewall.yml#L2 "§doc exit_vpn.firewall") |
 | The account number leaked | [root-only, never logged, given on standard input](tasks/configure.yml#L87 "§doc exit_vpn.account") |
@@ -60,9 +60,9 @@ Mullvad's **lockdown mode** blocks everything in the namespace that does not go 
 
 > **While connected, Mullvad's own firewall in the namespace lets the clients' traffic into the tunnel; while not, it drops it.**
 >
-> The daemon's firewall is built for a desktop, whose own traffic it guards, but its forward chain accepts whatever leaves through the tunnel's interface (`wg0-mullvad`), so the clients' forwarded traffic needs no rule of the role's there. Disconnected, blocked or stopped (lockdown keeps its rules in place), it drops everything forwarded: the clients get no answer. Behind it, the host's own routes and firewall each keep the clients' traffic from leaving any other way. Tested in the lab with lockdown, multihop and DAITA, through disconnects, daemon and namespace stops, and reboots.
+> The daemon's firewall is built for a desktop, whose own traffic it guards, but its forward chain accepts whatever leaves through the tunnel's interface (`wg0-mullvad`), as the namespace's own forward policy does. Disconnected, blocked or stopped (lockdown keeps its rules in place), it drops everything forwarded: the clients get no answer. Its rules live in the namespace, though, and every start of the netns unit makes the namespace anew: until the daemon has put them back, or for good if it fails to start, that policy alone keeps the clients' traffic from going back out through the host to the ports the namespace may reach. Behind it, the host's own routes and firewall each keep the clients' traffic from leaving any other way. Tested in the lab with lockdown, multihop and DAITA, through disconnects, daemon and namespace stops, and reboots.
 >
-> **In the code:** [Mullvad's firewall and the namespace](templates/exitvpn-netns.service.j2#L53 "§doc exit_vpn.f5").
+> **In the code:** [the namespace's forward policy](templates/exitvpn-netns.service.j2#L48 "§doc exit_vpn.netns-forward"), [Mullvad's firewall and the namespace](templates/exitvpn-netns.service.j2#L65 "§doc exit_vpn.f5").
 
 </details>
 

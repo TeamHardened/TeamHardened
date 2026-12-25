@@ -66,6 +66,7 @@ exit_vpn_check_interval_minutes: 10
 exit_vpn_mullvad_version: "2026.6"
 exit_vpn_mullvad_deb_sha256: 2fd44cb7c8f284ec03c98d0b8a519db49666f0a155c769792cce8c7ebf08174d
 
-# Tests only (a test that must not reach Mullvad): render and validate, but never
-# download Mullvad, start its daemon or log in. Leave it false.
+# Tests only (a test with no Mullvad account): download, check and unpack
+# the package, set up the namespace, routes and firewall, but never start
+# the daemon or log in. Leave it false.
 exit_vpn_test_no_mullvad: false
