@@ -90,6 +90,7 @@ NONE_PATTERNS = [
     r"\.ansible-lint$",
     r"\.yamllint(\.yml)?$",
     r"\.gitleaks\.toml$",
+    r"\.gitleaksignore$",
     r"renovate\.json5$",
     r"\.github/",
     r"\.forgejo/",
