@@ -22,6 +22,8 @@ exit_vpn_client_interfaces:
   tailscale: tailscale0
 
 # The netns, its veth pair (host end, namespace end) and their addresses.
+# The tunnels whose clients leave through the exit VPN (clients_from).
+exit_vpn_interfaces: "{{ _exit_vpn.clients_from | map('extract', exit_vpn_client_interfaces) | list }}"
 exit_vpn_netns: exitvpn
 exit_vpn_veth_host: exitvpn0
 exit_vpn_veth_ns: exitvpn1

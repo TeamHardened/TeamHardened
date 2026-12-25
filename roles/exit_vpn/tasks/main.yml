@@ -9,14 +9,14 @@
 #   2. Unpacks Mullvad's daemon and command line from its signed .deb into
 #      /opt/mullvad/<version>/, after checking its hash and signature
 #      (install.yml)
-#   3. Creates the network namespace "exitvpn", linked to the host by a veth
+#   3. Lets the namespace reach only Mullvad, and the clients only the
+#      namespace (firewall.yml)
+#   4. Creates the network namespace "exitvpn", linked to the host by a veth
 #      pair, and runs Mullvad's daemon inside it: only the namespace's
 #      traffic goes through the tunnel (configure.yml)
-#   4. Sends the clients' traffic (from wg0, ipsec0, tailscale0) into the
+#   5. Sends the clients' traffic (from wg0, ipsec0, tailscale0) into the
 #      namespace with policy routing, and nowhere else: if the namespace is
 #      down, their traffic is dropped, never sent out directly (routing unit)
-#   5. Lets the namespace reach only Mullvad, and the clients only the
-#      namespace (firewall.yml)
 #   6. Checks every few minutes that the clients leave through Mullvad and
 #      the host does not, and raises an alert when not
 # exit_vpn {} on a host that had it: remove.yml logs out and takes it away.
@@ -44,10 +44,12 @@
     - exit_vpn | length > 0
     - not (exit_vpn_test_no_mullvad | bool)
 
-- name: Set up the namespace, the daemon and the routes
-  ansible.builtin.include_tasks: configure.yml
-  when: exit_vpn | length > 0
-
+# The firewall first: the daemon reaches Mullvad's API through it as soon
+# as it starts.
 - name: Let the clients out through the namespace only
   ansible.builtin.include_tasks: firewall.yml
+  when: exit_vpn | length > 0
+
+- name: Set up the namespace, the daemon and the routes
+  ansible.builtin.include_tasks: configure.yml
   when: exit_vpn | length > 0

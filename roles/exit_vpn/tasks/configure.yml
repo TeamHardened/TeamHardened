@@ -3,15 +3,21 @@
 # tasks/configure.yml — the namespace, the daemon, the routes, the check
 # =============================================================================
 
-- name: Note the tunnels whose clients leave through the exit VPN
-  ansible.builtin.set_fact:
-    exit_vpn_interfaces: >-
-      {{ _exit_vpn.clients_from | map('extract', exit_vpn_client_interfaces) | list }}
-
 # §doc exit_vpn.table — The routing table, by name
 # A named table, so `ip rule` and `ip route show table exitvpn` read
 # plainly. A drop-in of its own: the distribution's rt_tables stays as
 # shipped.
+# iproute2 reads names from /etc/iproute2/rt_tables.d/*.conf, a directory
+# that distributions shipping their defaults under /usr/share (Ubuntu 26.04)
+# no longer create.
+- name: Create the directory for named routing tables
+  ansible.builtin.file:
+    path: /etc/iproute2/rt_tables.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Name the exit VPN's routing table
   ansible.builtin.copy:
     dest: /etc/iproute2/rt_tables.d/exitvpn.conf
@@ -21,6 +27,37 @@
     content: |
       # Managed by Ansible (exit_vpn role) — do not edit manually.
       {{ exit_vpn_route_table }} exitvpn
+
+# §doc exit_vpn.networkd — Keeping systemd-networkd from deleting the routes
+# systemd-networkd (Ubuntu's and many cloud images' network manager)
+# deletes, when it starts, every routing rule and route it did not make
+# itself. At boot it starts after the routing unit, so the clients' rule
+# and the table's fail-closed route would be gone: their traffic would
+# meet the host's own routes, and only the firewall would still hold it
+# back. This makes it leave other programs' rules and routes alone (the
+# tunnels' and Tailscale's too). It is read when networkd next starts, so
+# nothing restarts now; where networkd is not used, the file does nothing.
+- name: Create systemd-networkd's settings directory
+  ansible.builtin.file:
+    path: /etc/systemd/networkd.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Keep systemd-networkd from deleting the exit VPN's routes
+  ansible.builtin.copy:
+    dest: /etc/systemd/networkd.conf.d/exitvpn.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (exit_vpn role) — do not edit manually.
+      # The exit VPN's policy rules and routes (exitvpn-routing.service)
+      # are made outside networkd: keep them when networkd starts.
+      [Network]
+      ManageForeignRoutingPolicyRules=no
+      ManageForeignRoutes=no
 
 - name: Create the exit VPN's settings directories
   ansible.builtin.file:

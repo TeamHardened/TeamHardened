@@ -26,10 +26,20 @@ ExecStart=/usr/sbin/ip netns add {{ exit_vpn_netns }}
 ExecStart=/usr/sbin/ip link add {{ exit_vpn_veth_host }} type veth peer name {{ exit_vpn_veth_ns }} netns {{ exit_vpn_netns }}
 ExecStart=/usr/sbin/ip address add {{ exit_vpn_veth_host_ip }}/30 dev {{ exit_vpn_veth_host }}
 ExecStart=/usr/sbin/ip link set {{ exit_vpn_veth_host }} up
+# Replies from the internet reach the clients through this interface,
+# though the host's own route to the internet leaves through another:
+# strict reverse-path filtering (the base role's default) would drop them,
+# so this one interface uses the loose check (the source must be routable
+# at all).
+ExecStart=/usr/sbin/sysctl -q -w net.ipv4.conf.{{ exit_vpn_veth_host }}.rp_filter=2
 ExecStart=/usr/sbin/ip -n {{ exit_vpn_netns }} link set lo up
 ExecStart=/usr/sbin/ip -n {{ exit_vpn_netns }} address add {{ exit_vpn_veth_ns_ip }}/30 dev {{ exit_vpn_veth_ns }}
 ExecStart=/usr/sbin/ip -n {{ exit_vpn_netns }} link set {{ exit_vpn_veth_ns }} up
 ExecStart=/usr/sbin/ip -n {{ exit_vpn_netns }} route add default via {{ exit_vpn_veth_host_ip }}
+# The clients' way in: the default route of the table "exitvpn" (the
+# routing unit's policy rules send their traffic there). It goes with the
+# interface: when this unit stops, only the unreachable route is left.
+ExecStart=/usr/sbin/ip route replace default via {{ exit_vpn_veth_ns_ip }} dev {{ exit_vpn_veth_host }} metric 100 table {{ exit_vpn_route_table }}
 # No IPv6 inside: the clients' IPv6 is refused on the host (the routing
 # unit), so nothing here needs it, and nothing can leak over it.
 ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} sysctl -q -w net.ipv6.conf.all.disable_ipv6=1
@@ -40,15 +50,13 @@ ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} sysctl -q -w net.ipv4.ip_
 # masquerade rules); here that address is hidden behind the tunnel's, so
 # Mullvad's relay sees one address it gave out, and replies find their way.
 ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} iptables -w -t nat -A POSTROUTING -s {{ exit_vpn_veth_host_ip }} ! -o {{ exit_vpn_veth_ns }} -j MASQUERADE
-{# §doc exit_vpn.f5 — Forwarding through Mullvad's lockdown: lab test F5 #}
-# Mullvad's daemon keeps its own nftables firewall in this namespace
-# (lockdown: nothing leaves except through the tunnel). Whether that
-# firewall passes FORWARDED traffic (the clients', arriving on
-# {{ exit_vpn_veth_ns }}) into the tunnel, or drops it as it drops everything not
-# its own, is what the lab feasibility test F5 is confirming. If it drops
-# it, the rule that lets it through belongs here, after F5 says which;
-# until then none is added, and the clients' traffic is dropped, never
-# leaked (the host's routes send it nowhere else).
+{# §doc exit_vpn.f5 — Forwarding through Mullvad's lockdown #}
+# Mullvad's daemon keeps its own nftables firewall in this namespace. While
+# connected, its forward chain accepts whatever leaves through the tunnel
+# (oif wg0-mullvad), so the clients' traffic needs no rule of ours; while
+# disconnected or stopped (lockdown), it drops everything forwarded, and
+# the clients get no answer: they never leave outside the tunnel. Tested
+# in the lab with lockdown, multihop and DAITA (2026-12-25).
 # The clients' DNS: the routing unit points their lookups at Mullvad's
 # resolver ({{ exit_vpn_mullvad_dns }}), which answers only through the tunnel.
 ExecStop=-/usr/sbin/ip netns delete {{ exit_vpn_netns }}

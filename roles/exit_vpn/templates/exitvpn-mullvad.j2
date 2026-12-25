@@ -74,7 +74,7 @@ configure() {
     # process list or a log.
     if "$MULLVAD" account get | grep -q '^Not logged in'; then
         tr -d ' \t\r\n' < {{ exit_vpn_account_file }} | "$MULLVAD" account login >/dev/null \
-            || fail "Mullvad refused the login: check the account's time left, and that it has a free device slot (at most 5)"
+            || fail "the login failed (the error above): Mullvad's API out of reach, no time left on the account, or no free device slot (at most 5)"
     fi
     m connect
 }

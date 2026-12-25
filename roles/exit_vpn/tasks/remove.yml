@@ -70,7 +70,8 @@
       loop: >-
         {{ exit_vpn_units | map('regex_replace', '^', '/etc/systemd/system/') | list
            + ['/usr/local/sbin/exitvpn-mullvad', '/usr/local/sbin/exitvpn-check',
-              '/etc/iproute2/rt_tables.d/exitvpn.conf', '/etc/netns/' ~ exit_vpn_netns,
+              '/etc/iproute2/rt_tables.d/exitvpn.conf', '/etc/systemd/networkd.conf.d/exitvpn.conf',
+              '/etc/netns/' ~ exit_vpn_netns,
               '/etc/ufw/exit-vpn-v4.rules.checked', '/etc/ufw/exit-vpn-v6.rules.checked',
               exit_vpn_etc_dir, exit_vpn_state_dir, '/var/cache/exitvpn-mullvad',
               exit_vpn_download_dir, '/opt/mullvad', '/var/lib/host-alert/exitvpn.down'] }}
@@ -83,3 +84,19 @@
       ansible.builtin.command: ufw reload
       changed_when: true
       when: _exit_vpn_block_gone is changed
+
+    # ufw reload empties and rebuilds only the chains its files name: the
+    # exit VPN's own chain stays in the kernel, unreferenced, until a
+    # reboot. Deleted here so no stale rule is left to mislead a reader.
+    - name: Delete the exit VPN's firewall chain
+      ansible.builtin.shell: |
+        set -u
+        out=
+        for t in iptables ip6tables; do
+          if $t -w -S ufw-exit-vpn >/dev/null 2>&1; then
+            $t -w -F ufw-exit-vpn && $t -w -X ufw-exit-vpn && out=deleted
+          fi
+        done
+        echo "$out"
+      register: _exit_vpn_chain
+      changed_when: _exit_vpn_chain.stdout == 'deleted'

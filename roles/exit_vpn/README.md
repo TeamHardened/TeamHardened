@@ -36,10 +36,10 @@ Mullvad's **lockdown mode** blocks everything in the namespace that does not go 
 | The clients' traffic leaving directly when the tunnel is down | [an unreachable route under the namespace's](templates/exitvpn-routing.service.j2#L2 "§doc exit_vpn.routing"), [lockdown always on](templates/exitvpn-mullvad.j2#L6 "§doc exit_vpn.configure"), [the firewall refusing anything but the namespace](tasks/firewall.yml#L2 "§doc exit_vpn.firewall") |
 | The clients' DNS lookups leaving outside the tunnel | [sent on to Mullvad's resolver](templates/exitvpn-routing.service.j2#L39 "§doc exit_vpn.dns") |
 | The VPN taking over the host's own traffic (updates, alerts) | [the daemon in a namespace of its own](templates/exitvpn-netns.service.j2#L2 "§doc exit_vpn.netns"); [checked every 10 minutes](templates/exitvpn-check.j2#L6 "§doc exit_vpn.check") |
-| A tampered package | [its hash pinned](tasks/install.yml#L2 "§doc exit_vpn.install"), [its signature checked](tasks/install.yml#L69 "§doc exit_vpn.signature") against [a pinned key](vars/main.yml#L35 "§doc exit_vpn.fingerprint") |
+| A tampered package | [its hash pinned](tasks/install.yml#L2 "§doc exit_vpn.install"), [its signature checked](tasks/install.yml#L69 "§doc exit_vpn.signature") against [a pinned key](vars/main.yml#L37 "§doc exit_vpn.fingerprint") |
 | A bug in the daemon turned into a foothold | [two capabilities, a read-only system, the tunnel device alone](templates/exitvpn-mullvad.service.j2#L2 "§doc exit_vpn.daemon") |
 | The namespace used to reach anything but Mullvad | [only the WireGuard port and the API's HTTPS](tasks/firewall.yml#L2 "§doc exit_vpn.firewall") |
-| The account number leaked | [root-only, never logged, given on standard input](tasks/configure.yml#L50 "§doc exit_vpn.account") |
+| The account number leaked | [root-only, never logged, given on standard input](tasks/configure.yml#L87 "§doc exit_vpn.account") |
 | A device slot held by a host that no longer uses it | [logged out when turned off](tasks/remove.yml#L2 "§doc exit_vpn.remove") |
 
 ### Security measures in detail
@@ -58,11 +58,22 @@ Mullvad's **lockdown mode** blocks everything in the namespace that does not go 
 <details id="forwarding-through-lockdown">
 <summary><strong>Forwarding through lockdown</strong></summary>
 
-> **Whether Mullvad's lockdown firewall passes the clients' forwarded traffic into the tunnel is being confirmed in the lab.**
+> **While connected, Mullvad's own firewall in the namespace lets the clients' traffic into the tunnel; while not, it drops it.**
 >
-> The daemon's firewall is built for a desktop, whose own traffic it guards. The clients' traffic is forwarded through the namespace, not sent from it. Until the lab test settles how the daemon treats it, the role adds no rule of its own there: if the daemon drops it, the clients have no internet, and nothing leaks.
+> The daemon's firewall is built for a desktop, whose own traffic it guards, but its forward chain accepts whatever leaves through the tunnel's interface (`wg0-mullvad`), so the clients' forwarded traffic needs no rule of the role's there. Disconnected, blocked or stopped (lockdown keeps its rules in place), it drops everything forwarded: the clients get no answer. Behind it, the host's own routes and firewall each keep the clients' traffic from leaving any other way. Tested in the lab with lockdown, multihop and DAITA, through disconnects, daemon and namespace stops, and reboots.
 >
-> **In the code:** [the place the result goes](templates/exitvpn-netns.service.j2#L43 "§doc exit_vpn.f5").
+> **In the code:** [Mullvad's firewall and the namespace](templates/exitvpn-netns.service.j2#L53 "§doc exit_vpn.f5").
+
+</details>
+
+<details id="kept-across-reboots">
+<summary><strong>Kept across reboots</strong></summary>
+
+> **systemd-networkd is told to leave the role's routing rules alone.**
+>
+> When it starts, systemd-networkd (Ubuntu's network manager, and many cloud images') deletes every routing rule and route it did not make itself. At boot it starts after the role's routing unit, so the rule that sends the clients into the namespace would be gone, and only the firewall would still hold their traffic back. A drop-in makes networkd keep other programs' rules and routes, the tunnels' and Tailscale's included.
+>
+> **In the code:** [the drop-in](tasks/configure.yml#L31 "§doc exit_vpn.networkd").
 
 </details>
 
@@ -99,7 +110,7 @@ Set `exit_vpn: {}` and run again: the daemon logs out (freeing its slot), and th
 ## Where it lives in the code
 
 - **Settings you change:** [on or off, and Mullvad's options](defaults/main.yml#L10 "§doc exit_vpn.enable-setting"); [the namespace, the routes, the check, the pin](defaults/main.yml#L39 "§doc exit_vpn.settings"); the account in `vault/secrets.yml.example`.
-- **The role:** [what it sets up](tasks/main.yml#L2 "§doc exit_vpn.overview") · [the checks](tasks/validate.yml#L2 "§doc exit_vpn.checks") · [only an exit node's clients](tasks/validate.yml#L68 "§doc exit_vpn.exit-check") · [the routing table](tasks/configure.yml#L11 "§doc exit_vpn.table") · [turning it off](tasks/remove.yml#L2 "§doc exit_vpn.remove")
+- **The role:** [what it sets up](tasks/main.yml#L2 "§doc exit_vpn.overview") · [the checks](tasks/validate.yml#L2 "§doc exit_vpn.checks") · [only an exit node's clients](tasks/validate.yml#L68 "§doc exit_vpn.exit-check") · [the routing table](tasks/configure.yml#L6 "§doc exit_vpn.table") · [turning it off](tasks/remove.yml#L2 "§doc exit_vpn.remove")
 - **Units and scripts:** [the namespace](templates/exitvpn-netns.service.j2#L2 "§doc exit_vpn.netns") · [the daemon](templates/exitvpn-mullvad.service.j2#L2 "§doc exit_vpn.daemon") · [its settings](templates/exitvpn-mullvad.j2#L6 "§doc exit_vpn.configure") · [the health check](templates/exitvpn-check.j2#L6 "§doc exit_vpn.check")
 - **Elsewhere:** [the exit node's own block](../firewall/tasks/exit_forward.yml#L2 "§doc firewall.exit-forward") (firewall role)
 

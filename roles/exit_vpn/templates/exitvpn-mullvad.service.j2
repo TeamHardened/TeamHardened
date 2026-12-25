@@ -26,10 +26,16 @@ Restart=on-failure
 RestartSec=10
 
 # ---- sandbox -----------------------------------------------------------
-# The file /etc/resolv.conf it writes is the namespace's own copy, bound
-# over the host's in this service's view: it can never change the host's
-# resolver.
+# Its own /etc, in memory: Mullvad's DNS module writes the tunnel's
+# resolver into /etc/resolv.conf and keeps a backup of the old one beside
+# it (/etc/resolv.conf.mullvadbackup). Here both land in this service's
+# private /etc, so the daemon can never change the host's resolver or leave
+# files in the host's /etc. Its resolv.conf is the namespace's own copy,
+# and the host files it reads are shown read-only (a "-" marks one a
+# distribution may not have).
+TemporaryFileSystem=/etc
 BindPaths=/etc/netns/{{ exit_vpn_netns }}/resolv.conf:/etc/resolv.conf
+BindReadOnlyPaths=/etc/ld.so.cache -/etc/ld.so.conf -/etc/ld.so.conf.d /etc/nsswitch.conf /etc/hosts -/etc/host.conf -/etc/gai.conf /etc/passwd /etc/group -/etc/localtime -/etc/os-release -/etc/machine-id -/etc/ssl -/etc/pki -/etc/ca-certificates -/etc/crypto-policies
 StateDirectory=exitvpn
 CacheDirectory=exitvpn-mullvad
 RuntimeDirectory=exitvpn
@@ -58,6 +64,10 @@ RestrictRealtime=yes
 RestrictNamespaces=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
+# A call outside the filter fails with "permission denied" instead of
+# killing the daemon: at start it tries to mount the net_cls cgroup for
+# split tunnelling (unused here), and goes on without it.
+SystemCallErrorNumber=EPERM
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 # The capabilities it needs, and nothing else:
 #   CAP_NET_ADMIN  the tunnel device, its routes, its nftables firewall;

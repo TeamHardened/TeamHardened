@@ -24,14 +24,6 @@
     name: "{{ exit_vpn_packages }}"
     state: present
 
-- name: Create the download directory
-  ansible.builtin.file:
-    path: "{{ exit_vpn_download_dir }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0700"
-
 - name: Check whether this version is unpacked already
   ansible.builtin.stat:
     path: "{{ exit_vpn_install_dir }}/bin/mullvad-daemon"
@@ -40,6 +32,14 @@
 - name: Download, check and unpack Mullvad's package
   when: not _exit_vpn_installed.stat.exists
   block:
+    - name: Create the download directory
+      ansible.builtin.file:
+        path: "{{ exit_vpn_download_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
     # get_url verifies the checksum before it puts the file in place.
     - name: Download Mullvad's package (hash pinned)
       ansible.builtin.get_url:
@@ -105,6 +105,11 @@
         creates: "{{ exit_vpn_install_dir }}/bin/mullvad-daemon"
       notify: Restart the Mullvad daemon
 
+    - name: Remove the downloads once unpacked
+      ansible.builtin.file:
+        path: "{{ exit_vpn_download_dir }}"
+        state: absent
+
 - name: Find older Mullvad versions
   ansible.builtin.find:
     paths: /opt/mullvad
@@ -119,8 +124,3 @@
   loop: "{{ _exit_vpn_old.files }}"
   loop_control:
     label: "{{ item.path }}"
-
-- name: Remove the downloads once unpacked
-  ansible.builtin.file:
-    path: "{{ exit_vpn_download_dir }}"
-    state: absent
