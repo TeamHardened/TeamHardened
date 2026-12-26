@@ -39,7 +39,10 @@
     _nobody: setpriv --reuid=65534 --regid=65534 --clear-groups --reset-env
     _role_vars: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/roles/base/vars/main.yml') | from_yaml }}"
     # The deployment's settings where it has them, the role's defaults where not.
-    _allowed: "{{ base_kernel_modules_allowed | default([]) }}"
+    # (IPsec's modules are allowed where strongSwan runs.)
+    _allowed: >-
+      {{ (base_kernel_modules_allowed | default([]))
+         + (['esp4', 'esp6'] if strongswan_enabled | default(false) | bool else []) }}
     _skipped: "{{ base_kernel_boot_options_skipped | default([]) }}"
     _refused: "{{ _role_vars.base_kernel_module_blocklist.keys() | reject('in', _allowed) | list }}"
     _boot_options: >-

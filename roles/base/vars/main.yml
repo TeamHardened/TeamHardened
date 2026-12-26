@@ -27,9 +27,15 @@ base_sysctl_changed: >-
   {%- endfor -%}
   {{ out }}
 
+# The blocklist's modules this host may load after all: the ones allowed in
+# its settings (defaults/main.yml), and IPsec's where the strongswan role
+# runs, whose tunnels cannot encrypt a packet without them.
+base_kernel_modules_loadable: >-
+  {{ (base_kernel_modules_allowed + (['esp4', 'esp6'] if strongswan_enabled | bool else [])) | unique }}
+
 # Kernel modules no server here needs, each with what it is: the module
 # blocklist (tasks/modprobe.yml, templates/modprobe-blocklist.conf.j2) refuses
-# every one not in base_kernel_modules_allowed (defaults/main.yml). The
+# every one not in base_kernel_modules_loadable (below). The
 # kernel loads most of them on demand: when any account opens a socket of
 # that protocol or mounts an image of that filesystem, so their rarely
 # reviewed code is within reach of every local user and every container.
@@ -52,6 +58,18 @@ base_kernel_module_blocklist:
   n_hdlc: the HDLC line discipline for serial lines
   rxrpc: the RPC protocol of the AFS network filesystem
   ksmbd: the kernel's own SMB file server (Samba runs in user space)
+  # Kernel code any account can load and reach that gave it root in 2026,
+  # each with public exploits. The distributions have fixed these flaws; the
+  # code is still not needed here, and the next one like them will be close
+  # by. (Not on the list: tls, CVE-2026-145930. Only root can make the
+  # kernel load it, and refusing it would also refuse the drivers built on
+  # it: bonded network cards, and Mellanox and Chelsio ones on some of the
+  # distributions, so such a host would start without its network.)
+  algif_aead: the kernel's authenticated encryption for programs (Copy Fail, CVE-2026-31431); disk encryption does not use it
+  esp4: IPsec encryption over IPv4 (Dirty Frag, CVE-2026-43284); WireGuard and Tailscale do not use it
+  esp6: IPsec encryption over IPv6 (the same)
+  act_pedit: traffic control rules that rewrite packets (CVE-2026-46331)
+  vsock_loopback: sockets between a VM and its hypervisor, looped back to the host, where any account reaches them
   # Hardware a server in a data centre or a VM does not have: each can still
   # be loaded by plugging in a device, or by a crafted device on a physical
   # server's port.

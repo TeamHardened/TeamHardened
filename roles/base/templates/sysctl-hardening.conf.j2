@@ -207,6 +207,13 @@ net.ipv4.conf.{{ i | replace('.', '/') }}.rp_filter = 2
 # still load one deliberately.
 {{ line('dev.tty.ldisc_autoload') }}
 
+# No program may type into its own terminal (the TIOCSTI call). A program an
+# admin starts as a lesser account (su, sudo -u) shares the admin's terminal,
+# and could leave a command there that the admin's shell runs once it is
+# back, as the admin. Rocky and AlmaLinux still allow it by default. Only a
+# braille display at the console (brltty) uses it.
+{{ line('dev.tty.legacy_tiocsti') }}
+
 # Only root may use userfaultfd. Exploits of kernel race conditions use it
 # to pause the kernel in the middle of copying user memory, which turns a
 # race that is hard to win into one that is won every time. Programs that

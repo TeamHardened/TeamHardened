@@ -13,9 +13,9 @@
 #   blacklist <module>            it is not loaded for hardware it matches
 # =============================================================================
 {% for name, what in base_kernel_module_blocklist.items() %}
-{%   if name in base_kernel_modules_allowed %}
+{%   if name in base_kernel_modules_loadable %}
 
-# {{ name }}: {{ what }}. Allowed on this host (base_kernel_modules_allowed).
+# {{ name }}: {{ what }}. Allowed on this host ({{ 'base_kernel_modules_allowed' if name in base_kernel_modules_allowed else 'strongswan_enabled' }}).
 {%   else %}
 
 # {{ name }}: {{ what }}.

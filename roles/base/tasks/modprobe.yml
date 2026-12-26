@@ -68,7 +68,7 @@
 - name: Name the refused modules as the loader does
   ansible.builtin.set_fact:
     _base_modules_refused: >-
-      {{ base_kernel_module_blocklist.keys() | reject('in', base_kernel_modules_allowed)
+      {{ base_kernel_module_blocklist.keys() | reject('in', base_kernel_modules_loadable)
          | map('replace', '-', '_') | list }}
 
 - name: Find the distribution's modprobe files that give modules a softdep

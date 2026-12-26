@@ -38,6 +38,21 @@ def sockets():
             out[name] = "opened"
         except OSError as e:
             out[name] = errno.errorcode.get(e.errno, str(e.errno))
+    # The kernel's cryptography for programs: the socket opens, and naming a
+    # kind of cipher loads that kind's module.
+    try:
+        with socket.socket(socket.AF_ALG, socket.SOCK_SEQPACKET, 0) as s:
+            s.bind(("aead", "gcm(aes)"))
+        out["algif_aead"] = "opened"
+    except OSError as e:
+        out["algif_aead"] = errno.errorcode.get(e.errno, str(e.errno))
+    # Loads vsock, which stays allowed (guest tools use it), and with it
+    # vsock_loopback where nothing refuses that: the caller looks for the
+    # module, so whether the socket opened is not reported.
+    try:
+        socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM, 0).close()
+    except OSError:
+        pass
     return out
 
 

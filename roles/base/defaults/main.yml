@@ -85,6 +85,7 @@ sysctl_defaults:
   kernel.sysrq: 0
   kernel.kexec_load_disabled: 1
   dev.tty.ldisc_autoload: 0
+  dev.tty.legacy_tiocsti: 0
   vm.unprivileged_userfaultfd: 0
   kernel.io_uring_disabled: 2
   fs.suid_dumpable: 0
@@ -131,7 +132,9 @@ base_unused_services_enabled: false
 # opens a socket of that protocol or mounts an image of that filesystem, and
 # their rarely reviewed code has held many local privilege escalations. Name
 # one here to allow it, e.g. [usb-storage] for a physical server that backs
-# up to a USB disk; every run warns about each.
+# up to a USB disk, or [esp4, esp6] for one with an IPsec tunnel of your own
+# (the strongswan role's are allowed by themselves); every run warns about
+# each.
 # Learn: roles/base/README.md#kernel-modules-that-never-load
 base_kernel_modules_allowed: []
 
