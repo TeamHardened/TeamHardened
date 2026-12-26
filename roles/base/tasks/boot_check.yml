@@ -1,0 +1,52 @@
+---
+# §doc base.boot-check-unit — An alert after every restart
+# =============================================================================
+# boot-check.service raises one alert after each start of the host: whether it
+# was shut down properly, and what is different (templates/boot-check.j2 says
+# what and why). It stays "active" while the host runs, so systemd stops it at
+# shutdown, which is how the next boot knows that there was one.
+# =============================================================================
+
+- name: Deploy the boot check
+  ansible.builtin.template:
+    src: boot-check.j2
+    dest: /usr/local/sbin/boot-check
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Deploy the boot check's unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/boot-check.service
+    content: |
+      # Managed by Ansible (base role)
+      [Unit]
+      Description=Report how this host restarted
+      # host-alert records the alert through syslog-ng. Stopped before it at
+      # shutdown, and before the disks are unmounted.
+      After=syslog-ng.service systemd-journald.service
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/local/sbin/boot-check start
+      ExecStop=/usr/local/sbin/boot-check stop
+      [Install]
+      WantedBy=multi-user.target
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: "{{ 'Report every restart' if base_boot_alert_enabled | bool else 'Stop reporting restarts' }}"
+  ansible.builtin.systemd_service:
+    name: boot-check.service
+    state: "{{ 'started' if base_boot_alert_enabled | bool else 'stopped' }}"
+    enabled: "{{ base_boot_alert_enabled | bool }}"
+    daemon_reload: true
+
+- name: Warn that nobody hears of an unexpected restart
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  base_boot_alert_enabled is false: no alert after this host restarts,
+      which is often the only sign that someone took it down to reach its
+      disk.
+  when: not (base_boot_alert_enabled | bool)

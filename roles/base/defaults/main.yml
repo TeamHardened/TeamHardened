@@ -124,6 +124,31 @@ base_insecure_packages_enabled: false
 # running, expanding remote attack surface; every run warns.
 base_unused_services_enabled: false
 
+# §doc base.boot-alert-setting — An alert after every restart
+# Whether every start of the host raises an alert: a notice after an ordinary
+# reboot, a warning when it went down without shutting down, was shut down
+# from the hypervisor's console, or came back with other boot options,
+# firmware or hardware. Whoever controls the machine underneath must take it
+# down to read or change its disk, so a restart nobody asked for is often the
+# only sign of that. false for a host that is switched off and on all the
+# time (a workstation, a test VM).
+# Learn: roles/base/README.md#an-alert-after-every-restart
+base_boot_alert_enabled: true
+
+# §doc base.platform-setting — Commands from the hosting platform
+# Whether the platform a VM runs on may still run commands in it once it is
+# provisioned: through QEMU's guest agent (Proxmox, most cloud providers),
+# VMware Tools, Hyper-V's file copy, and cloud-init's user data. All of them
+# act as root, without a login or a TOTP code, for anyone with an account on
+# the hypervisor or in the provider's control panel. false refuses them and
+# keeps what is useful (the address shown in the console, a clean shutdown,
+# file systems frozen for a backup). With it, the provider's "reset the root
+# password" button, `qm guest exec` and Invoke-VMScript stop working: log in
+# over SSH instead, or use the rescue system. true allows them again; every
+# run warns.
+# Learn: roles/base/README.md#the-hosting-platforms-ways-in
+base_platform_commands_enabled: false
+
 # §doc base.module-blocklist-setting — Kernel modules that may never load
 # Modules from the playbook's blocklist that this host may load after all.
 # The blocklist (vars/main.yml, base_kernel_module_blocklist) refuses kernel

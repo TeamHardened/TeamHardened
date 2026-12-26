@@ -188,6 +188,15 @@
 
 # After the alert helper: each blocked device raises an alert. Skipped in a
 # container, whose USB devices are the host's.
+- name: Report every restart of the host
+  ansible.builtin.include_tasks:
+    file: boot_check.yml
+    apply:
+      tags: alerts # lets `--tags` reach the included tasks too
+  tags: alerts
+  when: not (ansible_facts.virtualization_role | default('') == 'guest'
+         and ansible_facts.virtualization_type | default('') in ['docker', 'podman', 'container', 'containerd', 'lxc'])
+
 - name: Block USB devices the server did not have
   ansible.builtin.include_tasks:
     file: usbguard.yml

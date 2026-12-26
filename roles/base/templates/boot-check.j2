@@ -1,0 +1,179 @@
+#!/bin/bash
+# Managed by Ansible — do not edit manually.
+# Role: base | Template: boot-check.j2
+# Deployed to: /usr/local/sbin/boot-check
+#
+{# §doc base.boot-check — Every restart reported, and how it happened #}
+# Raises one alert after each start of this host: when it went down and came
+# back, whether it was shut down properly, and what is different.
+#
+# Why: whoever controls the machine underneath (a hosting provider, an
+# intruder on the hypervisor, someone at the server) has to take it down to
+# read or change its unencrypted disk, to boot it from another system, or to
+# start it with other boot options. The host cannot prevent that, and once
+# it is back everything looks normal. A restart nobody asked for is often the
+# only sign there is.
+#
+#   warning   it stopped without shutting down (a power cut, a crash, a reset
+#             or a forced stop); the hypervisor or the power button asked for
+#             the shutdown; it started with options that are not in its boot
+#             configuration (an entry edited at the boot menu, a kernel
+#             started from outside); or its firmware, its Secure Boot or the
+#             machine itself changed
+#   notice    it was shut down from inside, and nothing changed: expected
+#             after an admin's reboot, worth a question otherwise
+#
+#   boot-check start    what boot-check.service runs at boot
+#   boot-check stop     what it runs at shutdown: notes that this is one
+#   boot-check --print  shows what it recorded for this boot
+#
+# What it compares is kept in {% raw %}/var/lib/boot-check{% endraw %}, on the same disk: someone
+# who edits the disk from outside and knows this check can forge that too.
+#
+# Testing: HOST_ALERT_DRY_RUN=1 prints the email instead of raising it.
+
+set -uo pipefail
+export LC_ALL=C
+
+HOST_FQDN={{ server_hostname | quote }}
+{% raw %}
+STATE=${BOOT_CHECK_STATE:-/var/lib/boot-check}
+umask 077
+mkdir -p "$STATE"
+
+read_file() { tr -d '\0' 2>/dev/null < "$1" | tr -s '[:space:]' ' ' | sed 's/ $//'; }
+
+# One line per fact: its name, a tab, its value now.
+facts() {
+    local dmi=/sys/class/dmi/id sb
+    printf 'boot\t%s\n' "$(cat /proc/sys/kernel/random/boot_id)"
+    printf 'kernel\t%s\n' "$(uname -r)"
+    # The serial number of a physical server, the UUID of a VM.
+    printf 'machine\t%s\n' "$(read_file $dmi/sys_vendor) $(read_file $dmi/product_name), UUID $(read_file $dmi/product_uuid)"
+    printf 'firmware\t%s\n' "$(read_file $dmi/bios_vendor) $(read_file $dmi/bios_version) $(read_file $dmi/bios_date)"
+    if [ -d /sys/firmware/efi ]; then
+        # An EFI variable: four bytes of attributes, then its value.
+        sb=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null | tr -d ' ')
+        case "$sb" in 1) sb="UEFI, Secure Boot on" ;; *) sb="UEFI, Secure Boot off" ;; esac
+    else
+        sb="BIOS (no Secure Boot)"
+    fi
+    printf 'boots with\t%s\n' "$sb"
+    printf 'CPU flaws not mitigated\t%s\n' \
+        "$(grep -l '^Vulnerable' /sys/devices/system/cpu/vulnerabilities/* 2>/dev/null | sed 's|.*/||' | sort | tr '\n' ' ' | sed 's/ $//')"
+    printf 'boot options\t%s\n' "$(tr ' ' '\n' < /proc/cmdline | grep -v '^BOOT_IMAGE=' | grep . | tr '\n' ' ' | sed 's/ $//')"
+}
+
+fact() { sed -n "s/^$2\t//p" "$1" 2>/dev/null; }
+
+case "${1:-}" in
+stop)
+    # Also reached by `systemctl stop boot-check`, which is no shutdown.
+    if [ "$(systemctl is-system-running 2>/dev/null)" = stopping ]; then
+        date +%s > "$STATE/shutdown"
+        sync -f "$STATE/shutdown" 2>/dev/null
+    fi
+    exit 0 ;;
+--print)
+    cat "$STATE/facts"; exit ;;
+start) ;;
+*)
+    echo "usage: boot-check start|stop|--print" >&2; exit 2 ;;
+esac
+
+facts > "$STATE/facts.new"
+if [ ! -s "$STATE/facts" ]; then
+    # Installed on a running host: nothing to compare with yet.
+    mv "$STATE/facts.new" "$STATE/facts"; rm -f "$STATE/shutdown"; exit 0
+fi
+if [ "$(fact "$STATE/facts" boot)" = "$(fact "$STATE/facts.new" boot)" ]; then
+    rm -f "$STATE/facts.new" "$STATE/shutdown"; exit 0
+fi
+
+up=$(date -d "@$(( $(date +%s) - $(cut -d. -f1 /proc/uptime) ))" '+%Y-%m-%d %H:%M:%S %Z')
+warnings=() notes=()
+
+# ---- How it went down --------------------------------------------------------
+if [ -s "$STATE/shutdown" ]; then
+    down="shut down at $(date -d "@$(cat "$STATE/shutdown")" '+%Y-%m-%d %H:%M:%S %Z')"
+    # What the previous boot's log says asked for it. A console's "shut down"
+    # button is a press of the VM's power button, or a request to QEMU's
+    # guest agent.
+    if journalctl -q -b -1 --no-pager -o cat -n 3000 2>/dev/null \
+        | grep -qE '^Power key pressed|guest-shutdown called'; then
+        warnings+=("The shutdown was asked for from outside the host: by its power button, which is also what the \"shut down\" button of a hypervisor's or a provider's console presses.")
+    fi
+else
+    last=$(journalctl -q -b -1 --no-pager -o short-iso -n 1 2>/dev/null | cut -d' ' -f1)
+    down="stopped without shutting down${last:+, last heard from at $last}"
+    warnings+=("It did not shut down: the power went, it crashed, or someone reset it or forced it off (from the hypervisor, the provider's console, or at the server).")
+fi
+
+# ---- What it started with ----------------------------------------------------
+# Each option the kernel was given must be in the boot loader's files. One
+# that is not was typed at the boot menu, or the kernel was started by the
+# hypervisor instead of this host's boot loader.
+# (root= and resume= name disks, which the loader may write another way. An
+# option the last boot had too is no news: some providers boot their own
+# kernel, with their own options, every time.)
+known=$(cat /boot/grub/grub.cfg /boot/grub2/grub.cfg /boot/grub2/grubenv /boot/loader/entries/*.conf \
+            /boot/efi/loader/entries/*.conf /efi/loader/entries/*.conf /etc/kernel/cmdline 2>/dev/null | tr -s '[:space:]' '\n')
+if [ -n "$known" ]; then
+    foreign=()
+    for option in $(fact "$STATE/facts.new" 'boot options'); do
+        case "$option" in root=* | resume=* | initrd=*) continue ;; esac
+        [[ " $(fact "$STATE/facts" 'boot options') " != *" $option "* ]] || continue
+        grep -qxF -- "$option" <<< "$known" || foreign+=("$option")
+    done
+    [ ${#foreign[@]} -eq 0 ] || warnings+=("The kernel was started with options that are not in this host's boot configuration: ${foreign[*]}")
+fi
+
+while IFS=$'\t' read -r name now; do
+    [ "$name" != boot ] || continue
+    before=$(fact "$STATE/facts" "$name")
+    [ "$before" != "$now" ] || continue
+    case "$name" in
+        machine | firmware | 'boots with')
+            warnings+=("The ${name/boots with/way it boots} changed: from \"$before\" to \"$now\".") ;;
+        'CPU flaws not mitigated')
+            for flaw in $now; do
+                [[ " $before " == *" $flaw "* ]] || warnings+=("The processor's flaw \"$flaw\" is no longer mitigated (/sys/devices/system/cpu/vulnerabilities/$flaw).")
+            done ;;
+        'boot options')
+            diff=""
+            for option in $now; do [[ " $before " == *" $option "* ]] || diff+=" +$option"; done
+            for option in $before; do [[ " $now " == *" $option "* ]] || diff+=" -$option"; done
+            [ -z "$diff" ] || notes+=("The boot options changed:$diff. Expected after a playbook run that set them.") ;;
+        *)
+            notes+=("The $name changed: from \"$before\" to \"$now\". Expected after an update.") ;;
+    esac
+done < "$STATE/facts.new"
+
+# ---- The alert ---------------------------------------------------------------
+if [ ${#warnings[@]} -gt 0 ]; then
+    severity=warning subject="$HOST_FQDN restarted, and not as usual"
+else
+    severity=notice subject="$HOST_FQDN restarted"
+fi
+{
+    echo "$HOST_FQDN $down and started again at $up."
+    echo
+    if [ ${#warnings[@]} -gt 0 ]; then
+        printf '  - %s\n' "${warnings[@]}"
+    else
+        echo "It was shut down properly, from inside."
+    fi
+    [ ${#notes[@]} -eq 0 ] || printf '  - %s\n' "${notes[@]}"
+    echo
+    echo "If you or the provider's maintenance did this, there is nothing to do."
+    echo "If nobody did, treat it as an intrusion until you know better: while a"
+    echo "server is off, whoever holds it can read and change its disk. Ask the"
+    echo "provider, and look at the end of the previous boot's log and at the"
+    echo "file integrity reports:"
+    echo "  sudo journalctl -b -1 -n 100"
+    echo "  last -x -n 10"
+} | host-alert --tag boot-check --severity "$severity" --subject "$subject"
+
+mv "$STATE/facts.new" "$STATE/facts"
+rm -f "$STATE/shutdown"
+{% endraw %}
