@@ -79,6 +79,7 @@
     owner: root
     group: root
     mode: "0600"
+  diff: false # a --check --diff run would show the knock sequence
   notify: Restart knockd
   when: port_knocking_enabled | bool
   # mode 0600 — /etc/knockd.conf contains the knock sequence, which is a

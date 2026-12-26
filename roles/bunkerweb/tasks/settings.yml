@@ -95,6 +95,7 @@
     mode: "0640"
   vars:
     waf_env_target: "{{ item }}"
+  diff: false # a --check --diff run would show the secrets
   loop: "{{ bunkerweb_env_targets }}"
   register: _bunkerweb_env_files
 

@@ -117,6 +117,7 @@
     owner: root
     group: root
     mode: "0640" # 0640 — webhook URLs are authentication tokens; not world-readable
+  diff: false # and not shown by a --check --diff run either
   notify: Reload syslog-ng
 
 # The drop-in uses the logging role's s_system source, so it can only be

@@ -143,6 +143,9 @@
     - crowdsec_enroll_enabled | bool
     - "'Enrolled' not in (_crowdsec_console_status.stdout | default(''))"
   changed_when: true
+  # The key is on the command line, which Ansible prints when the task fails
+  # and records in the host's journal every time.
+  no_log: true
   notify: Restart crowdsec
   # One-time enrollment — subsequent runs detect "Enrolled" in console status
   # and skip this task, making it idempotent.

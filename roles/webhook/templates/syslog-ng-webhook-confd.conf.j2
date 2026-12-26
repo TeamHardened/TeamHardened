@@ -277,6 +277,10 @@ filter f_webhook_scan {
     #                   validation failed, or was skipped for lack of memory
     #   crowdsec-digest — crowdsec-digest.sh (crowdsec role): new bans by
     #                   CrowdSec's own scenarios, one alert per interval
+    #   mac-check     — mac-check (base role): SELinux or AppArmor found off
+    #   usbguard-alert — usbguard-alert (base role): an unknown USB device
+    #   boot-check    — boot-check (base role): the host restarted, a warning
+    #                   when it was not an ordinary restart
     # program() is a regular expression matched anywhere; type(string)
     # makes each an exact match. f_host_alert (logging role, syslog-ng.conf)
     # accepts only alerts from root and trusted services: any local account
@@ -287,7 +291,10 @@ filter f_webhook_scan {
         program("cve-scanner" type(string)) or
         program("vendor-package-update" type(string)) or
         program("suricata-rules-update" type(string)) or
-        program("crowdsec-digest" type(string))
+        program("crowdsec-digest" type(string)) or
+        program("mac-check" type(string)) or
+        program("usbguard-alert" type(string)) or
+        program("boot-check" type(string))
     );
 };
 

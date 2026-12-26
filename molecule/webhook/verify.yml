@@ -117,6 +117,8 @@
       loop:
         - { severity: crit, tag: security-scan, msg: "molecule: critical scan finding" }
         - { severity: info, tag: vendor-package-update, msg: "molecule: informational package notice" }
+        - { severity: crit, tag: mac-check, msg: "molecule: AppArmor is off" }
+        - { severity: notice, tag: boot-check, msg: "molecule: the host restarted" }
       changed_when: true
 
     # --- Collect ----------------------------------------------------------------
@@ -181,6 +183,8 @@
           - all_msgs | select('search', 'molecule-forged|molecule-old-useradd') | list | length == 0
           - all_msgs | select('search', 'critical scan finding') | list | length == 1
           - all_msgs | select('search', 'informational package notice') | list | length == 1
+          - all_msgs | select('search', 'AppArmor is off') | list | length == 1
+          - all_msgs | select('search', 'the host restarted') | list | length == 1
           - all_msgs | select('search', 'report line') | list | length == 0
           - all_msgs | select('search', '^ALERT id=|ALERT-END') | list | length == 0
           - all_levels[alice_first[0]] == 'notice'
@@ -193,10 +197,11 @@
           - warn_msgs | select('search', 'banned 192\\.0\\.2\\.9 \\(jail pam-generic') | list | length == 1
           - warn_msgs | select('search', 'key=\"identity\"') | list | length == 1
           - warn_msgs | select('search', 'critical scan finding') | list | length == 1
+          - warn_msgs | select('search', 'AppArmor is off') | list | length == 1
           - warn_msgs | select('search', 'Privileged command') | list | length == 0
           - warn_msgs | select('search', 'fail2ban ban\\(s\\)') | list | length == 0
           - warn_msgs | select('search', 'informational package notice') | list | length == 0
-          - warn_msgs | length == 3
+          - warn_msgs | length == 4
           - warn_msgs | reject('search', '^\\[' ~ inventory_hostname ~ '\\.molecule\\.test\\] ') | list | length == 0
         fail_msg: "Unexpected alerts on the 'warn' target — see the 'Show what each target received' output."
 
