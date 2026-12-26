@@ -9,7 +9,10 @@
 #     passwd, authselect with its local profile and the crypto policy tools,
 #     which a minimal image lacks
 #   * give the containers a service from the list of unused ones: a stand-in
-#     avahi-daemon that runs, so verify.yml can see it stopped and masked
+#     avahi-daemon that runs, so verify.yml can see it stopped and masked,
+#     and the real rpcbind, whose port 111 systemd holds open (rpcbind.socket)
+#   * install QEMU's guest agent, which verify.yml asks to run a command, and
+#     the directories of cloud-init and VMware Tools
 # =============================================================================
 
 - name: Prepare — packages and an unused service
@@ -24,13 +27,13 @@
 
     - name: Install what a provisioned host has (Debian/Ubuntu)
       ansible.builtin.apt:
-        name: [libpam-pwquality, sudo, cron]
+        name: [libpam-pwquality, sudo, cron, rpcbind, qemu-guest-agent]
         state: present
       when: ansible_facts.os_family == 'Debian'
 
     - name: Install what a provisioned host has (RHEL family)
       ansible.builtin.dnf:
-        name: [authselect, libpwquality, passwd, sudo, cronie, crypto-policies-scripts]
+        name: [authselect, libpwquality, passwd, sudo, cronie, crypto-policies-scripts, rpcbind, qemu-guest-agent]
         state: present
         update_cache: true
       when: ansible_facts.os_family == 'RedHat'
@@ -73,3 +76,22 @@
         state: started
         enabled: true
         daemon_reload: true
+
+    # Installing it does not start it everywhere.
+    - name: Start rpcbind's socket
+      ansible.builtin.systemd_service:
+        name: rpcbind.socket
+        state: started
+        enabled: true
+
+    - name: Check that its port is open before the role runs
+      ansible.builtin.wait_for:
+        port: 111
+        timeout: 10
+
+    - name: Make the directories cloud-init and VMware Tools have
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [/etc/cloud/cloud.cfg.d, /etc/vmware-tools]

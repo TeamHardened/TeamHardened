@@ -248,10 +248,11 @@
     - name: Read the units' states, and try to start the unused service
       ansible.builtin.shell: |
         set -o pipefail
-        for u in avahi-daemon.service ctrl-alt-del.target debug-shell.service; do
+        for u in avahi-daemon.service rpcbind.service rpcbind.socket ctrl-alt-del.target debug-shell.service; do
           printf '%s %s %s\n' "$u" "$(systemctl is-enabled "$u" 2>&1 | head -1)" "$(systemctl is-active "$u" 2>&1 | head -1)"
         done
         if systemctl start avahi-daemon.service 2>/dev/null; then echo started; else echo refused; fi
+        if (exec 3<>/dev/tcp/127.0.0.1/111) 2>/dev/null; then echo 'port 111 open'; else echo 'port 111 closed'; fi
       args:
         executable: /bin/bash
       register: _units
@@ -261,6 +262,9 @@
       ansible.builtin.assert:
         that:
           - "'avahi-daemon.service masked inactive' in _units.stdout_lines"
+          - "'rpcbind.service masked inactive' in _units.stdout_lines"
+          - "'rpcbind.socket masked inactive' in _units.stdout_lines"
+          - "'port 111 closed' in _units.stdout_lines"
           - _units.stdout is search('(?m)^ctrl-alt-del\.target masked ')
           - _units.stdout is search('(?m)^debug-shell\.service masked ')
           - "'refused' in _units.stdout_lines"
