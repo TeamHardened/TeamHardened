@@ -185,6 +185,30 @@ base_kernel_boot_options:
   # addresses, and some of them let root change the running kernel.
   # Nothing on these hosts reads them.
   - debugfs=off
+  # Ignore systemd credentials that come from outside the host. At boot,
+  # systemd takes settings from whatever starts it (the VM's SMBIOS strings
+  # and QEMU's fw_cfg, the boot loader, this command line), and some of them
+  # are commands: a unit to run as root, a file to write, a console login
+  # that asks for no password. So anyone who can edit the VM's definition,
+  # at the provider or with an account on the hypervisor, would have root at
+  # the next boot, without touching the disk.
+  - systemd.import_credentials=no
+
+# §doc base.no-boot-shell — No root shell when the disk does not mount
+# Added to them where GRUB has a password (grub_password_enabled). When the
+# root disk does not appear, the small system that starts first (the
+# initramfs) opens a root shell at the console, with no password: whoever
+# unplugs a drive has what the boot menu's password refuses them. With these
+# the host restarts instead, and tries again until the disk is back. The
+# first is for Debian's initramfs-tools (and makes the kernel restart a
+# minute after it crashes), the other two for dracut, which the other
+# distributions use; each ignores the other's.
+# To repair such a host, use a rescue system, or edit the menu entry (GRUB
+# asks for the password) and take them out.
+base_boot_shell_options:
+  - panic=60
+  - rd.shell=0
+  - rd.emergency=reboot
 
 # Where this host keeps its containers' images and data, which gets a volume
 # of its own (storage_layout: volumes, tasks/storage.yml); empty on a host

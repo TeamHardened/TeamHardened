@@ -88,7 +88,8 @@
       {{ base_kernel_boot_options
          | reject('match', '^(' ~ (base_kernel_boot_options_skipped | map('regex_escape') | join('|')) ~ ')(=|$)')
          | list
-         + (['module.sig_enforce=1'] if base_module_signatures_required | bool else []) }}
+         + (['module.sig_enforce=1'] if base_module_signatures_required | bool else [])
+         + (base_boot_shell_options if grub_password_enabled | bool else []) }}
 
 - name: Warn about each boot option left out
   ansible.builtin.debug:
@@ -101,23 +102,37 @@
 - name: Set the kernel's boot options
   when: base_grub_default.stat.exists
   block:
-    - name: Read GRUB's settings
-      ansible.builtin.slurp:
-        src: /etc/default/grub
-      register: base_grub_default_content
+    # As GRUB's own tool reads them: the file is a shell script, which may
+    # quote the value either way, or not at all, or add to it in a second
+    # line. Read any other way, a form the pattern does not know would look
+    # empty, and the options written below would replace the ones the host
+    # needs to find its disk (rd.lvm.lv=, rd.luks.uuid=).
+    - name: Read the host's boot options from GRUB's settings
+      ansible.builtin.command:
+        argv: [sh, -ec, '. /etc/default/grub >&2; printf "%s" "$GRUB_CMDLINE_LINUX"']
+      register: base_grub_default_options
+      changed_when: false
+      check_mode: false
 
+    # The last line that sets it, so nothing after it changes the value. A
+    # value spread over several lines would leave the rest of it behind: the
+    # validation refuses the file then, and the host keeps the one it has.
     - name: Write the options into GRUB_CMDLINE_LINUX
       ansible.builtin.lineinfile:
         path: /etc/default/grub
-        regexp: '^GRUB_CMDLINE_LINUX='
-        line: 'GRUB_CMDLINE_LINUX="{{ (_own + base_boot_wanted) | join(" ") }}"'
+        regexp: '^\s*(export\s+)?GRUB_CMDLINE_LINUX\+?='
+        line: 'GRUB_CMDLINE_LINUX="{{ (_own + base_boot_wanted) | join(" ") | regex_replace(_special, _escaped) }}"'
+        validate: sh -n %s
       vars:
-        _current: >-
-          {{ (base_grub_default_content.content | b64decode)
-             | regex_search('(?m)^GRUB_CMDLINE_LINUX="([^"]*)"', '\1') | default([''], true) | first }}
-        # The host's own options, without the ones the playbook manages.
+        # The host's own options, without the ones the playbook manages (of
+        # panic= and the rest of base_boot_shell_options, only its own
+        # values: a host may have others for reasons of its own).
         _own: >-
-          {{ _current.split() | reject('match', '^(' ~ (base_boot_managed | map('regex_escape') | join('|')) ~ ')(=|$)') | list }}
+          {{ base_grub_default_options.stdout.split() | reject('match', '^(' ~ (base_boot_managed | map('regex_escape') | join('|')) ~ ')(=|$)')
+             | reject('in', base_boot_shell_options) | list }}
+        # What a shell still reads inside double quotes.
+        _special: '([\\"$`])'
+        _escaped: '\\\1'
       register: base_grub_cmdline
 
     - name: Read the default boot entry
@@ -172,7 +187,8 @@
         _pending: "{{ base_boot_wanted | reject('in', base_proc_cmdline.stdout.split()) | list }}"
         _dropped: >-
           {{ base_proc_cmdline.stdout.split()
-             | select('match', '^(' ~ (base_boot_managed | map('regex_escape') | join('|')) ~ ')(=|$)')
+             | select('match', '^(' ~ ((base_boot_managed | map('regex_escape') | map('regex_replace', '$', '(=|$)') | list)
+                                       + (base_boot_shell_options | map('regex_escape') | map('regex_replace', '$', '$') | list)) | join('|') ~ ')')
              | reject('in', base_boot_wanted) | list }}
       block:
         - name: Create restart-check's list of reasons to reboot
