@@ -164,6 +164,7 @@ Roles should be narrow in scope. Each role owns one concern:
 - `auditd` — syscall audit rules
 - `launch` — run by `launch.yml`, not `playbook.yml`: creates the hosts with `launch_platform` on Linode, Hetzner, Proxmox or vSphere from the newest golden image in the deployment's `.packer-manifest.json`, after one confirmation; records each address in `host_vars/<host>/launched.yml`; never changes or deletes an existing server
 - `mail_relay` — Postfix send-only "null client" (no listener, no local delivery), disk-queued alert delivery over verified TLS
+- `exit_vpn` — on a WireGuard or strongSwan exit node, the clients' internet traffic and DNS out through Mullvad, from a network namespace of its own, failing closed while the tunnel is down; the host's own traffic stays direct
 - Additional hardening roles as needed (fail2ban, unattended-upgrades, mac, etc.)
 
 ### Email Alerting
