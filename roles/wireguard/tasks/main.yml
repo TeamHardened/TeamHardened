@@ -26,37 +26,22 @@
 #     NAT traversal; their private keys are never handled by the playbook.
 #
 # ORDERING REQUIREMENT:
-#   Run the wireguard role against all hosts simultaneously (do not use
-#   serial: 1). Phase 1 (key generation) must complete on every host before
-#   Phase 2 (config rendering) can reference hostvars[peer].wireguard_public_key.
-#   If you use --limit, only the limited hosts will appear as peers in each
-#   other's wg0.conf. Run without --limit to build a complete mesh.
+#   Phase 1 (key generation) must complete on every host before Phase 2
+#   (config rendering) can read hostvars[peer].wireguard_public_key, so a
+#   change to the mesh needs a run on all hosts (no --limit, no serial: 1).
+#   In a run without some of them, a host that has a config keeps it.
 #
 # Tag: wireguard
 # =============================================================================
-
-# §doc wireguard.all-hosts — Every host in the play, or the mesh is partial
-# Catch the most common ordering mistake before any changes are made.
-- name: Verify all play hosts are active (required for public key exchange)
-  ansible.builtin.assert:
-    that: ansible_play_hosts | length == ansible_play_hosts_all | length
-    fail_msg: >-
-      The wireguard role requires all inventory hosts to be active in the play
-      simultaneously so public keys can be exchanged via hostvars. Re-run
-      without --limit, or accept that only the targeted hosts will appear as
-      mesh peers in each other's wg0.conf.
-    quiet: true
-  run_once: true
-  when: wireguard_enabled | bool
-  # quiet: true suppresses the "ok" line on success — only failures are shown.
 
 - name: Load OS-family-specific variables
   ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 
 # §doc wireguard.exit-checks — An exit node's settings checked first
 # exit_via names the host an admin's internet traffic leaves through. It
-# must be a host of this play that is an exit node, or the admin's client
-# config would send everything into a tunnel that forwards nothing.
+# must be a host of this inventory that is an exit node, or the admin's
+# client config would send everything into a tunnel that forwards nothing.
+# (Of the inventory, not of this run: --limit may leave the exit node out.)
 - name: Check the exit node settings
   ansible.builtin.assert:
     that:
@@ -69,7 +54,7 @@
       {% elif wireguard_subnet6 is not match('^fd[0-9a-f]{2}(:[0-9a-f]{1,4}){0,3}::/64$') %}wireguard_subnet6
       must be a unique local prefix (fd..) ending in ::/64, got
       {{ wireguard_subnet6 | to_json }}.
-      {% else %}These admin peers' exit_via does not name a host of this play
+      {% else %}These admin peers' exit_via does not name a host of the inventory
       with wireguard_exit_node: true: {{ _bad_exit_via | join(', ') }}. Set
       wireguard_exit_node: true on that host (host_vars or hosts.yml), or
       fix the name.{% endif %}
@@ -78,7 +63,7 @@
     _bad_exit_via: >-
       {%- set out = [] -%}
       {%- for p in wireguard_admin_peers if p.exit_via | default('') | length > 0 -%}
-        {%- if p.exit_via not in ansible_play_hosts_all
+        {%- if p.exit_via not in groups['all']
               or not (hostvars[p.exit_via].wireguard_exit_node | default(false) | bool) -%}
           {%- set _ = out.append(p.name ~ ' (' ~ p.exit_via ~ ')') -%}
         {%- endif -%}
@@ -104,6 +89,30 @@
 # Phase 1 — install tools and generate keypairs on every host
 # =============================================================================
 
+# §doc wireguard.endpoint-check — An address outside the tunnel
+# Before anything changes, because the peers' configs would be written with
+# it: they would send the tunnel's own packets into the tunnel, or (a name
+# DNS does not know, such as an onion address) not start at all, and where
+# SSH is open only over WireGuard, that is a lockout.
+- name: Check that the peers can dial this host from outside the tunnel
+  ansible.builtin.assert:
+    that:
+      - _endpoint != wireguard_ip | default('') | string
+      - _endpoint not in _strongswan_addresses
+      - not _endpoint.endswith('.onion')
+    fail_msg: >-
+      {{ inventory_hostname }}: the other WireGuard peers would dial
+      {{ _endpoint }}, which only exists inside a tunnel. Ansible connects to
+      it (ansible_host), but the peers need the host's address outside: add
+      wireguard_endpoint: <its public or LAN address, or DNS name> to the
+      host's entry in hosts.yml. Nothing was changed; the tunnel works as before.
+    quiet: true
+  vars:
+    _endpoint: "{{ wireguard_endpoint | string | lower }}"
+    _strongswan_addresses: >-
+      {{ [strongswan_subnet | regex_replace('\.0/24$', '.1')] if strongswan_enabled | bool else [] }}
+  when: wireguard_enabled | bool
+
 - name: Install WireGuard userspace tools
   ansible.builtin.include_tasks: install.yml
   when: wireguard_enabled | bool
@@ -115,13 +124,58 @@
 # After keys.yml completes on all hosts, every host's wireguard_public_key
 # fact is visible in hostvars. Phase 2 can now render a complete mesh config.
 
+# §doc wireguard.all-hosts — Every server in the run, or the config stays
+# A server's peers come from the other servers' facts, so one that is not in
+# this run (--limit, serial, or it did not answer) has no key to list.
+# Written anyway, the config would lose that peer, and with it whatever goes
+# over the tunnel: backups, monitoring, SSH where it is open only there. So
+# a host that has a config keeps it, and the next run on all hosts updates
+# it. Only a new host gets one with the peers there are: its first run
+# usually is for it alone.
+- name: Look for a configuration from an earlier run
+  ansible.builtin.stat:
+    path: /etc/wireguard/wg0.conf
+  register: _wireguard_conf
+  when: wireguard_enabled | bool
+
+- name: Find the mesh's servers that are not in this run
+  ansible.builtin.set_fact:
+    _wireguard_absent: >-
+      {%- set out = [] -%}
+      {%- for h in groups['all'] | sort
+            if h != inventory_hostname
+            and hostvars[h].wireguard_enabled | default(false) | bool
+            and hostvars[h].wireguard_ip is defined
+            and not (hostvars[h].launch_platform is defined and hostvars[h].ansible_host is not defined)
+            and hostvars[h].wireguard_public_key is not defined -%}
+        {%- set _ = out.append(h) -%}
+      {%- endfor -%}
+      {{ out }}
+  when: wireguard_enabled | bool
+
+- name: Say what a run without all of them leaves undone
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  WireGuard: {{ _wireguard_absent | join(', ') }} took no part in this
+      run, so their keys are unknown.
+      {% if _wireguard_conf.stat.exists %}{{ inventory_hostname }} keeps the tunnel
+      configuration it has, and any change to the mesh or to
+      wireguard_admin_peers (a peer you removed, too) is not made yet.
+      {% else %}{{ inventory_hostname }} is new and gets a tunnel without them.
+      {% endif %}Run the playbook on all hosts (--tags wireguard is enough).
+  when:
+    - wireguard_enabled | bool
+    - _wireguard_absent | length > 0
+
 # =============================================================================
 # Phase 2 — deploy config, enable service, open firewall
 # =============================================================================
 
 - name: Deploy wg0.conf and enable wg-quick@wg0
   ansible.builtin.include_tasks: configure.yml
-  when: wireguard_enabled | bool
+  when:
+    - wireguard_enabled | bool
+    - _wireguard_absent | length == 0 or not _wireguard_conf.stat.exists
 
 - name: Open WireGuard port and trust wg0 interface in UFW
   ansible.builtin.include_tasks: firewall.yml
@@ -140,3 +194,5 @@
   when:
     - wireguard_enabled | bool
     - wireguard_admin_peers | length > 0
+    # A client config without a server would cut the admin off from it.
+    - _wireguard_absent | length == 0

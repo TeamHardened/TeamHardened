@@ -170,7 +170,7 @@ What only a real kernel can check, such as whether it accepts the auditd role's 
 | Port 80 is NOT open | Port 80 should only be opened by the BunkerWeb role — not by the firewall role itself |
 | Port 443 is NOT open | Same reasoning as port 80 |
 | UFW systemd unit is enabled | Firewall rules must survive a reboot |
-| After `side_effect.yml` removes port 8443 from `firewall_public_ports`: its rule is gone, while a hand-made rule, a `[managed]` rule another role still records and the SSH LIMIT rule remain; a second prune deletes nothing | [Rule pruning](../roles/firewall/README.md#rule-pruning) must close removed ports without touching anything it does not own |
+| After `side_effect.yml` removes port 8443 from `firewall_public_ports`: its rule is gone, while a hand-made rule, a `[managed]` rule another role still records, the rules for a server that took no part in the run, and the SSH LIMIT rule remain; a second prune deletes nothing | [Rule pruning](../roles/firewall/README.md#rule-pruning) must close removed ports without touching anything it does not own |
 
 ### `molecule/mail_relay/` — the mail_relay role
 
@@ -585,6 +585,8 @@ Two servers, Debian 13 and Rocky Linux 10, converge the `firewall` role with egr
 | The workstation, with its generated client config, pings both servers | The admin path works as documented |
 | Through the exit node, the workstation reaches an internet address, and is refused at once the metadata address (169.254.169.254) and a private network; the exit node answers DNS on its tunnel address and IPv6 in the tunnel works | Everything goes into the tunnel, out to the internet only, and DNS stays inside it |
 | The exit node forwards, has its NAT rule, and its forward block counted both an accept and a refusal; the other server has no exit node settings | The traffic really took that path; no other host becomes a router |
+| A run on one server alone (as `--limit`, or with the other one down) leaves `wg0.conf` as it was, and the tunnel still answers | The other server's key is unknown in such a run; written anyway, the configuration would lose it |
+| `wireguard_endpoint` set to the server's own tunnel address or an onion address is refused; an IPv6 one is published in brackets | The peers would dial the server inside its own tunnel, a lockout where SSH is open only there |
 | `wireguard_enabled: false` on one server: `wg0` is gone, `/etc/wireguard` is empty, the tools are removed, and the other server no longer reaches it | Turning WireGuard off closes the tunnel and deletes the key |
 
 ### `molecule/tailscale/` — a Headscale tailnet (firewall + tailscale roles)
@@ -623,7 +625,7 @@ A Debian 13 server converges the `firewall` role with egress filtering and the `
 | `alice-laptop` connects with AES-GCM-256, SHA-384 and X25519, gets an exit address, pings the server, reaches the internet, and is refused the metadata address; the exit node's forward block counted both | The full path works through egress filtering, and the exit goes to the internet only |
 | `bob-phone`, asking for all traffic, is narrowed to the server's address | A device without `exit_via` reaches only the host, whatever its profile asks for |
 | A device whose certificate the CA signed but the list does not name is refused | Each connection accepts only its own device's certificate |
-| No device, a bad or repeated name, `exit_via` naming a host that is no exit node, or a public subnet stops the role | A run that would build a VPN nobody can use, or route the internet into a private range, never starts |
+| No device, a bad or repeated name, `exit_via` naming no server, a public subnet, or a server name inside the tunnel stops the role | A run that would build a VPN nobody can use, route the internet into a private range, or reissue the certificate for an address no device dials, never starts |
 | On Ubuntu 26.04 and Rocky Linux 10 the role stops, naming a missing CVE, and the service is not running | Only a server with every listed fix answers the internet |
 | `strongswan_enabled: false`: the service, `ipsec0`, the keys, the certificates and the configuration are gone | Turning it off closes the VPN and deletes the server's key |
 

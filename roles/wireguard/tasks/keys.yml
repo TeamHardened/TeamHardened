@@ -53,6 +53,9 @@
     cmd: wg pubkey < /etc/wireguard/wg0.key
   register: wireguard_wg_pubkey_cmd
   changed_when: false
+  # Also in a dry run, once there is a key: without it, --check --diff
+  # would show every peer's key disappearing.
+  check_mode: "{{ ansible_check_mode and not wireguard_wg_key_stat.stat.exists }}"
   # wg pubkey is a pure mathematical derivation — deterministic, no side effects.
   # changed_when: false because the command never modifies state.
 
@@ -77,9 +80,15 @@
     - ansible_facts.os_family == 'RedHat'
     - ansible_facts.selinux.status | default('disabled') == 'enabled'
 
-# Publish this host's public key to hostvars so every other host's wg0.conf
-# template can reference it as hostvars[hostname].wireguard_public_key.
-- name: Set wireguard_public_key fact (shared across hostvars)
+# Publish this host's public key, and the address its peers dial, to hostvars
+# so every other host's wg0.conf template can reference them as
+# hostvars[hostname].wireguard_public_key. (An IPv6 address goes in brackets,
+# or its last part would be read as the port.)
+- name: Set wireguard_public_key and its endpoint as facts (shared across hostvars)
   ansible.builtin.set_fact:
     wireguard_public_key: "{{ wireguard_wg_pubkey_cmd.stdout | trim }}"
+    wireguard_public_endpoint: >-
+      {{ ('[' ~ _address ~ ']') if ':' in _address else _address }}:{{ wireguard_port }}
+  vars:
+    _address: "{{ wireguard_endpoint | string | regex_replace('^\\[(.*)\\]$', '\\1') }}"
   # No no_log needed — public keys are not secret.

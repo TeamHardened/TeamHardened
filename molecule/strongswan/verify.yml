@@ -286,15 +286,18 @@
         - { label: no device, clients: [] }
         - { label: bad name, clients: [{name: Alice_Laptop}] }
         - { label: same name twice, clients: [{name: a}, {name: a}] }
-        - { label: exit via no exit node, clients: [{name: a, exit_via: ss-client}] }
+        - { label: exit via no server, clients: [{name: a, exit_via: nowhere}] }
         - { label: public subnet, clients: [{name: a}], subnet: 8.8.8.0/24 }
+        # What the default becomes once ansible_host is the tunnel's address.
+        - { label: server name in the tunnel, clients: [{name: a}], name: 10.102.0.1 }
       loop_control:
         loop_var: case
         label: "{{ case.label }}"
 
     - name: Check that every one was refused
       ansible.builtin.assert:
-        that: (_refused | default([])) == ['no device', 'bad name', 'same name twice', 'exit via no exit node', 'public subnet']
+        that: (_refused | default([])) == ['no device', 'bad name', 'same name twice', 'exit via no server', 'public subnet',
+                                             'server name in the tunnel']
         fail_msg: "Refused: {{ _refused | default([]) }}; the others passed the checks."
 
 - name: Verify — a strongSwan without the security fixes is refused

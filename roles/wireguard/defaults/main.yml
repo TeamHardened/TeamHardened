@@ -35,6 +35,17 @@ wireguard_subnet: "10.100.0.0/24"
 # it must end in ::/64.
 wireguard_subnet6: "fd7a:57a1:3c9e:100::/64"
 
+# §doc wireguard.endpoint-setting — The address the other peers dial
+# A server's address OUTSIDE the tunnel, which the other servers and the
+# admin workstations send their encrypted packets to: a public or LAN
+# address, or a DNS name. Normally the address Ansible connects to. Set it
+# on the host's entry in hosts.yml when ansible_host is something else: the
+# host's tunnel address or onion address, once public SSH is closed
+# (firewall_ssh_public_enabled: false). Pointed at its own tunnel, no peer
+# would find the server again, so the role refuses that.
+# Learn: roles/wireguard/README.md#ssh-only-over-the-tunnel
+wireguard_endpoint: "{{ ansible_host | default(inventory_hostname) }}"
+
 # MTU for the wg0 interface. WireGuard adds 60 bytes of overhead per packet
 # (IPv4). Subtract from the physical interface MTU:
 #   Standard Ethernet (1500) - 60 = 1420

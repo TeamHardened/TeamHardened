@@ -175,7 +175,7 @@ Delete its entry from `strongswan_clients` and run the playbook: its connection,
 
 ### SSH only over the VPN
 
-Join from your workstation, set the host's `ansible_host` to `10.102.0.1` (the first address of its `strongswan_subnet`) and run once over the tunnel. Then set `firewall_ssh_public_enabled: false` and run again: the firewall checks that this run arrived over the tunnel, then removes the public SSH rule. Keep your provider's web console as the way back in.
+Join from your workstation. In `hosts.yml`, on the host's entry, set `strongswan_server_name` to the name or address the devices connect to now (the value `ansible_host` has, unless you had set another), and `ansible_host` to `10.102.0.1` (the first address of its `strongswan_subnet`). Without the first, the server's certificate would be made for an address inside the tunnel and every device would refuse the server, so the role [stops](tasks/validate.yml#L2 "§doc strongswan.checks") instead. Run once over the tunnel. Then set `firewall_ssh_public_enabled: false` and run again: the firewall checks that this run arrived over the tunnel, then removes the public SSH rule. Keep your provider's web console as the way back in.
 
 ## Where it lives in the code
 

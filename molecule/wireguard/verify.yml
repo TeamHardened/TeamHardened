@@ -354,6 +354,59 @@
         that: ufw_status.stdout is search('22/tcp\\s+LIMIT')
         fail_msg: "{{ ufw_status.stdout }}"
 
+# --limit, or the other server down: this play has one of the two, so the
+# other's key is unknown in it.
+- name: Verify — a run on one server alone keeps its tunnel
+  hosts: wg-rockylinux10
+  become: true
+  vars_files:
+    - vars.yml
+  roles:
+    - common
+  tasks:
+    - name: Read the tunnel's configuration
+      ansible.builtin.stat:
+        path: /etc/wireguard/wg0.conf
+      register: conf_before
+
+    # The admin peer is a changed one: not even that is written without the
+    # other server. The vars are on the include, because vars_files outrank
+    # play vars.
+    - name: Run the wireguard role with an IPv6 endpoint
+      ansible.builtin.include_role:
+        name: wireguard
+      vars:
+        wireguard_endpoint: "2001:db8::7"
+        wireguard_admin_peers: [{name: molecule-admin, public_key: changed, wireguard_ip: 10.100.0.200, exit_via: wg-debian13}]
+
+    - name: Read the configuration again
+      ansible.builtin.stat:
+        path: /etc/wireguard/wg0.conf
+      register: conf_after
+
+    - name: Ping the other server over the tunnel
+      ansible.builtin.command: ping -c 3 -W 2 10.100.0.1
+      changed_when: false
+
+    - name: Assert the configuration is unchanged, and the endpoint is in brackets
+      ansible.builtin.assert:
+        that:
+          - _wireguard_absent == ['wg-debian13']
+          - conf_after.stat.checksum == conf_before.stat.checksum
+          - wireguard_public_endpoint == '[2001:db8::7]:' ~ wireguard_port
+        fail_msg: "{{ [_wireguard_absent, conf_before.stat.checksum, conf_after.stat.checksum, wireguard_public_endpoint] }}"
+
+    - name: Run the role with endpoints only a tunnel has
+      ansible.builtin.include_tasks: refuse_endpoint.yml
+      loop: ["10.100.0.2", "abcdef.onion"]
+      loop_control:
+        loop_var: endpoint
+
+    - name: Assert both were refused
+      ansible.builtin.assert:
+        that: (_refused | default([])) == ['10.100.0.2', 'abcdef.onion']
+        fail_msg: "Refused: {{ _refused | default([]) }}"
+
 - name: Verify — wireguard_enabled false takes WireGuard off a server
   hosts: wg-rockylinux10
   become: true

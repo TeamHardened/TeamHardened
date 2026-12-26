@@ -59,10 +59,11 @@ PublicKey  = {{ hostvars[host].wireguard_public_key }}
 # continues to use the physical interface unchanged.
 AllowedIPs = {{ hostvars[host].wireguard_ip }}/32
 
-# Endpoint: the peer's LAN or public IP. Both sides list each other's
-# Endpoint; WireGuard uses whichever path is reachable. Update ansible_host
-# in the inventory's hosts.yml and re-run the playbook if the IP changes.
-Endpoint   = {{ hostvars[host].ansible_host | default(hostvars[host].inventory_hostname) }}:{{ wireguard_port }}
+# Endpoint: the peer's LAN or public IP, outside the tunnel. Both sides list
+# each other's Endpoint; WireGuard uses whichever path is reachable. Update
+# the peer's ansible_host (or wireguard_endpoint) in the inventory's
+# hosts.yml and re-run the playbook if the IP changes.
+Endpoint   = {{ hostvars[host].wireguard_public_endpoint }}
 
 # No PersistentKeepalive for server-to-server peers: both sides have fixed
 # Endpoints and are always reachable without keepalives.

@@ -1,0 +1,14 @@
+---
+# One refused wireguard_endpoint (verify.yml): the role must stop on it.
+- name: Check an endpoint ({{ endpoint }})
+  block:
+    - name: Run the wireguard role ({{ endpoint }})
+      ansible.builtin.include_role:
+        name: wireguard
+      vars:
+        wireguard_endpoint: "{{ endpoint }}"
+        wireguard_admin_peers: []
+  rescue:
+    - name: Note the refusal ({{ endpoint }})
+      ansible.builtin.set_fact:
+        _refused: "{{ (_refused | default([])) + ([endpoint] if ansible_failed_result.msg is search('only exists inside a tunnel') else []) }}"
