@@ -106,6 +106,25 @@ firewall_egress_allowlist: []
 # - { process: sip_trunk, proto: udp, port: "10000:20000", dest: 198.51.100.0/24, comment: "RTP to the SIP provider" }
 # port: a port, a range "low:high" (with proto tcp or udp), or "any".
 
+# §doc firewall.metadata-setting — The provider's metadata service, refused to containers
+# Every cloud answers http://169.254.169.254/ from inside a server, with the
+# server's user data, its networks and, on some clouds (AWS, Azure, Google),
+# keys to the account it belongs to. It asks for no login: being on the
+# server is enough. A web application that can be made to fetch an address of
+# an attacker's choice (server-side request forgery) is most often used to
+# read it. So no project's account and no container on a root Docker daemon
+# reaches these networks, whatever else it may reach; root still does, for
+# cloud-init. For a project that does need it, name the address in its
+# egress_ports ({ port: 80, dest: 169.254.169.254 }); for a root Docker
+# daemon's containers, set this to [] on that host.
+# Learn: roles/firewall/README.md#the-providers-metadata-service
+firewall_metadata_networks:
+  - 169.254.0.0/16 # link-local: 169.254.169.254 on every cloud, and a few more
+  - fe80::/10 # link-local over IPv6
+  - fd00:ec2::254/128 # AWS
+  - fd20:ce::254/128 # Google Cloud
+  - fd00:a9fe:a9fe::1/128 # Linode
+
 # §doc firewall.prune-setting — Rule pruning on or off
 # Learn: roles/firewall/README.md#rules-that-follow-the-configuration
 # Delete playbook-created UFW rules (comment ends in "[managed]") that are no

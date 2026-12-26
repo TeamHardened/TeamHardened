@@ -29,7 +29,7 @@ Because Docker rewrites the packet **before** the firewall looks at it, ordinary
 
 ### Containers calling out
 
-A compromised container usually tries to reach its operator. With egress filtering, the same chain lets containers open connections only to an allow-list. Docker's firewall sees addresses, not containers, so the list is shared by every container on the server (the [projects](../projects/README.md) role gives each project its own).
+A compromised container usually tries to reach its operator. With egress filtering, the same chain lets containers open connections only to an allow-list. Docker's firewall sees addresses, not containers, so the list is shared by every container on the server (the [projects](../projects/README.md) role gives each project its own). With or without that list, no container reaches [the provider's metadata service](../firewall/README.md#the-providers-metadata-service).
 
 ### Safer daemon defaults
 
@@ -42,8 +42,9 @@ A few daemon settings close common escape routes for every container at once, wh
 | Threat | Mitigation in the code |
 |---|---|
 | A tampered Docker package | [the repository key checked](tasks/install.yml#L83 "§doc docker.key") against [a pinned fingerprint](vars/Debian.yml#L35 "§doc docker.fingerprint-debian") |
-| Published ports open behind the firewall's back | [UFW owns DOCKER-USER](tasks/ufw_docker.yml#L2 "§doc docker.ufw"), [its rules](templates/ufw-docker-after.rules.j2#L25 "§doc docker.after-rules") |
-| A compromised container calling out | [the container allow-list](tasks/ufw_docker.yml#L85 "§doc docker.egress") |
+| Published ports open behind the firewall's back | [UFW owns DOCKER-USER](tasks/ufw_docker.yml#L2 "§doc docker.ufw"), [its rules](templates/ufw-docker-after.rules.j2#L26 "§doc docker.after-rules") |
+| A compromised container calling out | [the container allow-list](tasks/ufw_docker.yml#L87 "§doc docker.egress") |
+| A container reading the provider's metadata service (user data, cloud keys) | [refused](templates/ufw-docker-after.rules.j2#L48 "§doc docker.metadata") whether or not egress is filtered |
 | Privilege escalation inside a container, lateral movement | [daemon defaults](templates/daemon.json.j2#L1 "§doc docker.daemon"), [warned when relaxed](tasks/main.yml#L37 "§doc docker.daemon-deploy") |
 | Docker access handed to the wrong person | [the docker group managed by the users role](tasks/main.yml#L123 "§doc docker.group") |
 
@@ -80,7 +81,7 @@ A few daemon settings close common escape routes for every container at once, wh
 >
 > The role writes a block at the end of UFW's `after.rules` and `after6.rules` that declares and fills `DOCKER-USER`; UFW loads it at boot and on every reload, and Docker leaves its contents alone. In the chain, replies pass; a new connection to a published port (conntrack state `DNAT`) goes to UFW's route rules and is otherwise logged as `[UFW DOCKER BLOCK]` and dropped; traffic between containers is left to Docker's own isolation; a container's new outbound connection meets the allow-list. Compared with the upstream [ufw-docker 🡽](https://github.com/chaifeng/ufw-docker) design, private source addresses get no free pass (on a cloud network every neighbour would reach every port), and container-to-container traffic is not accepted (that would bypass `icc: false`). The order of starts does not matter: at boot UFW creates the chain before Docker starts; a Docker restart leaves it untouched; a UFW reload replaces its contents without duplicates; `ufw disable` leaves published ports **unreachable**, failing closed. In `container_platform: kubernetes` Docker writes no firewall rules and the block is removed: the cluster network plugin's policies govern pod traffic.
 >
-> **In the code:** [the overview](tasks/ufw_docker.yml#L2 "§doc docker.ufw"), [the rules](templates/ufw-docker-after.rules.j2#L25 "§doc docker.after-rules").
+> **In the code:** [the overview](tasks/ufw_docker.yml#L2 "§doc docker.ufw"), [the rules](templates/ufw-docker-after.rules.j2#L26 "§doc docker.after-rules").
 
 </details>
 
@@ -91,7 +92,7 @@ A few daemon settings close common escape routes for every container at once, wh
 >
 > The list is every `firewall_egress_allowlist` entry with `process: docker_user`, shared by all containers. (A project's `egress_ports` belong to its own account, never to this list: [projects](../projects/README.md#firewall).) **Mode A** (egress filtering off, or any entry with `port: "any"`) restricts nothing. **Mode B** allows only the listed `proto`/`port`/`dest` and logs the rest as `[UFW DOCKER EGRESS BLOCK]`, which the [logging](../logging/README.md) role reports. Destinations must be addresses, never host names: UFW loads these rules at boot, before DNS works, and a name would stop UFW from starting. Containers' DNS needs no entry: with a `dns_provider` they ask the host's resolver, which this filter never sees, and DNS to any other server is refused before it ([containers' DNS](../dns/README.md#on-your-runtime)); with `dns_provider: dhcp` list `udp` and `tcp` port 53.
 >
-> **Configurable:** `firewall_egress_enabled`, `firewall_egress_allowlist`. **In the code:** [the allow-list](tasks/ufw_docker.yml#L85 "§doc docker.egress").
+> **Configurable:** `firewall_egress_enabled`, `firewall_egress_allowlist`. **In the code:** [the allow-list](tasks/ufw_docker.yml#L87 "§doc docker.egress").
 
 </details>
 
@@ -161,7 +162,7 @@ Docker's packages come from Docker's repository, which the distribution's update
 
 - **Settings you change:** [`container_platform`](../common/defaults/main/host.yml#L16 "§doc projects.platform-setting"); [the Docker settings](defaults/main.yml#L10 "§doc docker.settings").
 - **Installation**: [overview](tasks/main.yml#L2 "§doc docker.install") · [Docker CE from a verified repository](tasks/install.yml#L2 "§doc docker.install-tasks") · [the key check](tasks/install.yml#L83 "§doc docker.key") · [daemon.json](tasks/main.yml#L37 "§doc docker.daemon-deploy") · [the docker group](tasks/main.yml#L123 "§doc docker.group"); [the daemon settings](templates/daemon.json.j2#L1 "§doc docker.daemon"); the pins: [Debian, Ubuntu](vars/Debian.yml#L35 "§doc docker.fingerprint-debian") · [Rocky, AlmaLinux](vars/RedHat.yml#L34 "§doc docker.fingerprint-redhat")
-- **The firewall**: [UFW owns DOCKER-USER](tasks/ufw_docker.yml#L2 "§doc docker.ufw") · [the allow-list](tasks/ufw_docker.yml#L85 "§doc docker.egress") · [the rules](templates/ufw-docker-after.rules.j2#L25 "§doc docker.after-rules")
+- **The firewall**: [UFW owns DOCKER-USER](tasks/ufw_docker.yml#L2 "§doc docker.ufw") · [the allow-list](tasks/ufw_docker.yml#L87 "§doc docker.egress") · [the rules](templates/ufw-docker-after.rules.j2#L26 "§doc docker.after-rules")
 - **Modes**: [Kubernetes nodes](tasks/mode_kubernetes.yml#L2 "§doc docker.k8s")
 
 ## Trade-offs

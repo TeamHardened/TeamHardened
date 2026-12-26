@@ -147,22 +147,39 @@ COMMIT
 # server, a container image's own or the provider's in plain text, ends at
 # the refusal below and is logged.
 {%   endif %}
+{%   set metadata %}
+{# §doc firewall.metadata — The provider's metadata service refused #}
+# Never the hosting provider's metadata service, whatever is allowed below:
+# at the same address in every cloud, it hands whoever asks this server's
+# user data and network details and, on some clouds, keys to the account the
+# server belongs to. A web application tricked into fetching an address of
+# an attacker's choice (SSRF) is most often sent there. Only an egress_ports
+# entry that names the address itself comes before this.
+{%     for n in firewall_metadata_networks if (firewall_owner_rules_family == '6') == (':' in n) %}
+-A {{ p }}-uid-{{ a.uid }} -d {{ n }} -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[{{ p | upper | replace('-', ' ') }} EGRESS BLOCK] "
+-A {{ p }}-uid-{{ a.uid }} -d {{ n }} -j REJECT
+{%     endfor %}
+{%   endset %}
 {%   if a.kind == 'pull' %}
+{{ metadata -}}
 # Image downloads: registries are HTTPS-only. Registries sit behind CDNs
 # whose addresses change, so this account — and only this one — gets
 # tcp/443 to anywhere. It runs no containers.
 -A {{ p }}-uid-{{ a.uid }} -p tcp --dport 443 -j ACCEPT
 {%   elif a.kind == 'build' %}
+{{ metadata -}}
 # Image builds: base images and package installs in RUN steps. This account
 # only ever produces its own project's images.
 -A {{ p }}-uid-{{ a.uid }} -p tcp --dport 80 -j ACCEPT
 -A {{ p }}-uid-{{ a.uid }} -p tcp --dport 443 -j ACCEPT
-{%   elif a.egress_any %}
-# egress_ports contains port "any": this account is not restricted beyond
-# the host's own egress policy.
--A {{ p }}-uid-{{ a.uid }} -j RETURN
 {%   else %}
-{%     for e in a.egress %}
+{#   The entries that name a destination, the metadata service refused, then
+     the entries for anywhere. #}
+{%     for named in [true, false] %}
+{%       if not named %}
+{{ metadata -}}
+{%       endif %}
+{%       for e in a.egress if (e.dest | default('any') | string != 'any') == named and e.port | default('') | string != 'any' %}
 {%       set dest = e.dest | default('any') | string %}
 {%       if (dest == 'any' or (firewall_owner_rules_family == '6') == (':' in dest)) and e.proto == 'icmp' %}
 {# §doc firewall.egress-icmp — Pings to the listed destinations #}
@@ -177,7 +194,13 @@ COMMIT
 -A {{ p }}-uid-{{ a.uid }} -p {{ proto }}{{ (' -d ' ~ dest) if dest != 'any' else '' }} --dport {{ e.port }} -m comment --comment "{{ e.comment | regex_replace('[^A-Za-z0-9 ._:/+()-]', '') | truncate(200, true, '') }}" -j ACCEPT
 {%         endfor %}
 {%       endif %}
+{%       endfor %}
 {%     endfor %}
+{%     if a.egress_any %}
+# egress_ports contains port "any": this account is not restricted beyond
+# the host's own egress policy.
+-A {{ p }}-uid-{{ a.uid }} -j RETURN
+{%     endif %}
 {%   endif %}
 -A {{ p }}-uid-{{ a.uid }} -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[{{ p | upper | replace('-', ' ') }} EGRESS BLOCK] "
 -A {{ p }}-uid-{{ a.uid }} -j REJECT

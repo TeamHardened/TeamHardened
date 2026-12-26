@@ -17,6 +17,7 @@
       * No "-i docker0 -o docker0 -j ACCEPT": an ACCEPT here would bypass
         Docker's own icc=false isolation; RETURN lets Docker decide.
       * Optional container egress allow-list (firewall_egress_enabled).
+      * Never the provider's metadata service (firewall_metadata_networks).
     Every line is explained in roles/docker/tasks/ufw_docker.yml and
     roles/docker/README.md ("Container traffic and UFW").
     ========================================================================== -#}
@@ -44,8 +45,17 @@
 -A DOCKER-USER {{ i }} -o docker0 -j RETURN
 -A DOCKER-USER {{ i }} -o br-+ -j RETURN
 {% endfor %}
+{# §doc docker.metadata — The provider's metadata service refused #}
+# 4. No container reaches the hosting provider's metadata service, which
+#    hands whoever asks this server's user data and, on some clouds, keys to
+#    the account it belongs to (firewall_metadata_networks).
+{% for n in firewall_metadata_networks if (ufw_docker_family == '6') == (':' in n) %}
+{%   for i in bridges_in %}
+-A DOCKER-USER {{ i }} -d {{ n }} -j {{ p }}-docker-logging-deny
+{%   endfor %}
+{% endfor %}
 {% if ufw_docker_egress_restricted | bool %}
-# 4. Containers opening NEW outbound connections: only the allow-list below.
+# 5. Containers opening NEW outbound connections: only the allow-list below.
 {% for i in bridges_in %}
 -A DOCKER-USER {{ i }} -j {{ p }}-docker-egress
 {% endfor %}
@@ -61,10 +71,10 @@
 -A {{ p }}-docker-egress-deny -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW DOCKER EGRESS BLOCK] "
 -A {{ p }}-docker-egress-deny -j DROP
 {% else %}
-# 4. Container egress is not restricted (firewall_egress_enabled is false,
+# 5. Container egress is not restricted (firewall_egress_enabled is false,
 #    or a docker_user entry allows port "any"): Docker's own rules apply.
 {% endif %}
-# 5. Everything else (including routed traffic that has nothing to do with
+# 6. Everything else (including routed traffic that has nothing to do with
 #    Docker) continues to Docker's chains and then UFW's own FORWARD rules.
 -A DOCKER-USER -j RETURN
 -A {{ p }}-docker-logging-deny -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW DOCKER BLOCK] "

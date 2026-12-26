@@ -78,6 +78,36 @@
   changed_when: false
   failed_when: chk_egress_denied.rc == 0
 
+- name: "[{{ phase }}] Stand in for the provider's metadata service"
+  ansible.builtin.shell: |
+    # A stand-in for the provider's metadata service, at its address: on
+    # port 4443, which the allow-list opens to anywhere.
+    if ! ip netns list | grep -q '^meta'; then
+      ip netns add meta
+      ip link add meta0 type veth peer name meta1 netns meta
+      ip addr add 169.254.169.253/30 dev meta0 && ip link set meta0 up
+      ip -n meta addr add 169.254.169.254/30 dev meta1 && ip -n meta link set meta1 up
+      ip -n meta route add default via 169.254.169.253
+      mkdir -p /srv/meta && echo user-data > /srv/meta/index.html
+      nohup ip netns exec meta python3 -m http.server 4443 -d /srv/meta >/dev/null 2>&1 &
+      sleep 2
+    fi
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: "[{{ phase }}] The host reaches the metadata service"
+  ansible.builtin.command: curl -sS -m 5 http://169.254.169.254:4443/
+  register: chk_meta_host
+  changed_when: false
+  failed_when: "'user-data' not in chk_meta_host.stdout"
+
+- name: "[{{ phase }}] A container cannot, though its port is open to anywhere"
+  ansible.builtin.command: docker exec webtest-web-1 wget -q -T 4 -O - http://169.254.169.254:4443/
+  register: chk_meta_denied
+  changed_when: false
+  failed_when: chk_meta_denied.rc == 0
+
 - name: "[{{ phase }}] The host itself still reaches peer tcp/4444 (host egress rule — proves the drop above is the container filter)"
   ansible.builtin.command: curl -sS -m 5 http://{{ peer_ip }}:4444/
   register: chk_host_egress

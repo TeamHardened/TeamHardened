@@ -31,10 +31,12 @@
 #        everything else is logged ("[UFW DOCKER BLOCK]") and dropped.
 #     3. container ↔ container across Docker bridges → RETURN (Docker's own
 #        icc / network isolation decides).
-#     4. Mode B egress only: NEW connections from containers (in on docker0 or
+#     4. containers → the hosting provider's metadata service: logged and
+#        dropped (firewall_metadata_networks).
+#     5. Mode B egress only: NEW connections from containers (in on docker0 or
 #        br-*) → per-port allow-list, then logged ("[UFW DOCKER EGRESS
 #        BLOCK]") drop.
-#     5. everything else → RETURN to Docker's chains / UFW's FORWARD rules.
+#     6. everything else → RETURN to Docker's chains / UFW's FORWARD rules.
 #
 # WHY UFW AND NOT A PERSISTENCE PACKAGE (iptables-persistent etc.)
 #   Rules written with the iptables module need a second tool to survive a
