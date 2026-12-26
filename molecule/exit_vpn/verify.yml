@@ -225,6 +225,8 @@
         - { label: no clients, settings: { provider: mullvad } }
         - { label: no exit node, settings: { clients_from: [wireguard] }, exit: false }
         - { label: strongswan not an exit node, settings: { clients_from: [strongswan] } }
+        # A Tailscale exit node: refused all the same (its clients' DNS).
+        - { label: tailscale, settings: { clients_from: [wireguard, tailscale] }, tailscale: true }
         - { label: option in location, settings: { clients_from: [wireguard], location: se --help } }
         - { label: no account, settings: { clients_from: [wireguard] }, account: "" }
         - { label: short account, settings: { clients_from: [wireguard] }, account: "1234" }
@@ -237,7 +239,7 @@
         that:
           - >-
             _refused | default([]) == ['nym', 'unknown key', 'no clients', 'no exit node',
-            'strongswan not an exit node', 'option in location', 'no account', 'short account']
+            'strongswan not an exit node', 'tailscale', 'option in location', 'no account', 'short account']
         fail_msg: "Refused: {{ _refused | default([]) }}"
 
 - name: Verify — turning it off

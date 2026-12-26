@@ -10,6 +10,8 @@
       vars:
         exit_vpn: "{{ case.settings }}"
         wireguard_exit_node: "{{ case.exit | default(true) }}"
+        tailscale_enabled: "{{ case.tailscale | default(false) }}"
+        tailscale_advertise_exit_node: "{{ case.tailscale | default(false) }}"
         vault_mullvad_account: "{{ case.account | default('0' * 16) }}"
   rescue:
     - name: Note the refusal ({{ case.label }})

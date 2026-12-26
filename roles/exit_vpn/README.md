@@ -6,7 +6,7 @@
 
 On an exit node, the exit VPN sends the clients' internet traffic out through Mullvad instead of the host's own uplink, from a network namespace of its own, so the sites they visit never see the host's address while the host's own traffic stays direct.
 
-**Assumes:** an exit node: [WireGuard](../wireguard/README.md#an-exit-node) (`wireguard_exit_node`), [strongSwan](../strongswan/README.md#an-exit-node) (`strongswan_exit_node`) or [Tailscale](../tailscale/README.md) (`tailscale_advertise_exit_node`), and a Mullvad account. **Builds on:** [the firewall](../firewall/README.md), whose exit-node block still refuses private networks. Off by default ([`exit_vpn`](defaults/main.yml#L10 "§doc exit_vpn.enable-setting")).
+**Assumes:** an exit node: [WireGuard](../wireguard/README.md#an-exit-node) (`wireguard_exit_node`) or [strongSwan](../strongswan/README.md#an-exit-node) (`strongswan_exit_node`), and a Mullvad account. Not Tailscale's, for now (see [Trade-offs](#trade-offs)). **Builds on:** [the firewall](../firewall/README.md), whose exit-node block still refuses private networks. Off by default ([`exit_vpn`](defaults/main.yml#L10 "§doc exit_vpn.enable-setting")).
 
 ## Concepts
 
@@ -20,7 +20,7 @@ The host's own traffic does not: package updates, alert mail and its own DNS ove
 
 A **network namespace** is a separate network stack inside the same Linux kernel: its own interfaces, routes and firewall. Mullvad's daemon runs inside one, named `exitvpn`, so its tunnel, its routes and its lockdown firewall exist there alone and never touch the host's. A **veth pair**, a virtual cable with one end on the host (`exitvpn0`) and one inside (`exitvpn1`), links the two.
 
-**Policy routing** then picks the path by where a packet came from, not only where it goes: a packet that arrives from the clients' tunnels (`wg0`, `ipsec0`, `tailscale0`) is looked up in a routing table of its own, `exitvpn`, whose default route points into the namespace. Under it lies an *unreachable* route: while the namespace or the tunnel is down, the clients' traffic is refused, never looked up in the host's own table and sent out directly. That is **failing closed**.
+**Policy routing** then picks the path by where a packet came from, not only where it goes: a packet that arrives from the clients' tunnels (`wg0`, `ipsec0`) is looked up in a routing table of its own, `exitvpn`, whose default route points into the namespace. Under it lies an *unreachable* route: while the namespace or the tunnel is down, the clients' traffic is refused, never looked up in the host's own table and sent out directly. That is **failing closed**.
 
 ### Lockdown
 
@@ -49,7 +49,7 @@ Mullvad's **lockdown mode** blocks everything in the namespace that does not go 
 
 > **Only the daemon, its command line and two resources, from Mullvad's .deb.**
 >
-> Mullvad's repositories install the desktop app, with its Electron interface's dependencies, and its install script starts the daemon in the host's own namespace. The run downloads the .deb instead, checks its SHA-256 and its signature, and unpacks only what it needs into `/opt/mullvad/<version>/`, with `ar` and `tar`, on every family alike. A new release is a change of [`exit_vpn_mullvad_version` and `exit_vpn_mullvad_deb_sha256`](defaults/main.yml#L39 "§doc exit_vpn.settings").
+> Mullvad's repositories install the desktop app, with its Electron interface's dependencies, and its install script starts the daemon in the host's own namespace. The run downloads the .deb instead, checks its SHA-256 and its signature, and unpacks only what it needs into `/opt/mullvad/<version>/`, with `ar` and `tar`, on every family alike. A new release is a change of [`exit_vpn_mullvad_version` and `exit_vpn_mullvad_deb_sha256`](defaults/main.yml#L41 "§doc exit_vpn.settings").
 >
 > **In the code:** [the download and checks](tasks/install.yml#L2 "§doc exit_vpn.install"), [the signature](tasks/install.yml#L69 "§doc exit_vpn.signature").
 
@@ -112,8 +112,8 @@ Set `exit_vpn: {}` and run again: the daemon logs out (freeing its slot), and th
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off, and Mullvad's options](defaults/main.yml#L10 "§doc exit_vpn.enable-setting"); [the namespace, the routes, the check, the pin](defaults/main.yml#L39 "§doc exit_vpn.settings"); the account in `vault/secrets.yml.example`.
-- **The role:** [what it sets up](tasks/main.yml#L2 "§doc exit_vpn.overview") · [the checks](tasks/validate.yml#L2 "§doc exit_vpn.checks") · [only an exit node's clients](tasks/validate.yml#L68 "§doc exit_vpn.exit-check") · [the routing table](tasks/configure.yml#L6 "§doc exit_vpn.table") · [turning it off](tasks/remove.yml#L2 "§doc exit_vpn.remove")
+- **Settings you change:** [on or off, and Mullvad's options](defaults/main.yml#L10 "§doc exit_vpn.enable-setting"); [the namespace, the routes, the check, the pin](defaults/main.yml#L41 "§doc exit_vpn.settings"); the account in `vault/secrets.yml.example`.
+- **The role:** [what it sets up](tasks/main.yml#L2 "§doc exit_vpn.overview") · [the checks](tasks/validate.yml#L2 "§doc exit_vpn.checks") · [only an exit node's clients](tasks/validate.yml#L95 "§doc exit_vpn.exit-check") · [the routing table](tasks/configure.yml#L6 "§doc exit_vpn.table") · [turning it off](tasks/remove.yml#L2 "§doc exit_vpn.remove")
 - **Units and scripts:** [the namespace](templates/exitvpn-netns.service.j2#L2 "§doc exit_vpn.netns") · [the daemon](templates/exitvpn-mullvad.service.j2#L2 "§doc exit_vpn.daemon") · [its settings](templates/exitvpn-mullvad.j2#L6 "§doc exit_vpn.configure") · [the health check](templates/exitvpn-check.j2#L6 "§doc exit_vpn.check")
 - **Elsewhere:** [the exit node's own block](../firewall/tasks/exit_forward.yml#L2 "§doc firewall.exit-forward") (firewall role)
 
@@ -124,6 +124,7 @@ Set `exit_vpn: {}` and run again: the daemon logs out (freeing its slot), and th
 - **No internet while the tunnel is down:** failing closed means a Mullvad outage, an expired account or a full set of device slots cuts the clients off. The health check alerts on it.
 - **Slower:** two more hops (three with multihop), and DAITA adds padding traffic.
 - **Each release by hand:** the package is pinned, so a new Mullvad release arrives with a change of the pin, not by itself.
+- **Not for Tailscale's clients, for now:** a Tailscale device using an exit node sends its DNS lookups to the exit node's own Tailscale daemon, not to port 53, and that daemon answers them through the host's resolver, outside Mullvad's tunnel; Tailscale's firewall also accepts their traffic before UFW's. `clients_from: [tailscale]` is [refused](tasks/validate.yml#L69 "§doc exit_vpn.no-tailscale"). For Tailscale devices, Tailscale sells Mullvad exit nodes of its own ([Mullvad exit nodes 🡽](https://tailscale.com/kb/1258/mullvad-exit-nodes)).
 - **Mesh traffic through the exit node:** a client's packets to other WireGuard or tailnet members routed through this host go into the namespace too, where they are refused; reach them directly.
 
 ## Going further

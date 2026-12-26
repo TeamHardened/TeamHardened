@@ -9,17 +9,17 @@
 
 # §doc exit_vpn.enable-setting — Exit clients out through a VPN provider
 # =============================================================================
-# An exit node (wireguard_exit_node, strongswan_exit_node,
-# tailscale_advertise_exit_node) sends its clients' internet traffic out
-# through its own uplink: the sites they visit see this host's address, and
-# its provider sees where they go. With exit_vpn, that traffic leaves through
-# a VPN provider's tunnel instead, run in a network namespace of its own;
-# the host's own traffic (updates, alert mail, DNS over TLS) stays direct.
+# An exit node (wireguard_exit_node, strongswan_exit_node) sends its
+# clients' internet traffic out through its own uplink: the sites they
+# visit see this host's address, and its provider sees where they go.
+# With exit_vpn, that traffic leaves through a VPN provider's tunnel
+# instead, run in a network namespace of its own; the host's own traffic
+# (updates, alert mail, DNS over TLS) stays direct.
 #
 # Off by default ({}). To turn it on, on an exit node:
 #   exit_vpn:
 #     provider: mullvad                 # the only provider for now
-#     clients_from: [wireguard, strongswan, tailscale]   # which exits' clients
+#     clients_from: [wireguard, strongswan]   # which exits' clients
 #     location: se                      # where the traffic leaves (optional)
 #     entry_location: ch                # multihop's entry server (optional)
 #     multihop: true                    # two servers, in two countries
@@ -29,7 +29,9 @@
 # Lockdown (nothing leaves the namespace except through the tunnel) is
 # always on: it cannot be turned off here.
 #
-# provider: nym is refused for now (NymVPN works as a sample only).
+# provider: nym is refused for now (NymVPN works as a sample only), and so
+# is clients_from: [tailscale]: Tailscale's clients send their DNS to
+# tailscaled, which would resolve it outside the tunnel (tasks/validate.yml).
 # Turning it off again ({} on a host that had it) logs the daemon out of
 # the account, which frees its device slot, and removes everything.
 # Learn: roles/exit_vpn/README.md#out-through-a-vpn-provider

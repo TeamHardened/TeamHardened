@@ -9,6 +9,7 @@
 #   - every client source in clients_from is an exit node on this host:
 #     routing clients that never arrive here would protect nothing, and a
 #     list that names none would set up a tunnel for no one;
+#   - no Tailscale clients, for now (below);
 #   - the account number (vault_mullvad_account) is 16 digits;
 #   - an x86-64 host: the pinned package and its hash are amd64's.
 # =============================================================================
@@ -63,6 +64,32 @@
       is a 10.x.y.z/30 that starts at a multiple of 4. Got
       {{ _exit_vpn | to_json }}, exit_vpn_veth_subnet
       {{ exit_vpn_veth_subnet | to_json }}.
+    quiet: true
+
+# §doc exit_vpn.no-tailscale — Tailscale's clients refused, for now
+# Tailscale's exit-node clients would not get what this role promises:
+#   - their DNS: by default a device using an exit node sends every lookup
+#     to the exit node's tailscaled (its peer API, not port 53), which
+#     resolves it through the host's own /etc/resolv.conf: the host's DNS
+#     over TLS, from the host's address, outside Mullvad's tunnel. The
+#     redirect to Mullvad's resolver never sees it;
+#   - the firewall: tailscaled's own chains (ts-input, ts-forward) accept
+#     everything from tailscale0 before UFW's, so the refusals that back
+#     up the policy routing (anything not into the namespace) never apply
+#     to them.
+# Their traffic itself still meets the routing rule first, and fails
+# closed; the lookups do not. Refused until that has a design of its own.
+- name: Refuse Tailscale's clients (their DNS would leave outside the tunnel)
+  ansible.builtin.assert:
+    that: "'tailscale' not in _exit_vpn.clients_from"
+    fail_msg: >-
+      exit_vpn cannot take clients_from tailscale yet: a Tailscale device
+      using this exit node sends its DNS lookups to tailscaled here, which
+      answers them through the host's own resolver, outside Mullvad's
+      tunnel, and tailscaled's firewall accepts their traffic before UFW's.
+      Take tailscale out of clients_from. For Tailscale devices, use
+      Tailscale's own Mullvad exit nodes, or a WireGuard or strongSwan
+      exit node with exit_vpn (roles/exit_vpn/README.md#trade-offs).
     quiet: true
 
 # §doc exit_vpn.exit-check — Only an exit node's clients
