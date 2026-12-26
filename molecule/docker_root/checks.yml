@@ -80,7 +80,7 @@
 
 - name: "[{{ phase }}] Stand in for the provider's metadata service"
   ansible.builtin.shell: |
-    # A stand-in for the provider's metadata service, at its address: on
+    # A stand-in for the cloud metadata service, at its address: on
     # port 4443, which the allow-list opens to anywhere.
     if ! ip netns list | grep -q '^meta'; then
       ip netns add meta
