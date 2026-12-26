@@ -1,0 +1,71 @@
+# Managed by Ansible (exit_vpn role) — do not edit manually.
+{# §doc exit_vpn.tailscaled — The Tailscale exit node inside the namespace #}
+# A second tailscaled, a node of its own in the tailnet
+# ({{ exit_vpn_tailscale_hostname }}), run inside the namespace "{{ exit_vpn_netns }}" as an exit node
+# for Tailscale devices. Everything it sends leaves from the namespace,
+# so through Mullvad's tunnel: its own calls to Tailscale's servers and
+# relays, the connections it makes for the devices using it, and their
+# DNS lookups, which it answers from the resolver it sees as
+# /etc/resolv.conf (Mullvad's, {{ exit_vpn_mullvad_dns }}, reachable only through the tunnel).
+#
+# Userspace networking (--tun=userspace-networking): no tunnel device, no
+# routes, no firewall rules of its own. It relays each device's TCP and UDP
+# itself, as connections it opens from this account ({{ exit_vpn_ts_user }}), which the
+# namespace's firewall lets out only through Mullvad's tunnel and never to
+# a private network (exitvpn-netns.service). So it needs no root and no
+# capability at all. The host's own tailscaled (tailscale0, for SSH and
+# admin tools) is a separate node, untouched.
+[Unit]
+Description=Tailscale exit node through the exit VPN (in {{ exit_vpn_netns }})
+Requires=exitvpn-netns.service
+After=exitvpn-netns.service exitvpn-mullvad.service
+
+[Service]
+NetworkNamespacePath=/run/netns/{{ exit_vpn_netns }}
+User={{ exit_vpn_ts_user }}
+Group={{ exit_vpn_ts_user }}
+# --port=0: any free UDP port. Nothing reaches it from outside (Mullvad
+# forwards no ports), so peers always meet it through Tailscale's relays.
+ExecStart=/usr/sbin/tailscaled --tun=userspace-networking --statedir={{ exit_vpn_ts_state_dir }} --socket={{ exit_vpn_ts_socket }} --port=0
+Restart=on-failure
+RestartSec=10
+
+# ---- sandbox -----------------------------------------------------------
+# Its node key and state, root's and its own alone (0700); its socket,
+# which root's `tailscale --socket=...` talks to.
+StateDirectory=exitvpn-ts
+StateDirectoryMode=0700
+RuntimeDirectory=exitvpn-ts
+RuntimeDirectoryMode=0755
+# The resolver it answers the devices' lookups from: Mullvad's, through
+# the tunnel, never the host's own.
+BindReadOnlyPaths={{ exit_vpn_ts_resolv }}:/etc/resolv.conf
+# No capability, no device node, a read-only system: a bug in it reaches
+# only its own state.
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

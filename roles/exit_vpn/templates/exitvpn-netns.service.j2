@@ -58,6 +58,29 @@ ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} iptables -w -P FORWARD DR
 ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} iptables -w -A FORWARD -i {{ exit_vpn_veth_ns }} -o {{ exit_vpn_mullvad_tunnel }} -j ACCEPT
 ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} iptables -w -A FORWARD -i {{ exit_vpn_mullvad_tunnel }} -o {{ exit_vpn_veth_ns }} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} sysctl -q -w net.ipv4.ip_forward=1
+{% if exit_vpn_tailscale | bool %}
+{# §doc exit_vpn.ts-output — The Tailscale exit node out through the tunnel only #}
+# The Tailscale exit node (exitvpn-tailscaled.service) relays its devices'
+# traffic as connections of its own, from the account {{ exit_vpn_ts_user }}: they are
+# this namespace's output, not forwarded packets, so the forward policy
+# above never sees them. This chain gives them the same two promises:
+#   - out through Mullvad's tunnel ({{ exit_vpn_mullvad_tunnel }}) only, never through the
+#     host directly, whether or not Mullvad's own lockdown is in place;
+#   - never to a private network, link-local address or the cloud's
+#     metadata service (exit_node_blocked_networks, as for every exit
+#     node), except Mullvad's resolver, which answers the devices' lookups.
+ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} iptables -w -N exitvpn-tailscale
+ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} iptables -w -A OUTPUT -m owner --uid-owner {{ exit_vpn_ts_user }} -j exitvpn-tailscale
+ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} iptables -w -A exitvpn-tailscale -o lo -j ACCEPT
+{%   for p in ['udp', 'tcp'] %}
+ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} iptables -w -A exitvpn-tailscale -o {{ exit_vpn_mullvad_tunnel }} -d {{ exit_vpn_mullvad_dns }} -p {{ p }} --dport 53 -j ACCEPT
+{%   endfor %}
+{%   for n in exit_node_blocked_networks if ':' not in n %}
+ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} iptables -w -A exitvpn-tailscale -d {{ n }} -j REJECT --reject-with icmp-admin-prohibited
+{%   endfor %}
+ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} iptables -w -A exitvpn-tailscale -o {{ exit_vpn_mullvad_tunnel }} -j ACCEPT
+ExecStart=/usr/sbin/ip netns exec {{ exit_vpn_netns }} iptables -w -A exitvpn-tailscale -j REJECT --reject-with icmp-admin-prohibited
+{% endif %}
 # The host already hides each client behind {{ exit_vpn_veth_host_ip }} (the tunnels' own
 # masquerade rules); here that address is hidden behind the tunnel's, so
 # Mullvad's relay sees one address it gave out, and replies find their way.

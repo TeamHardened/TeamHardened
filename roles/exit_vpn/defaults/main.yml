@@ -16,10 +16,17 @@
 # instead, run in a network namespace of its own; the host's own traffic
 # (updates, alert mail, DNS over TLS) stays direct.
 #
+# For Tailscale devices, clients_from: [tailscale] adds a Tailscale exit
+# node of its own, inside the namespace: a second node in the tailnet
+# (exit_vpn_tailscale_hostname, below), enrolled with
+# vault_exit_vpn_tailscale_authkey. The host's own Tailscale node
+# (tailscale_enabled) stays as it is, for SSH and admin tools, and must
+# not be an exit node itself (tailscale_advertise_exit_node: false).
+#
 # Off by default ({}). To turn it on, on an exit node:
 #   exit_vpn:
 #     provider: mullvad                 # the only provider for now
-#     clients_from: [wireguard, strongswan]   # which exits' clients
+#     clients_from: [wireguard, strongswan, tailscale]   # which clients
 #     location: se                      # where the traffic leaves (optional)
 #     entry_location: ch                # multihop's entry server (optional)
 #     multihop: true                    # two servers, in two countries
@@ -29,9 +36,7 @@
 # Lockdown (nothing leaves the namespace except through the tunnel) is
 # always on: it cannot be turned off here.
 #
-# provider: nym is refused for now (NymVPN works as a sample only), and so
-# is clients_from: [tailscale]: Tailscale's clients send their DNS to
-# tailscaled, which would resolve it outside the tunnel (tasks/validate.yml).
+# provider: nym is refused for now (NymVPN works as a sample only).
 # Turning it off again ({} on a host that had it) logs the daemon out of
 # the account, which frees its device slot, and removes everything.
 # Learn: roles/exit_vpn/README.md#out-through-a-vpn-provider
@@ -68,7 +73,15 @@ exit_vpn_check_interval_minutes: 10
 exit_vpn_mullvad_version: "2026.6"
 exit_vpn_mullvad_deb_sha256: 2fd44cb7c8f284ec03c98d0b8a519db49666f0a155c769792cce8c7ebf08174d
 
+# The Tailscale exit node inside the namespace (clients_from: [tailscale]):
+# its name in the tailnet, and the tags it asks for (each one must be in
+# the tailnet policy's tagOwners, as for the host's own node). Both take
+# effect when it first enrolls; the name is kept in step afterwards.
+# Learn: roles/exit_vpn/README.md#tailscales-clients-an-exit-node-of-its-own
+exit_vpn_tailscale_hostname: "{{ (tailscale_hostname | default(server_hostname)).split('.')[0] }}-mullvad"
+exit_vpn_tailscale_tags: "{{ tailscale_tags | default([]) }}"
+
 # Tests only (a test with no Mullvad account): download, check and unpack
 # the package, set up the namespace, routes and firewall, but never start
-# the daemon or log in. Leave it false.
+# the daemon or log in (nor enroll the Tailscale exit node). Leave it false.
 exit_vpn_test_no_mullvad: false

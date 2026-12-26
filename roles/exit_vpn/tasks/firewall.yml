@@ -16,9 +16,9 @@
 # ufw-before-forward, so the one written later in the file wins: this
 # block is kept after the firewall role's.
 #
-# Tailscale's clients are refused for now (tasks/validate.yml): tailscaled
-# accepts their traffic in its own chains (ts-input, ts-forward) before
-# UFW's, so this block would never see it.
+# Tailscale's clients never pass through here: their exit node runs inside
+# the namespace (tasks/tailscale.yml), whose own firewall lets it out only
+# through Mullvad's tunnel (exitvpn-netns.service).
 # =============================================================================
 
 - name: Read where the exit VPN's block and the exit-node block are

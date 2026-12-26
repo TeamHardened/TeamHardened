@@ -12,8 +12,12 @@
 #      and IPv6); the host's own traffic keeps the main table.
 #      With the namespace stopped, the client's traffic meets the
 #      unreachable route: never the host's uplink.
-#   3. The settings refused (refuse.yml).
-#   4. Turning it off (exit_vpn {}): nothing of it left.
+#   3. The Tailscale exit node: its own account, no capabilities, in the
+#      namespace, Mullvad's resolver; its connections stopped without the
+#      tunnel, where root's from the same namespace get out.
+#   4. The settings refused (refuse.yml).
+#   5. Turning it off (exit_vpn {}): nothing of it left, the Tailscale node's
+#      account included.
 # =============================================================================
 
 - name: Verify — the exit node
@@ -76,6 +80,56 @@
           - "'order: after' in _state.stdout"
           - "'networkd: 2' in _state.stdout"
         fail_msg: "{{ _state.stdout }}"
+
+    # The Tailscale exit node (clients_from: [tailscale]): running in the
+    # namespace as its own account, with no capability, reading Mullvad's
+    # resolver; never enrolled here (no tunnel, no tailnet). Its account's
+    # connections, which carry its devices' traffic, must stop at the
+    # namespace's firewall without Mullvad's tunnel: towards the internet
+    # (they would leave through the host directly) and towards the host's
+    # end of the veth (a private network). root's own, from the same
+    # namespace, still get out: the control, showing it is the firewall's
+    # chain for that account that stops them.
+    - name: Read the Tailscale exit node's state
+      ansible.builtin.shell: |
+        set -u
+        pid=$(systemctl show exitvpn-tailscaled -p MainPID --value)
+        as_ts() { ip netns exec exitvpn setpriv --reuid=exitvpn-ts --regid=exitvpn-ts --clear-groups "$@"; }
+        rejected() { ip netns exec exitvpn iptables -w -L exitvpn-tailscale -n -v -x | awk '/REJECT/ {n += $1} END {print n + 0}'; }
+        echo "ts-unit: $(systemctl is-active exitvpn-tailscaled) $(systemctl show exitvpn-tailscaled -p NetworkNamespacePath --value)"
+        echo "ts-user: $(ps -o user= -p "$pid")"
+        echo "ts-caps: $(awk '/^CapEff/ {print $2}' /proc/"$pid"/status)"
+        echo "ts-netns: $([ "$(readlink /proc/"$pid"/ns/net)" = "$(ip netns exec exitvpn readlink /proc/self/ns/net)" ] && echo exitvpn || echo other)"
+        echo "ts-resolv: $(grep -v '^#' /proc/"$pid"/root/etc/resolv.conf)"
+        echo "ts-state: $(tailscale --socket=/run/exitvpn-ts/tailscaled.sock status --json 2>/dev/null \
+          | python3 -c 'import json, sys; print(json.load(sys.stdin)["BackendState"])')"
+        echo "ts-devices: $(ip netns exec exitvpn ip -o link | grep -vcE ': (lo|exitvpn1)[@:]')"
+        r0=$(rejected)
+        if as_ts curl -s -m 6 -o /dev/null https://1.1.1.1/; then echo "ts-internet: reached"; else echo "ts-internet: blocked"; fi
+        if as_ts curl -s -m 6 -o /dev/null http://10.203.0.1:22/; then echo "ts-host: reached"; else echo "ts-host: blocked"; fi
+        echo "ts-rejected: $(( $(rejected) - r0 ))"
+        if ip netns exec exitvpn curl -s -m 10 -o /dev/null https://1.1.1.1/; then echo "root-internet: reached"; else echo "root-internet: blocked"; fi
+      args:
+        executable: /bin/bash
+      register: _ts
+      changed_when: false
+
+    - name: Check the Tailscale exit node's state
+      ansible.builtin.assert:
+        that:
+          - "'ts-unit: active /run/netns/exitvpn' in _ts.stdout"
+          - "'ts-user: exitvpn-ts' in _ts.stdout"
+          - "'ts-caps: 0000000000000000' in _ts.stdout"
+          - "'ts-netns: exitvpn' in _ts.stdout"
+          - "'ts-resolv: nameserver 10.64.0.1' in _ts.stdout"
+          - "_ts.stdout is search('ts-state: (NeedsLogin|NoState|Starting)')"
+          # Userspace networking: no tunnel device of its own.
+          - "'ts-devices: 0' in _ts.stdout"
+          - "'ts-internet: blocked' in _ts.stdout"
+          - "'ts-host: blocked' in _ts.stdout"
+          - "_ts.stdout is search('ts-rejected: [1-9]')"
+          - "'root-internet: reached' in _ts.stdout"
+        fail_msg: "{{ _ts.stdout }}"
 
     # Without Mullvad's daemon, the namespace has no tunnel: the client's
     # traffic must reach the namespace (its counters rise) and go no
@@ -225,8 +279,12 @@
         - { label: no clients, settings: { provider: mullvad } }
         - { label: no exit node, settings: { clients_from: [wireguard] }, exit: false }
         - { label: strongswan not an exit node, settings: { clients_from: [strongswan] } }
-        # A Tailscale exit node: refused all the same (its clients' DNS).
-        - { label: tailscale, settings: { clients_from: [wireguard, tailscale] }, tailscale: true }
+        - { label: valid tailscale, settings: { clients_from: [wireguard, tailscale] } }
+        # The host's own Tailscale node an exit node too: its clients'
+        # lookups would leave outside the tunnel.
+        - { label: tailscale exit, settings: { clients_from: [tailscale] }, tailscale_exit: true }
+        - { label: tailscale off, settings: { clients_from: [tailscale] }, tailscale: false }
+        - { label: tailscale no key, settings: { clients_from: [tailscale] }, ts_key: "" }
         - { label: option in location, settings: { clients_from: [wireguard], location: se --help } }
         - { label: no account, settings: { clients_from: [wireguard] }, account: "" }
         - { label: short account, settings: { clients_from: [wireguard] }, account: "1234" }
@@ -239,7 +297,8 @@
         that:
           - >-
             _refused | default([]) == ['nym', 'unknown key', 'no clients', 'no exit node',
-            'strongswan not an exit node', 'tailscale', 'option in location', 'no account', 'short account']
+            'strongswan not an exit node', 'tailscale exit', 'tailscale off', 'tailscale no key',
+            'option in location', 'no account', 'short account']
         fail_msg: "Refused: {{ _refused | default([]) }}"
 
 - name: Verify — turning it off
@@ -268,7 +327,8 @@
           + $(iptables -w -S ufw-exit-vpn-input 2>/dev/null | wc -l) + $(ip6tables -w -S ufw-exit-vpn-input 2>/dev/null | wc -l) ))"
         echo "files: $(ls -d /opt/mullvad /etc/exitvpn /etc/netns/exitvpn /var/lib/exitvpn /var/cache/exitvpn \
           /etc/iproute2/rt_tables.d/exitvpn.conf /etc/systemd/networkd.conf.d/exitvpn.conf \
-          /usr/local/sbin/exitvpn-mullvad /usr/local/sbin/exitvpn-check 2>/dev/null | wc -l)"
+          /usr/local/sbin/exitvpn-mullvad /usr/local/sbin/exitvpn-check /var/lib/exitvpn-ts 2>/dev/null | wc -l)"
+        echo "ts-account: $(getent passwd exitvpn-ts | wc -l)"
       args:
         executable: /bin/bash
       register: _gone
@@ -286,4 +346,5 @@
           - "'ufw: 0' in _gone.stdout"
           - "'chain: 0' in _gone.stdout"
           - "'files: 0' in _gone.stdout"
+          - "'ts-account: 0' in _gone.stdout"
         fail_msg: "{{ _gone.stdout }}"

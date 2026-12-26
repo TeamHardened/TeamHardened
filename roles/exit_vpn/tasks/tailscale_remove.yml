@@ -1,0 +1,66 @@
+---
+# =============================================================================
+# tasks/tailscale_remove.yml — the exit VPN's Tailscale node taken away
+#
+# With tailscale out of clients_from, or exit_vpn {}: the node logs out,
+# which takes it out of the tailnet (no device can pick it any more), and
+# its unit, state and account are removed. Changes nothing on a host that
+# never had it.
+# =============================================================================
+
+- name: Check whether the exit VPN has a Tailscale node
+  ansible.builtin.stat:
+    path: /etc/systemd/system/exitvpn-tailscaled.service
+  register: _exit_vpn_ts_present
+
+- name: Take the exit VPN's Tailscale node away
+  when: _exit_vpn_ts_present.stat.exists
+  block:
+    # Through Mullvad's tunnel, like everything it sends: with the tunnel
+    # down, the logout cannot reach Tailscale, and the node stays listed.
+    - name: Log the exit VPN's Tailscale node out of the tailnet
+      ansible.builtin.shell: |
+        set -uo pipefail
+        out=$({{ exit_vpn_ts_cli }} status --json 2>/dev/null) || { echo none; exit 0; }
+        case $out in
+          *'"BackendState": "NeedsLogin"'*|*'"BackendState": "NoState"'*) echo out; exit 0 ;;
+        esac
+        timeout 60 {{ exit_vpn_ts_cli }} logout >/dev/null 2>&1 && echo logged-out || echo none
+      args:
+        executable: /bin/bash
+      register: _exit_vpn_ts_logout
+      changed_when: _exit_vpn_ts_logout.stdout == 'logged-out'
+
+    - name: Warn when the exit VPN's Tailscale node could not be logged out
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️  The Tailscale exit node {{ exit_vpn_tailscale_hostname }} on
+          {{ inventory_hostname }} could not be logged out (it was not running,
+          or could not reach Tailscale). Remove it under Machines in
+          Tailscale's admin console, so no device keeps it as its exit node.
+      when: _exit_vpn_ts_logout.stdout == 'none'
+
+    - name: Stop the exit VPN's Tailscale node
+      ansible.builtin.systemd_service:
+        name: exitvpn-tailscaled.service
+        state: stopped
+        enabled: false
+      failed_when: false
+
+    - name: Remove the exit VPN's Tailscale node's files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/exitvpn-tailscaled.service
+        - "{{ exit_vpn_ts_state_dir }}"
+        - "{{ exit_vpn_ts_resolv }}"
+
+    - name: Remove the exit VPN's Tailscale node's account
+      ansible.builtin.user:
+        name: "{{ exit_vpn_ts_user }}"
+        state: absent
+
+    - name: Have systemd forget the Tailscale node's unit
+      ansible.builtin.systemd_service:
+        daemon_reload: true

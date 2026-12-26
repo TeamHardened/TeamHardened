@@ -9,7 +9,8 @@
 #   - every client source in clients_from is an exit node on this host:
 #     routing clients that never arrive here would protect nothing, and a
 #     list that names none would set up a tunnel for no one;
-#   - no Tailscale clients, for now (below);
+#   - Tailscale's clients: the host's own node not an exit node, and an
+#     auth key for the namespace's own (below);
 #   - the account number (vault_mullvad_account) is 16 digits;
 #   - an x86-64 host: the pinned package and its hash are amd64's.
 # =============================================================================
@@ -41,7 +42,7 @@
     that:
       - _exit_vpn.clients_from is sequence and _exit_vpn.clients_from is not string
       - _exit_vpn.clients_from | length > 0
-      - _exit_vpn.clients_from | difference(exit_vpn_client_interfaces.keys()) | length == 0
+      - _exit_vpn.clients_from | difference(exit_vpn_client_sources) | length == 0
       - _exit_vpn.multihop is boolean
       - _exit_vpn.daita is boolean
       - _exit_vpn.quantum_resistant is boolean
@@ -57,7 +58,7 @@
       - (exit_vpn_veth_subnet.split('/')[0].split('.')[3] | int) % 4 == 0
     fail_msg: >-
       exit_vpn: clients_from lists one or more of
-      {{ exit_vpn_client_interfaces.keys() | join(', ') }}; multihop, daita
+      {{ exit_vpn_client_sources | join(', ') }}; multihop, daita
       and quantum_resistant are true or false; location and entry_location
       are written as `mullvad relay list` shows them (se, se got,
       se-got-wg-001); wireguard_port is a port number; exit_vpn_veth_subnet
@@ -66,31 +67,45 @@
       {{ exit_vpn_veth_subnet | to_json }}.
     quiet: true
 
-# §doc exit_vpn.no-tailscale — Tailscale's clients refused, for now
-# Tailscale's exit-node clients would not get what this role promises:
-#   - their DNS: by default a device using an exit node sends every lookup
-#     to the exit node's tailscaled (its peer API, not port 53), which
-#     resolves it through the host's own /etc/resolv.conf: the host's DNS
-#     over TLS, from the host's address, outside Mullvad's tunnel. The
-#     redirect to Mullvad's resolver never sees it;
-#   - the firewall: tailscaled's own chains (ts-input, ts-forward) accept
-#     everything from tailscale0 before UFW's, so the refusals that back
-#     up the policy routing (anything not into the namespace) never apply
-#     to them.
-# Their traffic itself still meets the routing rule first, and fails
-# closed; the lookups do not. Refused until that has a design of its own.
-- name: Refuse Tailscale's clients (their DNS would leave outside the tunnel)
+# §doc exit_vpn.tailscale-check — Tailscale's clients: the exit node inside, never the host's
+# Tailscale's clients get an exit node of their own, inside the namespace
+# (tasks/tailscale.yml), never the host's own tailscaled as an exit node:
+#   - their DNS: a device using an exit node sends every lookup to that
+#     node's tailscaled (its peer API, not port 53), which resolves it
+#     through the /etc/resolv.conf it sees. The host's would send it out
+#     over the host's own DNS over TLS, from the host's address, outside
+#     Mullvad's tunnel; the namespace's sees only Mullvad's resolver;
+#   - the firewall: the host's tailscaled accepts its clients' traffic in
+#     its own chains (ts-input, ts-forward), before UFW's, so the refusals
+#     that back up the policy routing would never apply to them.
+# So the host's node must not advertise itself as an exit node too: a
+# device that picked it would leave directly, with its lookups.
+- name: Refuse the host's own Tailscale node as an exit node beside the exit VPN's
   ansible.builtin.assert:
-    that: "'tailscale' not in _exit_vpn.clients_from"
+    that: not (tailscale_advertise_exit_node | bool)
     fail_msg: >-
-      exit_vpn cannot take clients_from tailscale yet: a Tailscale device
-      using this exit node sends its DNS lookups to tailscaled here, which
-      answers them through the host's own resolver, outside Mullvad's
-      tunnel, and tailscaled's firewall accepts their traffic before UFW's.
-      Take tailscale out of clients_from. For Tailscale devices, use
-      Tailscale's own Mullvad exit nodes, or a WireGuard or strongSwan
-      exit node with exit_vpn (roles/exit_vpn/README.md#trade-offs).
+      exit_vpn lists clients_from tailscale, which gives Tailscale devices an
+      exit node of its own inside the exit VPN
+      ({{ exit_vpn_tailscale_hostname }}), but this host's own Tailscale node
+      is an exit node too (tailscale_advertise_exit_node: true): a device that
+      picked it would leave directly, outside Mullvad's tunnel, and its DNS
+      lookups with it. Set tailscale_advertise_exit_node: false on
+      {{ inventory_hostname }} (roles/exit_vpn/README.md#tailscales-clients-an-exit-node-of-its-own).
     quiet: true
+  when: exit_vpn_tailscale | bool
+
+# Its own key: the host's may be a one-off, used up when the host enrolled.
+- name: Refuse a missing auth key for the exit VPN's Tailscale node
+  ansible.builtin.assert:
+    that: (vault_exit_vpn_tailscale_authkey | default('') | string | trim | length) > 0
+    fail_msg: >-
+      exit_vpn lists clients_from tailscale: its Tailscale exit node needs an
+      auth key of its own, as vault_exit_vpn_tailscale_authkey in your
+      deployment's secrets.yml (ansible-vault edit; vault/secrets.yml.example
+      shows where).
+    quiet: true
+  no_log: true
+  when: exit_vpn_tailscale | bool
 
 # §doc exit_vpn.exit-check — Only an exit node's clients
 - name: Refuse client sources this host is not an exit node for
@@ -106,11 +121,11 @@
     _switch:
       wireguard: "wireguard_enabled and wireguard_exit_node"
       strongswan: "strongswan_enabled and strongswan_exit_node"
-      tailscale: "tailscale_enabled and tailscale_advertise_exit_node"
+      tailscale: "tailscale_enabled (the exit node inside uses its package)"
     _exits: >-
       {{ (['wireguard'] if (wireguard_enabled | bool and wireguard_exit_node | bool) else [])
          + (['strongswan'] if (strongswan_enabled | bool and strongswan_exit_node | bool) else [])
-         + (['tailscale'] if (tailscale_enabled | bool and tailscale_advertise_exit_node | bool) else []) }}
+         + (['tailscale'] if (tailscale_enabled | bool) else []) }}
     _not_exit: "{{ _exit_vpn.clients_from | difference(_exits) }}"
 
 - name: Refuse a missing or malformed Mullvad account number

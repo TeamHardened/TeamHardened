@@ -97,6 +97,34 @@
     mode: "0600"
   no_log: true
 
+# The Tailscale exit node's account (clients_from: [tailscale]): a system
+# account with no shell and no home, made before the units, since the
+# namespace's firewall names it (exitvpn-netns.service).
+- name: Create the account of the exit VPN's Tailscale node
+  ansible.builtin.user:
+    name: "{{ exit_vpn_ts_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
+    comment: Tailscale exit node through the exit VPN
+  when: exit_vpn_tailscale | bool
+
+# The resolver that node answers its devices' lookups from: Mullvad's,
+# which answers only through the tunnel. A file of its own, so Mullvad's
+# daemon rewriting the namespace's resolv.conf never changes it.
+- name: Give the exit VPN's Tailscale node its resolver
+  ansible.builtin.copy:
+    dest: "{{ exit_vpn_ts_resolv }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (exit_vpn role) — do not edit manually.
+      # Mullvad's resolver, through the tunnel: the Tailscale exit node's devices' DNS.
+      nameserver {{ exit_vpn_mullvad_dns }}
+  when: exit_vpn_tailscale | bool
+
 - name: Install the exit VPN's scripts
   ansible.builtin.template:
     src: "{{ item }}.j2"
@@ -114,14 +142,13 @@
     owner: root
     group: root
     mode: "0644"
-  loop:
-    - exitvpn-routing.service
-    - exitvpn-netns.service
-    - exitvpn-mullvad.service
-    - exitvpn-setup.service
-    - exitvpn-watchdog.service
-    - exitvpn-check.service
-    - exitvpn-check.timer
+  # The Tailscale exit node's unit too, with clients_from: [tailscale]
+  # (tasks/tailscale.yml starts it).
+  loop: >-
+    {{ ['exitvpn-routing.service', 'exitvpn-netns.service', 'exitvpn-mullvad.service',
+        'exitvpn-setup.service', 'exitvpn-watchdog.service', 'exitvpn-check.service',
+        'exitvpn-check.timer']
+       + (['exitvpn-tailscaled.service'] if exit_vpn_tailscale | bool else []) }}
   register: _exit_vpn_units
   notify: Restart the Mullvad daemon
 

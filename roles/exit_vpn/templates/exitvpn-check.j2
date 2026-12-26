@@ -12,6 +12,9 @@
 #   - from inside the namespace, where the clients' traffic leaves: it must
 #     be ("mullvad_exit_ip":true). If not, the clients have no internet (the
 #     routes fail closed), or, worse, something sends them out directly;
+#   - with clients_from: [tailscale], also as the Tailscale exit node's
+#     account, whose connections the namespace's firewall lets out only
+#     through the tunnel: it must be;
 #   - from the host itself: it must NOT be. If it is, the daemon's
 #     firewall or routes have taken over the host's own traffic.
 # Nothing else from the answer is kept or logged: not the addresses, not
@@ -43,6 +46,21 @@ problem() { problems="${problems}  - $1
 
 systemctl is-active --quiet exitvpn-mullvad.service \
     || problem "Mullvad's daemon (exitvpn-mullvad.service) is not running: the clients have no internet."
+{% if exit_vpn_tailscale | bool %}
+# The Tailscale exit node: running, and in the tailnet.
+systemctl is-active --quiet exitvpn-tailscaled.service \
+    || problem "The Tailscale exit node (exitvpn-tailscaled.service) is not running: Tailscale devices using it have no internet."
+case $({{ exit_vpn_ts_cli }} status --json 2>/dev/null) in
+    *'"BackendState": "Running"'*) ;;
+    *) problem "The Tailscale exit node {{ exit_vpn_tailscale_hostname }} is not connected to the tailnet: Tailscale devices using it have no internet." ;;
+esac
+# Its account's own way out (the namespace's firewall names it).
+case $(via_mullvad ip netns exec {{ exit_vpn_netns }} setpriv --reuid={{ exit_vpn_ts_user }} --regid={{ exit_vpn_ts_user }} --clear-groups) in
+    1) ;;
+    0) problem "The Tailscale exit node's traffic does NOT leave through Mullvad." ;;
+    *) problem "The Tailscale exit node's account got no answer from $URL: Tailscale devices using it have no internet." ;;
+esac
+{% endif %}
 case $(via_mullvad ip netns exec {{ exit_vpn_netns }}) in
     1) ;;
     0) problem "Traffic from the namespace does NOT leave through Mullvad." ;;
@@ -65,7 +83,7 @@ if [ -n "$problems" ] && [ ! -e "$STATE" ]; then
         echo
         printf '%s' "$problems"
         echo
-        echo "Look at: systemctl status exitvpn-mullvad exitvpn-setup exitvpn-netns exitvpn-routing"
+        echo "Look at: systemctl status exitvpn-mullvad exitvpn-setup exitvpn-netns exitvpn-routing{{ ' exitvpn-tailscaled' if exit_vpn_tailscale | bool else '' }}"
         echo "and: MULLVAD_RPC_SOCKET_PATH=/run/exitvpn/daemon.sock {{ exit_vpn_install_dir }}/bin/mullvad status"
         echo "Another notice follows once it works again."
     } | host-alert --tag exit-vpn --severity err \

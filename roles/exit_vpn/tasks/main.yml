@@ -14,10 +14,12 @@
 #   4. Creates the network namespace "exitvpn", linked to the host by a veth
 #      pair, and runs Mullvad's daemon inside it: only the namespace's
 #      traffic goes through the tunnel (configure.yml)
-#   5. Sends the clients' traffic (from wg0, ipsec0, tailscale0) into the
-#      namespace with policy routing, and nowhere else: if the namespace is
-#      down, their traffic is dropped, never sent out directly (routing unit)
-#   6. Checks every few minutes that the clients leave through Mullvad and
+#   5. Sends the clients' traffic (from wg0, ipsec0) into the namespace
+#      with policy routing, and nowhere else: if the namespace is down,
+#      their traffic is dropped, never sent out directly (routing unit)
+#   6. For Tailscale's clients, runs a Tailscale exit node of its own inside
+#      the namespace, and enrolls it in the tailnet (tailscale.yml)
+#   7. Checks every few minutes that the clients leave through Mullvad and
 #      the host does not, and raises an alert when not
 # exit_vpn {} on a host that had it: remove.yml logs out and takes it away.
 #
@@ -48,6 +50,15 @@
   ansible.builtin.include_tasks: firewall.yml
   when: exit_vpn | length > 0
 
+# Before the rest is set up again: logging out goes through the tunnel.
+- name: Take the exit VPN's Tailscale node away (tailscale not in clients_from)
+  ansible.builtin.include_tasks: tailscale_remove.yml
+  when: exit_vpn | length > 0 and not (exit_vpn_tailscale | bool)
+
 - name: Set up the namespace, the daemon and the routes
   ansible.builtin.include_tasks: configure.yml
   when: exit_vpn | length > 0
+
+- name: Run the exit VPN's Tailscale node (clients_from lists tailscale)
+  ansible.builtin.include_tasks: tailscale.yml
+  when: exit_vpn | length > 0 and exit_vpn_tailscale | bool

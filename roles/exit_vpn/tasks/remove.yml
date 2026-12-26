@@ -5,6 +5,8 @@
 #
 # Runs on every host with the feature off, and changes nothing on one that
 # never had it (no exitvpn-netns.service). Where this role set it up:
+#   0. logs the Tailscale exit node out of the tailnet, if it has one
+#      (tailscale_remove.yml);
 #   1. logs the daemon out of the account, which frees its device slot (an
 #      account has five; a host taken away without this keeps one until
 #      it is removed on Mullvad's site);
@@ -23,6 +25,10 @@
 - name: Take the exit VPN away
   when: _exit_vpn_present.stat.exists
   block:
+    # First, while Mullvad's tunnel still carries its logout.
+    - name: Take the exit VPN's Tailscale node away
+      ansible.builtin.include_tasks: tailscale_remove.yml
+
     - name: Log Mullvad's daemon out of the account (frees its device slot)
       ansible.builtin.shell: |
         set -euo pipefail

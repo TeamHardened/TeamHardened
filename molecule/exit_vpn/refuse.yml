@@ -10,9 +10,10 @@
       vars:
         exit_vpn: "{{ case.settings }}"
         wireguard_exit_node: "{{ case.exit | default(true) }}"
-        tailscale_enabled: "{{ case.tailscale | default(false) }}"
-        tailscale_advertise_exit_node: "{{ case.tailscale | default(false) }}"
+        tailscale_enabled: "{{ case.tailscale | default(true) }}"
+        tailscale_advertise_exit_node: "{{ case.tailscale_exit | default(false) }}"
         vault_mullvad_account: "{{ case.account | default('0' * 16) }}"
+        vault_exit_vpn_tailscale_authkey: "{{ case.ts_key | default('tskey-auth-test') }}"
   rescue:
     - name: Note the refusal ({{ case.label }})
       ansible.builtin.set_fact:

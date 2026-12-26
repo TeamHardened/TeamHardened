@@ -37,6 +37,23 @@
                   else ['iproute', 'iputils', 'curl'] }}"
         state: present
 
+    # Tailscale's package, from its signed repository, as the tailscale role
+    # installs it: the exit VPN's Tailscale exit node runs its tailscaled.
+    # The base role installs it (vendor package holds use dnf versionlock).
+    - name: Install the dnf versionlock plugin (Rocky)
+      ansible.builtin.dnf:
+        name: python3-dnf-plugin-versionlock
+        state: present
+      when: ansible_facts.os_family == 'RedHat'
+
+    - name: Load the tailscale role's per-family variables
+      ansible.builtin.include_vars: "../../roles/tailscale/vars/{{ ansible_facts.os_family }}.yml"
+
+    - name: Install Tailscale's package
+      ansible.builtin.include_role:
+        name: tailscale
+        tasks_from: install.yml
+
     # Where converge's forwarding task writes: Rocky Linux 10 ships without
     # it, and in a playbook run the base role's sysctl task makes it first.
     - name: Create the sysctl drop-in directory

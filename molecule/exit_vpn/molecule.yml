@@ -10,6 +10,9 @@
 # client network namespace on each host, joined to it by a veth pair named
 # wg0, stands in for a WireGuard client: its traffic must go into the
 # namespace and no further (fail closed), as it would with Mullvad down.
+# The exit VPN's own Tailscale exit node runs too (prepare.yml installs
+# Tailscale's package), never enrolled: its sandbox, and its connections
+# stopped without the tunnel.
 #
 # The daemon's own part (connecting, lockdown, multihop, DAITA) needs a
 # Mullvad account and one of its five device slots: tested in the lab

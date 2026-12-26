@@ -7,7 +7,10 @@ alert_email_from: alerts@molecule.test
 alert_email: ops@molecule.test
 container_platform: docker_root
 port_knocking_enabled: false
-tailscale_enabled: false
+# Tailscale's package, for the exit VPN's own Tailscale exit node
+# (prepare.yml installs it; the host's own node never enrolls here).
+tailscale_enabled: true
+tailscale_advertise_exit_node: false
 cloudflared_enabled: false
 webhook_enabled: false
 ids_enabled: false
@@ -25,12 +28,14 @@ wireguard_enabled: true
 wireguard_exit_node: true
 exit_vpn:
   provider: mullvad
-  clients_from: [wireguard]
+  clients_from: [wireguard, tailscale]
 # Never started: the package is checked and unpacked, the daemon never runs.
 exit_vpn_test_no_mullvad: true
 # Sixteen digits, as the role's check asks: no account has it, and nothing
 # logs in with it.
 vault_mullvad_account: "{{ '0' * 16 }}"
+# No tailnet: the exit VPN's Tailscale node never enrolls with it.
+vault_exit_vpn_tailscale_authkey: tskey-auth-molecule-never-used
 # The client namespace and its address (prepare.yml), and the host's end.
 client_netns: xvclient
 client_ip: 10.100.0.2

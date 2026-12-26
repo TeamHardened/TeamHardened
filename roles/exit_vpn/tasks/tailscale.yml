@@ -1,0 +1,104 @@
+---
+# §doc exit_vpn.tailscale — Tailscale's clients: an exit node of its own
+# =============================================================================
+# tasks/tailscale.yml — clients_from: [tailscale]
+#
+# Tailscale devices get an exit node of their own: a second tailscaled,
+# a node of its own in the tailnet (exit_vpn_tailscale_hostname), inside the namespace,
+# so everything it sends goes through Mullvad's tunnel
+# (exitvpn-tailscaled.service). The host's own Tailscale node is never
+# their exit node (tasks/validate.yml).
+#   1. Starts it (its account, resolver and unit come from configure.yml).
+#   2. Enrolls it once, with its own auth key, as an exit node. Like the
+#      host's own node, it is enrolled only while it is not yet: `tailscale
+#      up` again would make another node. Afterwards, its name and exit
+#      node setting are kept in step with `tailscale set`.
+# The tailnet's admin then approves it as an exit node (unless the
+# tailnet policy's autoApprovers does), and devices pick it.
+# =============================================================================
+
+- name: Start the exit VPN's Tailscale node
+  ansible.builtin.systemd_service:
+    name: exitvpn-tailscaled.service
+    state: started
+    enabled: true
+    daemon_reload: true
+
+# Its state, once its socket answers (a few seconds after a start).
+- name: Read the exit VPN's Tailscale node's state
+  ansible.builtin.command: "{{ exit_vpn_ts_cli }} status --json"
+  register: _exit_vpn_ts_status
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  until: _exit_vpn_ts_status.stdout is search('BackendState')
+  retries: 15
+  delay: 2
+
+- name: Note whether the exit VPN's Tailscale node is enrolled
+  ansible.builtin.set_fact:
+    _exit_vpn_ts_state: "{{ (_exit_vpn_ts_status.stdout | from_json).BackendState | default('') }}"
+  when: _exit_vpn_ts_status.stdout is search('BackendState')
+
+# Tests run with no Mullvad account, so no tunnel: there is nothing it
+# could enroll through.
+- name: Enroll the exit VPN's Tailscale node as an exit node (tailscale up)
+  ansible.builtin.command: >-
+    {{ exit_vpn_ts_cli }} up
+    --authkey={{ vault_exit_vpn_tailscale_authkey }}
+    --hostname={{ exit_vpn_tailscale_hostname }}
+    {% if tailscale_login_server | default('') | length > 0 %}--login-server={{ tailscale_login_server }}{% endif %}
+    {% if exit_vpn_tailscale_tags | length > 0 %}--advertise-tags={{ exit_vpn_tailscale_tags | join(',') }}{% endif %}
+    --advertise-exit-node
+    --accept-dns=false
+    --accept-routes=false
+    --timeout=120s
+  # The auth key is on the command line: never in a log.
+  no_log: true
+  changed_when: true
+  when:
+    - not (exit_vpn_test_no_mullvad | bool)
+    - _exit_vpn_ts_state | default('') != 'Running'
+
+- name: Read the exit VPN's Tailscale node's settings
+  ansible.builtin.command: "{{ exit_vpn_ts_cli }} debug prefs"
+  register: _exit_vpn_ts_prefs
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: _exit_vpn_ts_state | default('') == 'Running'
+
+# Its name and its exit node setting, kept in step (someone may have
+# changed them with `tailscale set` by hand).
+- name: Keep the exit VPN's Tailscale node's settings in step
+  ansible.builtin.command: >-
+    {{ exit_vpn_ts_cli }} set
+    --hostname={{ exit_vpn_tailscale_hostname }}
+    --advertise-exit-node=true
+    --accept-dns=false
+    --accept-routes=false
+  changed_when: true
+  when:
+    - _exit_vpn_ts_state | default('') == 'Running'
+    - >-
+      _prefs is not mapping
+      or not ('0.0.0.0/0' in (_prefs.AdvertiseRoutes | default([], true)))
+      or (_prefs.Hostname | default('')) != exit_vpn_tailscale_hostname
+      or (_prefs.CorpDNS | default(true) | bool)
+      or (_prefs.RouteAll | default(false) | bool)
+  vars:
+    _prefs: >-
+      {{ _exit_vpn_ts_prefs.stdout | default('') | from_json
+         if (_exit_vpn_ts_prefs.rc | default(1)) == 0
+            and (_exit_vpn_ts_prefs.stdout | default('')).startswith('{')
+         else none }}
+
+- name: Tell how to approve the exit VPN's Tailscale node
+  ansible.builtin.debug:
+    msg: >-
+      The Tailscale exit node {{ exit_vpn_tailscale_hostname }} is in the
+      tailnet. Approve it as an exit node in Tailscale's admin console
+      (Machines, {{ exit_vpn_tailscale_hostname }}, Edit route settings), unless
+      your tailnet policy's autoApprovers does; then devices can pick it.
+      Its traffic leaves through Mullvad.
+  when: _exit_vpn_ts_state | default('') != 'Running' and not (exit_vpn_test_no_mullvad | bool)

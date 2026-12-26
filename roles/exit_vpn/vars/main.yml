@@ -15,15 +15,35 @@ exit_vpn_key_defaults:
 # exit_vpn with the defaults filled in.
 _exit_vpn: "{{ exit_vpn_key_defaults | combine(exit_vpn) }}"
 
-# The tunnel interface each kind of exit node's clients arrive on.
+# What clients_from may list.
+exit_vpn_client_sources: [wireguard, strongswan, tailscale]
+
+# The tunnel interface each kind of exit node's clients arrive on. Not
+# Tailscale's: its clients reach an exit node of its own, inside the
+# namespace (tasks/tailscale.yml), never the host's tailscale0.
 exit_vpn_client_interfaces:
   wireguard: wg0
   strongswan: ipsec0
-  tailscale: tailscale0
+
+# The tunnels whose clients leave through the exit VPN (clients_from).
+exit_vpn_interfaces: >-
+  {{ _exit_vpn.clients_from | select('in', exit_vpn_client_interfaces)
+     | map('extract', exit_vpn_client_interfaces) | list }}
+
+# Whether the namespace runs a Tailscale exit node of its own.
+exit_vpn_tailscale: "{{ 'tailscale' in _exit_vpn.clients_from }}"
+
+# That exit node's tailscaled: its own account (no root, no capabilities),
+# its state, its control socket, and the resolver it reads (Mullvad's,
+# through the tunnel). The host's own tailscaled keeps /var/lib/tailscale
+# and /run/tailscale.
+exit_vpn_ts_user: exitvpn-ts
+exit_vpn_ts_state_dir: /var/lib/exitvpn-ts
+exit_vpn_ts_socket: /run/exitvpn-ts/tailscaled.sock
+exit_vpn_ts_resolv: /etc/netns/exitvpn/tailscaled-resolv.conf
+exit_vpn_ts_cli: tailscale --socket={{ exit_vpn_ts_socket }}
 
 # The netns, its veth pair (host end, namespace end) and their addresses.
-# The tunnels whose clients leave through the exit VPN (clients_from).
-exit_vpn_interfaces: "{{ _exit_vpn.clients_from | map('extract', exit_vpn_client_interfaces) | list }}"
 exit_vpn_netns: exitvpn
 exit_vpn_veth_host: exitvpn0
 exit_vpn_veth_ns: exitvpn1
@@ -60,6 +80,7 @@ exit_vpn_units:
   - exitvpn-check.service
   - exitvpn-watchdog.service
   - exitvpn-setup.service
+  - exitvpn-tailscaled.service
   - exitvpn-mullvad.service
   - exitvpn-netns.service
   - exitvpn-routing.service
