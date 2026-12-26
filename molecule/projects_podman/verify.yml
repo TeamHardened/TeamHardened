@@ -359,7 +359,7 @@
         t ct-webtest webtest-probe-1 http://{{ peer_ip }}:4443/ webtest-4443
         t ct-webtest webtest-probe-1 http://{{ peer_ip }}:4444/ webtest-4444
         t ct-second second-probe-1 http://{{ peer_ip }}:4443/ second-4443
-        # A stand-in for the provider's metadata service, at its address: on
+        # A stand-in for the cloud metadata service, at its address: on
         # port 4443, which the allow-list opens to anywhere.
         if ! ip netns list | grep -q '^meta'; then
           ip netns add meta
