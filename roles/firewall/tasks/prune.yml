@@ -27,6 +27,12 @@
 #      (same comment, port, protocol, source and destination) is stale and is
 #      deleted with `ufw [route] delete <rule>` (IPv4 and IPv6 copies alike).
 #
+# Kept for now: a rule for another server (its comment ends in "from <host>"
+# or "on <host>") that is in the inventory but not in this run: --limit left
+# it out, or it did not answer. Its address was not read, so no role asked
+# for its rule, and deleting it would cut that server off from this one's
+# backups or database until the next run on all hosts. That run decides.
+#
 # Never deleted: rules WITHOUT the marker — anything added by hand, fail2ban
 # and knockd's per-IP rules, BunkerWeb's rules and the SSH rate-limit rule.
 # playbook.yml only includes this file on a full run (no --tags/--skip-tags):
@@ -45,8 +51,8 @@
 # /128 suffix is dropped (UFW prints single addresses without it).
 - name: Find managed UFW rules that are no longer configured
   ansible.builtin.set_fact:
-    firewall_prune_stale_rules: >-
-      {%- set ns = namespace(wanted=[], stale=[]) -%}
+    _firewall_prune_found: >-
+      {%- set ns = namespace(wanted=[], stale=[], kept=[]) -%}
       {%- for fact in query('ansible.builtin.varnames', '^[a-z0-9_]+_ufw_managed_rules$') -%}
         {%- for r in lookup('ansible.builtin.vars', fact) -%}
           {%- set ns.wanted = ns.wanted + [[
@@ -71,11 +77,28 @@
         {%- set dst = (spec | regex_search(' to (\\S+)', '\\1') or ['any']) | first -%}
         {%- set key = [comment, port, proto, src | regex_replace('/(32|128)$', ''),
                        dst | regex_replace('/(32|128)$', '')] | join('|') -%}
+        {%- set peer = (comment | regex_search(' (?:from|on) (\\S+) \\[auto\\] \\[managed\\]$', '\\1') or ['']) | first -%}
         {%- if key not in ns.wanted -%}
-          {%- set ns.stale = ns.stale + [{'spec': spec, 'comment': comment}] -%}
+          {%- if peer in groups['all'] and peer not in ansible_play_hosts -%}
+            {%- set ns.kept = ns.kept + [{'spec': spec, 'comment': comment}] -%}
+          {%- else -%}
+            {%- set ns.stale = ns.stale + [{'spec': spec, 'comment': comment}] -%}
+          {%- endif -%}
         {%- endif -%}
       {%- endfor -%}
-      {{ ns.stale }}
+      {{ {'stale': ns.stale, 'kept': ns.kept} }}
+
+- name: Note which of them go
+  ansible.builtin.set_fact:
+    firewall_prune_stale_rules: "{{ _firewall_prune_found.stale }}"
+
+- name: Say which rules wait for a run on all hosts
+  ansible.builtin.debug:
+    msg: >-
+      Kept, because these servers took no part in this run:
+      {{ _firewall_prune_found.kept | map(attribute='comment') | map('regex_replace', ' \[managed\]$', '') | join('; ') }}.
+      A run on all hosts deletes the ones no longer configured.
+  when: _firewall_prune_found.kept | length > 0
 
 # `ufw delete allow 80/tcp` (or `ufw route delete allow ...` for route
 # rules) removes the rule exactly as `ufw show added` printed it. The comment

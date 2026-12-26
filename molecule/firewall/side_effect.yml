@@ -46,6 +46,20 @@
       ansible.builtin.command: ufw allow 9999/tcp comment 'other role [managed]'
       changed_when: true
 
+    # A server that --limit left out, or that did not answer: in the
+    # inventory, but not in this play. And one gone from the inventory.
+    - name: Add a server to the inventory that takes no part in this run
+      ansible.builtin.add_host:
+        name: absent-peer
+      changed_when: false
+
+    - name: Add the rules earlier runs made for both servers
+      ansible.builtin.shell: |
+        ufw allow from 192.0.2.10 to any port 8000 proto tcp comment 'restic from absent-peer [auto] [managed]'
+        ufw allow from 192.0.2.11 to any port 5432 proto tcp comment 'db linked from grafana on absent-peer [auto] [managed]'
+        ufw allow from 192.0.2.12 to any port 8000 proto tcp comment 'restic from gone-peer [auto] [managed]'
+      changed_when: true
+
     - name: Record it the way another role would
       ansible.builtin.set_fact:
         molecule_ufw_managed_rules:
@@ -63,11 +77,17 @@
     - name: Assert the prune step selected only the removed port and range
       ansible.builtin.assert:
         that:
-          - firewall_prune_stale_rules | map(attribute='spec') | sort == ['allow 41000:41010/tcp', 'allow 8443/tcp']
+          - firewall_prune_stale_rules | map(attribute='spec') | sort == _expected
         fail_msg: >-
           The prune step chose {{ firewall_prune_stale_rules }} for deletion;
           expected only the 8443/tcp rule and the 41000:41010/tcp range removed
-          from firewall_public_ports.
+          from firewall_public_ports, and the rule for gone-peer. The two for
+          absent-peer, which is in the inventory but not in this run, stay.
+      vars:
+        _expected:
+          - allow 41000:41010/tcp
+          - allow 8443/tcp
+          - allow from 192.0.2.12 to any port 8000 proto tcp
 
     - name: Prune again (must find nothing)
       ansible.builtin.include_role:
