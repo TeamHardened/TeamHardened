@@ -19,3 +19,11 @@
   roles:
     - role: firewall
     - role: exit_vpn
+  # The wireguard role's own rules: it trusts everything that arrives on
+  # wg0 (its clients reach the host's resolver through them), so the exit
+  # VPN's DNS refusals are tested against a host that would answer.
+  post_tasks:
+    - name: Trust wg0, as the wireguard role does
+      ansible.builtin.include_role:
+        name: wireguard
+        tasks_from: firewall.yml

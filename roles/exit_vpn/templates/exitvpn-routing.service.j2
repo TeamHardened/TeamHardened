@@ -42,7 +42,10 @@ ExecStart=/bin/sh -c 'iptables -w -t nat -C POSTROUTING -s {{ exit_vpn_veth_subn
 # its own DNS over TLS, outside the tunnel. Their lookups (port 53, to any
 # address) are sent on to Mullvad's resolver instead, through the
 # namespace and the tunnel: the name and the answer then travel the same
-# way as the traffic that follows.
+# way as the traffic that follows. IPv4 only: the namespace has no IPv6,
+# so a lookup sent to the host's IPv6 tunnel address cannot be sent on,
+# and the firewall refuses it instead (ufw-exit-vpn-input, tasks/firewall.yml),
+# which also refuses an IPv4 lookup should this redirect be missing.
 {% for i in exit_vpn_interfaces %}
 {%   for p in ['udp', 'tcp'] %}
 ExecStart=/bin/sh -c 'iptables -w -t nat -C PREROUTING -i {{ i }} -p {{ p }} --dport 53 -j DNAT --to-destination {{ exit_vpn_mullvad_dns }} 2>/dev/null || iptables -w -t nat -I PREROUTING 1 -i {{ i }} -p {{ p }} --dport 53 -j DNAT --to-destination {{ exit_vpn_mullvad_dns }}'

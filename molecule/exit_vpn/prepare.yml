@@ -56,12 +56,109 @@
         if ip netns list | grep -qw {{ client_netns }}; then echo present; exit 0; fi
         ip netns add {{ client_netns }}
         ip link add wg0 type veth peer name eth0 netns {{ client_netns }}
+        sysctl -q -w net.ipv6.conf.wg0.disable_ipv6=0
+        ip netns exec {{ client_netns }} sysctl -q -w net.ipv6.conf.eth0.disable_ipv6=0
         ip address add {{ client_gateway }}/24 dev wg0
+        ip address add {{ client_gateway6 }}/64 dev wg0 nodad
         ip link set wg0 up
         ip -n {{ client_netns }} link set lo up
         ip -n {{ client_netns }} address add {{ client_ip }}/24 dev eth0
+        ip -n {{ client_netns }} address add {{ client_ip6 }}/64 dev eth0 nodad
         ip -n {{ client_netns }} link set eth0 up
         ip -n {{ client_netns }} route add default via {{ client_gateway }}
+        ip -n {{ client_netns }} -6 route add default via {{ client_gateway6 }}
         echo created
       register: _client_ns
       changed_when: _client_ns.stdout == 'created'
+
+    # The wireguard and strongswan roles have systemd-resolved answer the
+    # clients on the tunnel addresses (DNSStubListenerExtra), which these
+    # containers do not run: this stand-in answers on both addresses, UDP
+    # and TCP, and writes down every query that reaches it. A query that
+    # the exit VPN sends on to Mullvad, or refuses, never shows up here.
+    - name: Install a stand-in for the host's resolver on the tunnel addresses
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/xv-stub-resolver
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/usr/bin/python3
+          import socket
+          import threading
+
+          LOG = '/run/xv-stub-resolver.log'
+          ADDRESSES = ((socket.AF_INET, '{{ client_gateway }}'), (socket.AF_INET6, '{{ client_gateway6 }}'))
+          lock = threading.Lock()
+
+          def note(proto, address):
+              with lock, open(LOG, 'a') as f:
+                  f.write(f'{proto} {address}\n')
+
+          def udp(family, address):
+              s = socket.socket(family, socket.SOCK_DGRAM)
+              s.bind((address, 53))
+              while True:
+                  q, peer = s.recvfrom(512)
+                  note('udp', address)
+                  s.sendto(q[:2] + b'\x81\x80' + q[4:], peer)
+
+          def tcp(family, address):
+              s = socket.socket(family, socket.SOCK_STREAM)
+              s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+              s.bind((address, 53))
+              s.listen()
+              while True:
+                  c, _ = s.accept()
+                  note('tcp', address)
+                  c.close()
+
+          open(LOG, 'a').close()
+          threads = [threading.Thread(target=f, args=a) for a in ADDRESSES for f in (udp, tcp)]
+          for t in threads:
+              t.start()
+          for t in threads:
+              t.join()
+
+    - name: Run the stand-in resolver
+      ansible.builtin.shell: |
+        set -eu
+        if systemctl is-active -q xv-stub-resolver; then echo running; exit 0; fi
+        systemd-run --unit xv-stub-resolver /usr/local/sbin/xv-stub-resolver
+        echo started
+      register: _stub
+      changed_when: _stub.stdout == 'started'
+
+    # The client's side: one lookup to each tunnel address, over UDP and
+    # TCP, each line saying what came back (answered, refused at once,
+    # or nothing within 3 seconds).
+    - name: Install the client's DNS test
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/xv-dns-ask
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/usr/bin/python3
+          import socket
+
+          Q = b'\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03com\x00\x00\x01\x00\x01'
+          for family, address in ((socket.AF_INET, '{{ client_gateway }}'), (socket.AF_INET6, '{{ client_gateway6 }}')):
+              for proto in ('udp', 'tcp'):
+                  s = socket.socket(family, socket.SOCK_DGRAM if proto == 'udp' else socket.SOCK_STREAM)
+                  s.settimeout(3)
+                  try:
+                      s.connect((address, 53))
+                      if proto == 'udp':
+                          s.send(Q)
+                          s.recv(512)
+                      result = 'answered'
+                  except ConnectionRefusedError:
+                      result = 'refused'
+                  except (TimeoutError, socket.timeout):
+                      result = 'silent'
+                  except OSError as e:
+                      result = f'error {e.errno}'
+                  finally:
+                      s.close()
+                  print(f'{proto}{"6" if family == socket.AF_INET6 else "4"}: {result}')

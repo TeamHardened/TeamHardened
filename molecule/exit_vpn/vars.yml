@@ -35,3 +35,5 @@ vault_mullvad_account: "{{ '0' * 16 }}"
 client_netns: xvclient
 client_ip: 10.100.0.2
 client_gateway: 10.100.0.1
+client_ip6: fd7a:57a1:3c9e:100::2
+client_gateway6: fd7a:57a1:3c9e:100::1

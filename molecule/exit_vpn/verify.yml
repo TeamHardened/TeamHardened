@@ -8,7 +8,8 @@
 #      forward policy, the firewall block read before the exit node's.
 #   2. The client (a namespace on wg0): its traffic goes into the namespace
 #      and stops there, as with Mullvad down; its DNS is sent towards
-#      Mullvad's resolver; the host's own traffic keeps the main table.
+#      Mullvad's resolver, and the host never answers it itself (IPv4
+#      and IPv6); the host's own traffic keeps the main table.
 #      With the namespace stopped, the client's traffic meets the
 #      unreachable route: never the host's uplink.
 #   3. The settings refused (refuse.yml).
@@ -38,6 +39,9 @@
         echo "dnat: $(iptables -w -t nat -S PREROUTING | grep -c -- '-i wg0 -p .* --dport 53 -j DNAT --to-destination 10.64.0.1')"
         echo "jump: $(iptables -w -S ufw-before-forward | sed -n 2p)"
         echo "into-ns: $(iptables -w -S ufw-exit-vpn | grep -c -- '-i wg0 -o exitvpn0 .* -j ACCEPT')"
+        refusals() { $1 -w -S ufw-exit-vpn-input | grep -c -- '-i wg0 .*--dport 53 .* -j REJECT'; }
+        echo "input4: $(iptables -w -S ufw-before-input | sed -n 2p) $(refusals iptables)"
+        echo "input6: $(ip6tables -w -S ufw6-before-input | sed -n 2p) $(refusals ip6tables)"
         ours=$(grep -n -m1 'exit_vpn role' /etc/ufw/before.rules | cut -d: -f1)
         theirs=$(grep -n -m1 'firewall role: an exit node' /etc/ufw/before.rules | cut -d: -f1)
         echo "order: $([ "$ours" -gt "$theirs" ] && echo after || echo before)"
@@ -66,6 +70,9 @@
           - "'jump: -A ufw-before-forward -j ufw-exit-vpn' in _state.stdout"
           # The clients' DNS (UDP, TCP) to Mullvad's resolver, and the rest.
           - "'into-ns: 3' in _state.stdout"
+          # The clients' DNS (UDP, TCP) never answered by the host itself.
+          - "'input4: -A ufw-before-input -j ufw-exit-vpn-input 2' in _state.stdout"
+          - "'input6: -A ufw6-before-input -j ufw-exit-vpn-input 2' in _state.stdout"
           - "'order: after' in _state.stdout"
           - "'networkd: 2' in _state.stdout"
         fail_msg: "{{ _state.stdout }}"
@@ -111,6 +118,70 @@
           - "_up.stdout is search('host-route: 1\\.1\\.1\\.1 via ')"
           - "_up.stdout is not search('host-route: .*exitvpn')"
         fail_msg: "{{ _up.stdout }}"
+
+    # The client asks the host's tunnel addresses for a name, as a
+    # WireGuard client of an exit node does (its config names both). The
+    # host's resolver (prepare.yml's stand-in, systemd-resolved on a real
+    # host) answers outside Mullvad's tunnel, so it must never see one:
+    #   - IPv4: sent on to Mullvad's resolver (DNAT), into the namespace,
+    #     where without a tunnel it goes no further: no answer;
+    #   - IPv6: refused at once (the namespace has none), so the client's
+    #     system moves on to the IPv4 address;
+    #   - with the routing unit's redirect gone, IPv4 refused too;
+    #   - without the exit VPN's refusals, the stand-in answers all four:
+    #     the test above could not pass by accident.
+    - name: Ask the host's tunnel addresses for a name, from the client
+      ansible.builtin.shell: |
+        set -u
+        ask() { ip netns exec {{ client_netns }} /usr/local/sbin/xv-dns-ask | sed "s/^/$1 /"; }
+        stub() { wc -l < /run/xv-stub-resolver.log; }
+        rej6() { ip6tables -w -L ufw-exit-vpn-input -n -v -x | awk '/wg0/ {n += $1} END {print n + 0}'; }
+        dnat() { iptables -w -t nat -L PREROUTING -n -v -x | awk '/DNAT/ && /wg0/ {n += $1} END {print n + 0}'; }
+        s0=$(stub) r0=$(rej6) n0=$(dnat)
+        ask on
+        echo "on-stub: $(( $(stub) - s0 ))"
+        echo "on-refused6: $(( $(rej6) - r0 ))"
+        echo "on-dnat: $(( $(dnat) - n0 ))"
+        systemctl stop exitvpn-routing
+        s0=$(stub)
+        ask redirect-gone
+        echo "redirect-gone-stub: $(( $(stub) - s0 ))"
+        iptables -w -D ufw-before-input -j ufw-exit-vpn-input
+        ip6tables -w -D ufw6-before-input -j ufw-exit-vpn-input
+        s0=$(stub)
+        ask control
+        echo "control-stub: $(( $(stub) - s0 ))"
+        ufw reload >/dev/null
+        systemctl start exitvpn-routing
+        # Its stop flushed the table: the route into the namespace too.
+        systemctl restart exitvpn-netns
+        echo "again: $(ip -o route get 1.1.1.1 from {{ client_ip }} iif wg0 2>&1)"
+        echo "jumps: $(iptables -w -S ufw-before-input | grep -c ufw-exit-vpn-input) $(ip6tables -w -S ufw6-before-input | grep -c ufw-exit-vpn-input)"
+      args:
+        executable: /bin/bash
+      register: _dns
+      changed_when: false
+
+    - name: Check that the host never answered the client's DNS itself
+      ansible.builtin.assert:
+        that:
+          - "_dns.stdout_lines[:4] == ['on udp4: silent', 'on tcp4: silent', 'on udp6: refused', 'on tcp6: refused']"
+          - "'on-stub: 0' in _dns.stdout"
+          - "_dns.stdout is search('on-refused6: [1-9]')"
+          - "_dns.stdout is search('on-dnat: [1-9]')"
+          - "'redirect-gone udp4: refused' in _dns.stdout"
+          - "'redirect-gone tcp4: refused' in _dns.stdout"
+          - "'redirect-gone udp6: refused' in _dns.stdout"
+          - "'redirect-gone tcp6: refused' in _dns.stdout"
+          - "'redirect-gone-stub: 0' in _dns.stdout"
+          - "'control udp4: answered' in _dns.stdout"
+          - "'control tcp4: answered' in _dns.stdout"
+          - "'control udp6: answered' in _dns.stdout"
+          - "'control tcp6: answered' in _dns.stdout"
+          - "'control-stub: 4' in _dns.stdout"
+          - "_dns.stdout is search('again: .*dev exitvpn0 table exitvpn')"
+          - "'jumps: 1 1' in _dns.stdout"
+        fail_msg: "{{ _dns.stdout }}"
 
     # The namespace gone (its unit stopped, or not yet started at boot):
     # the table's unreachable route is all that is left for the client.
@@ -191,7 +262,8 @@
         echo "table: $(( $(ip route show table 203 2>/dev/null | wc -l) + $(ip -6 route show table 203 2>/dev/null | wc -l) ))"
         echo "nat: $(iptables -w -t nat -S | grep -cE '10\.203\.0\.0/30|10\.64\.0\.1')"
         echo "ufw: $(cat /etc/ufw/before.rules /etc/ufw/before6.rules | grep -c 'exit_vpn role')"
-        echo "chain: $(( $(iptables -w -S ufw-exit-vpn 2>/dev/null | wc -l) + $(ip6tables -w -S ufw-exit-vpn 2>/dev/null | wc -l) ))"
+        echo "chain: $(( $(iptables -w -S ufw-exit-vpn 2>/dev/null | wc -l) + $(ip6tables -w -S ufw-exit-vpn 2>/dev/null | wc -l) \
+          + $(iptables -w -S ufw-exit-vpn-input 2>/dev/null | wc -l) + $(ip6tables -w -S ufw-exit-vpn-input 2>/dev/null | wc -l) ))"
         echo "files: $(ls -d /opt/mullvad /etc/exitvpn /etc/netns/exitvpn /var/lib/exitvpn /var/cache/exitvpn \
           /etc/iproute2/rt_tables.d/exitvpn.conf /etc/systemd/networkd.conf.d/exitvpn.conf \
           /usr/local/sbin/exitvpn-mullvad /usr/local/sbin/exitvpn-check 2>/dev/null | wc -l)"

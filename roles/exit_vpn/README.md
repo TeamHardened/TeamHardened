@@ -12,7 +12,7 @@ On an exit node, the exit VPN sends the clients' internet traffic out through Mu
 
 ### Out through a VPN provider
 
-An exit node passes its clients' traffic on to the internet: the network an admin sits on (a café, a hotel) then sees only encrypted packets to the host. But the sites they visit see the host's address, and the host's provider sees where the traffic goes. With the exit VPN, that traffic goes one step further, through a commercial VPN provider (Mullvad), and leaves from one of its servers: the sites see Mullvad's address, and the host's provider sees only a tunnel to Mullvad. Their DNS lookups take the same way, to Mullvad's resolver inside the tunnel.
+An exit node passes its clients' traffic on to the internet: the network an admin sits on (a café, a hotel) then sees only encrypted packets to the host. But the sites they visit see the host's address, and the host's provider sees where the traffic goes. With the exit VPN, that traffic goes one step further, through a commercial VPN provider (Mullvad), and leaves from one of its servers: the sites see Mullvad's address, and the host's provider sees only a tunnel to Mullvad. Their DNS lookups take the same way, to Mullvad's resolver inside the tunnel; the host itself never answers them.
 
 The host's own traffic does not: package updates, alert mail and its own DNS over TLS leave directly, as before. An exit VPN for the whole host would make every update and alert depend on Mullvad, and hide nothing the provider does not already know about its own server.
 
@@ -34,7 +34,7 @@ Mullvad's **lockdown mode** blocks everything in the namespace that does not go 
 |---|---|
 | The sites the clients visit, and the host's provider, linking their traffic to this host | [the clients' traffic routed into the namespace](templates/exitvpn-routing.service.j2#L2 "§doc exit_vpn.routing"), out through Mullvad |
 | The clients' traffic leaving directly when the tunnel is down | [an unreachable route under the namespace's](templates/exitvpn-routing.service.j2#L2 "§doc exit_vpn.routing"), [lockdown always on](templates/exitvpn-mullvad.j2#L6 "§doc exit_vpn.configure"), [the namespace forwarding only into the tunnel](templates/exitvpn-netns.service.j2#L48 "§doc exit_vpn.netns-forward"), [the firewall refusing anything but the namespace](tasks/firewall.yml#L2 "§doc exit_vpn.firewall") |
-| The clients' DNS lookups leaving outside the tunnel | [sent on to Mullvad's resolver](templates/exitvpn-routing.service.j2#L39 "§doc exit_vpn.dns") |
+| The clients' DNS lookups leaving outside the tunnel | [sent on to Mullvad's resolver](templates/exitvpn-routing.service.j2#L39 "§doc exit_vpn.dns"), [never answered by the host itself](templates/ufw-exit-vpn.rules.j2#L19 "§doc exit_vpn.dns-input") (over IPv6, refused) |
 | The VPN taking over the host's own traffic (updates, alerts) | [the daemon in a namespace of its own](templates/exitvpn-netns.service.j2#L2 "§doc exit_vpn.netns"); [checked every 10 minutes](templates/exitvpn-check.j2#L6 "§doc exit_vpn.check") |
 | A tampered package | [its hash pinned](tasks/install.yml#L2 "§doc exit_vpn.install"), [its signature checked](tasks/install.yml#L69 "§doc exit_vpn.signature") against [a pinned key](vars/main.yml#L40 "§doc exit_vpn.fingerprint") |
 | A bug in the daemon turned into a foothold | [two capabilities, a read-only system, the tunnel device alone](templates/exitvpn-mullvad.service.j2#L2 "§doc exit_vpn.daemon") |
@@ -89,6 +89,9 @@ sudo env MULLVAD_RPC_SOCKET_PATH=/run/exitvpn/daemon.sock /opt/mullvad/*/bin/mul
 # The rules that send the clients into the namespace, and its table
 ip rule show | grep exitvpn
 ip route show table exitvpn
+
+# The clients' DNS, never answered by the host itself (IPv4, IPv6)
+sudo iptables -S ufw-exit-vpn-input; sudo ip6tables -S ufw-exit-vpn-input
 ```
 
 From a client connected to the exit node, open [am.i.mullvad.net 🡽](https://am.i.mullvad.net/) : it should say you are connected through Mullvad.
@@ -117,7 +120,7 @@ Set `exit_vpn: {}` and run again: the daemon logs out (freeing its slot), and th
 ## Trade-offs
 
 - **Mullvad sees the clients' traffic** instead of the host's provider: the exit VPN moves the trust, it does not remove it. Mullvad is a paid service and its servers are not open to inspection ([NON_FOSS.md](../../NON_FOSS.md)).
-- **No IPv6 for the clients:** the namespace has none, so their IPv6 is refused and their systems fall back to IPv4.
+- **No IPv6 for the clients:** the namespace has none, so their IPv6 is refused and their systems fall back to IPv4. Their DNS too: a lookup sent to the host's IPv6 tunnel address is refused at once, and their systems ask its IPv4 address, whose lookups go through Mullvad.
 - **No internet while the tunnel is down:** failing closed means a Mullvad outage, an expired account or a full set of device slots cuts the clients off. The health check alerts on it.
 - **Slower:** two more hops (three with multihop), and DAITA adds padding traffic.
 - **Each release by hand:** the package is pinned, so a new Mullvad release arrives with a change of the pin, not by itself.

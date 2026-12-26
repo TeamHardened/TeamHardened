@@ -10,10 +10,32 @@
 # ({{ exit_vpn_veth_host }}) and nowhere else; the namespace may reach Mullvad and
 # nothing else. Read before the firewall role's exit-node block (this
 # block's chain is inserted first), whose refusals of private networks
-# still apply to everything this block does not accept.
+# still apply to everything this block does not accept. Their DNS is
+# never answered by the host itself (ufw-exit-vpn-input).
 *filter
 :ufw-exit-vpn - [0:0]
+:ufw-exit-vpn-input - [0:0]
 -I {{ ufw }}-before-forward 1 -j ufw-exit-vpn
+{# §doc exit_vpn.dns-input — The host never answers the clients' DNS itself #}
+# The clients' DNS, never answered by this host itself: the wireguard and
+# strongswan roles have systemd-resolved listen on the tunnel addresses
+# (DNSStubListenerExtra), and its answers come from the host's own DNS
+# over TLS, outside Mullvad's tunnel, from the host's address.
+#   - IPv4: the routing unit sends every lookup on to Mullvad's resolver
+#     (DNAT, before this chain is read), so none should arrive here; one
+#     that does means that redirect is missing (its unit stopped), and is
+#     refused rather than answered outside the tunnel.
+#   - IPv6: the namespace has none, so there is no way to send a lookup
+#     on to Mullvad over IPv6. It is refused at once (port unreachable, a
+#     TCP reset): the client's system then asks the next server in its
+#     list, the IPv4 tunnel address, whose lookups go through Mullvad.
+# First in the input chain, before UFW's own accepts (the tunnel's
+# "allow in on" rules come later, in its user rules).
+-I {{ ufw }}-before-input 1 -j ufw-exit-vpn-input
+{% for i in exit_vpn_interfaces %}
+-A ufw-exit-vpn-input -i {{ i }} -p udp --dport 53 -m comment --comment "exit VPN: {{ i }} DNS, never answered here" -j REJECT --reject-with {{ 'icmp6-port-unreachable' if exit_vpn_family == '6' else 'icmp-port-unreachable' }}
+-A ufw-exit-vpn-input -i {{ i }} -p tcp --dport 53 -m comment --comment "exit VPN: {{ i }} DNS, never answered here" -j REJECT --reject-with tcp-reset
+{% endfor %}
 -A ufw-exit-vpn -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
 {% if exit_vpn_family == '4' %}
 {%   for i in exit_vpn_interfaces %}
