@@ -1825,15 +1825,22 @@ def start_service(name, svc, timeout, cfg=None):
 
     Recreating a container gives it a new network namespace, so the services
     that share it (network_mode: service:<svc>) are removed first and
-    started again afterwards, inside the new namespace."""
-    deps = remove_netns_dependents(name, cfg or {}, [svc])
-    res = compose_up(name, "--no-deps", svc)
-    ok = res.returncode == 0
-    if not ok:
-        log("    %s failed to start: %s" % (svc, " | ".join(res.stderr.strip().splitlines()[-3:])))
-    for dep in deps:
-        compose_up(name, "--no-deps", dep)
-    return ok and wait_healthy(name, svc, timeout)
+    started again afterwards, inside the new namespace.
+
+    An engine that gives no answer (a command that reached its time limit)
+    is a failed start too, so the caller rolls back as for any other."""
+    try:
+        deps = remove_netns_dependents(name, cfg or {}, [svc])
+        res = compose_up(name, "--no-deps", svc)
+        ok = res.returncode == 0
+        if not ok:
+            log("    %s failed to start: %s" % (svc, " | ".join(res.stderr.strip().splitlines()[-3:])))
+        for dep in deps:
+            compose_up(name, "--no-deps", dep)
+        return ok and wait_healthy(name, svc, timeout)
+    except (Failure, subprocess.SubprocessError) as exc:
+        log("    %s failed to start: %s" % (svc, exc))
+        return False
 
 
 # §doc projects.health-wait — Waiting for the health check's own verdict
@@ -2092,7 +2099,15 @@ def update_project(name):
         backup_failed(name, st, exc)
         return
     st.pop("backup_alerted", None)
-    hand_over_all(name, new, sources, image_changed)
+    try:
+        hand_over_all(name, new, sources, image_changed)
+    except Exception:
+        # A full disk, say. Left at the new commit, the checkout would have
+        # nothing new for the next update, which would never apply the rest
+        # of the commit; a reboot would, without the health check.
+        if moved:
+            move_checkout(name, prev)
+        raise
     applied = {s: old.get(s, new[s]) for s in services}
     updated = []
     for svc in to_update:

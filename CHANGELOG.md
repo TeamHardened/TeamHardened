@@ -11,6 +11,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 - **Fixed: an admin suspended before a server was added got a free UID there** instead of their own, possibly the one reserved for somebody else. The next run corrects it.
 - **Fixed: a honeypot event longer than 4 KB raised no alert,** so an attacker who tried a very long user name stayed unseen. journalctl leaves such messages out of its JSON output unless asked for them. `project-logs` showed them as empty lines, and `waf-log` lost ModSecurity's lines about long requests. All three read them now.
 - **Security: `project-logs` and `waf-log` no longer pass a visitor's escape sequences to your terminal.** What a container logs is often a visitor's own text, and a terminal obeys the control sequences in it (rewriting lines already shown, changing the window's title, on some terminals filling the clipboard). They are shown as codes now, such as `\x1b[2J`.
+- **Fixed: a project update that failed halfway could leave the new commit half applied.** When an image could not be handed to the project's account (a full disk) or the container engine stopped answering, the checkout stayed at the new commit while the old containers ran on. Later updates then saw nothing new, and the next reboot applied the commit without its health check. The checkout now goes back, and the update is tried again.
 
 ## 2026-12-25
 
