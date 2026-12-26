@@ -1566,8 +1566,10 @@
           chown -R "$u:" "/home/$u/.config"
           loginctl enable-linger "$u"
         done
+        # The whole command line, or this script, which names it, would count
+        # too. (On Rocky Linux, sleep is started through coreutils.)
         for i in $(seq 20); do
-          [ "$(pgrep -f 'sleep 98765' | wc -l)" -ge 2 ] && exit 0
+          [ "$(pgrep -f '^/usr/bin/(coreutils [^ ]+ /usr/bin/)?sleep 98765$' | wc -l)" -ge 2 ] && exit 0
           sleep 1
         done
         echo 'the services did not start'; exit 1
@@ -1590,8 +1592,8 @@
             "$(test -s "/home/$u/.ssh/authorized_keys" && echo yes || echo no)" \
             "$(test -e "/var/lib/systemd/linger/$u" && echo yes || echo no)"
         done
-        for i in $(seq 20); do pgrep -f 'sleep 98765' >/dev/null || break; sleep 1; done
-        echo "services left: $(pgrep -f 'sleep 98765' | wc -l)"
+        for i in $(seq 20); do pgrep -f '^/usr/bin/(coreutils [^ ]+ /usr/bin/)?sleep 98765$' >/dev/null || break; sleep 1; done
+        echo "services left: $(pgrep -f '^/usr/bin/(coreutils [^ ]+ /usr/bin/)?sleep 98765$' | wc -l)"
         # As padmin's own account would ask: polkit's rule refuses it, and
         # without polkit only root may.
         if setpriv --reuid=1002 --regid="$(id -g padmin)" --init-groups loginctl enable-linger padmin 2>/dev/null; then echo 'padmin again: yes'; else echo 'padmin again: refused'; fi
