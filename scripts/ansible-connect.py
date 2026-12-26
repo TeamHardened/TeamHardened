@@ -279,9 +279,9 @@ What ssh said above usually means:
   - "Connection closed" right after a correct code: the login took longer than the
     server allows (60 seconds from connecting). Wait for the next code and try again.
   - The verification code was rejected: TOTP codes follow the clock, so check that
-    your phone's time is right, and the server's (a server resumed from hibernation
-    or a snapshot keeps its old time until it syncs; at its console:
-    sudo systemctl restart systemd-timesyncd). Wait for the next code before retrying.
+    your phone's time is right, and the server's (one that was paused or restored
+    from a snapshot wakes up with the old time, and corrects it only slowly; at its
+    console: sudo systemctl restart chronyd). Wait for the next code before retrying.
   - "Password change required but no TTY available": log in with a terminal,
     ssh -t <user>@<host>, choose a new one, and run this again.
   - "Connection refused" or "timed out": the server or its SSH port cannot be
