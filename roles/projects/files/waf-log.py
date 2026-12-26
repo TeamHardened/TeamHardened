@@ -103,6 +103,23 @@ def status_color(status):
     return DIM
 
 
+# The WAF logs what visitors send it (addresses, request lines, headers), and
+# a terminal obeys the escape sequences in it: one can rewrite lines already
+# shown, change the window's title or fill the clipboard. journalctl's own
+# output escapes them, but the JSON read here holds the text as it was
+# written. So colours are dropped, and every other control character (and the
+# marks that reverse the direction of text) is shown as its code, \x1b for
+# example.
+SGR = re.compile(r"\x1b\[[0-9;:]*m")
+CONTROL = re.compile("[\x00-\x08\x0a-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
+
+
+def printable(text):
+    text = SGR.sub("", text.rstrip("\r\n"))
+    return CONTROL.sub(lambda m: "\\x%02x" % ord(m.group()) if ord(m.group()) < 256
+                       else "\\u%04x" % ord(m.group()), text)
+
+
 def record(raw):
     """One journal entry as (time, message). The time is journald's own, in
     this server's time zone, the one -s reads: BunkerWeb's logs carry the
@@ -115,9 +132,9 @@ def record(raw):
         return None
     if isinstance(msg, list):  # journald hands non-UTF-8 text over as bytes
         msg = bytes(msg).decode("utf-8", "replace")
-    elif not isinstance(msg, str):  # null: a message too large or not text
+    elif not isinstance(msg, str):  # no message at all
         msg = ""
-    return when, msg
+    return when, printable(msg)
 
 
 def stamp(when):
@@ -316,7 +333,9 @@ def main(argv):
         fail("project %s has no WAF site (no waf: section)" % opts["name"])
     uid = pwd.getpwnam(projects[WAF_PROJECT]["account"]).pw_uid
 
-    cmd = ["/usr/bin/journalctl", "--no-pager", "--output", "json",
+    # --all: without it, JSON output replaces a message over 4 KB with null,
+    # and ModSecurity's lines about a long request are longer than that.
+    cmd = ["/usr/bin/journalctl", "--no-pager", "--all", "--output", "json",
            "--output-fields", "MESSAGE",
            "_UID=%d" % uid, "CONTAINER_NAME=" + WAF_CONTAINER]
     if not opts["request"]:

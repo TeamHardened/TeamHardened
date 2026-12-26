@@ -49,9 +49,12 @@ def save(path, data):
 
 
 def events(uid, cursor_file, field):
-    """(address, short description) of each new event of the account."""
+    """(address, short description) of each new event of the account.
+
+    --all: without it, JSON output replaces a message over 4 KB with null,
+    so an attacker who tried a very long user name raised no alert."""
     res = subprocess.run(
-        ["journalctl", "--no-pager", "-q", "-o", "json", "_UID=%d" % uid,
+        ["journalctl", "--no-pager", "-q", "--all", "-o", "json", "_UID=%d" % uid,
          "--cursor-file", cursor_file],
         capture_output=True, text=True, check=False)
     for line in res.stdout.splitlines():
@@ -60,8 +63,10 @@ def events(uid, cursor_file, field):
         except ValueError:
             continue
         msg = entry.get("MESSAGE")
+        if isinstance(msg, list):  # journald hands text with control characters over as bytes
+            msg = bytes(msg).decode("utf-8", "replace")
         if not isinstance(msg, str) or not msg.startswith("{"):
-            continue  # binary, or not one of the honeypot's JSON events
+            continue  # not one of the honeypot's JSON events
         try:
             event = json.loads(msg)
         except ValueError:
@@ -70,7 +75,7 @@ def events(uid, cursor_file, field):
         if not src or not isinstance(src, str):
             continue
         kind = event.get("eventid") or event.get("logtype") or "event"
-        yield src, str(kind)
+        yield src[:64], str(kind)[:64]
 
 
 def alert(name, severity, subject, lines):

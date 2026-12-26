@@ -227,6 +227,25 @@
       delay: 6
       changed_when: false
 
+    # An event over 4 KB, which journalctl's JSON output leaves out unless
+    # asked for it: a very long user name must not keep an attacker out of
+    # the digest.
+    - name: Log an event with a very long user name as Cowrie's account
+      ansible.builtin.shell: |
+        set -e
+        python3 -c 'import json; print(json.dumps({"eventid": "cowrie.login.failed", "src_ip": "203.0.113.77", "username": "A" * 9000}))' \
+          | setpriv --reuid=ct-cowrie --regid=ct-cowrie --clear-groups systemd-cat -t cowrie-long
+        journalctl --sync
+        /usr/local/sbin/project-log-alerts
+        python3 -c 'import json; print(json.load(open("/var/lib/project-log-alerts/cowrie.json"))["digest"]["sources"].get("203.0.113.77"))'
+      register: cowrie_long
+      changed_when: true
+
+    - name: Assert the long event is in the digest
+      ansible.builtin.assert:
+        that: "'cowrie.login.failed' in cowrie_long.stdout"
+        fail_msg: "{{ cowrie_long.stdout }}"
+
     - name: Make Cowrie's digest due, and run the alert helper
       ansible.builtin.shell: |
         set -e

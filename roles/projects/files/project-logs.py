@@ -56,6 +56,22 @@ def paint(text, code):
     return "\033[%sm%s\033[0m" % (code, text) if COLOR else text
 
 
+# A container's output is whatever its visitors make it log, and a terminal
+# obeys the escape sequences in it: one can rewrite lines already shown,
+# change the window's title or fill the clipboard. journalctl's own output
+# escapes them, but the JSON read here holds the text as it was written. So
+# colours are dropped, and every other control character (and the marks that
+# reverse the direction of text) is shown as its code, \x1b for example.
+SGR = re.compile(r"\x1b\[[0-9;:]*m")
+CONTROL = re.compile("[\x00-\x08\x0a-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
+
+
+def printable(text):
+    text = SGR.sub("", text.rstrip("\r\n"))
+    return CONTROL.sub(lambda m: "\\x%02x" % ord(m.group()) if ord(m.group()) < 256
+                       else "\\u%04x" % ord(m.group()), text)
+
+
 def show(raw):
     """One journal entry (JSON) as a line, or None."""
     try:
@@ -66,9 +82,10 @@ def show(raw):
     msg = e.get("MESSAGE")
     if isinstance(msg, list):  # journald hands non-UTF-8 text over as bytes
         msg = bytes(msg).decode("utf-8", "replace")
-    elif not isinstance(msg, str):  # null: a message too large or not text
+    elif not isinstance(msg, str):  # no message at all
         msg = ""
-    who = e.get("CONTAINER_NAME") or e.get("SYSLOG_IDENTIFIER") or "-"
+    msg = printable(msg)
+    who = printable(str(e.get("CONTAINER_NAME") or e.get("SYSLOG_IDENTIFIER") or "-"))
     prio = int(e.get("PRIORITY", 6)) if str(e.get("PRIORITY", "6")).isdigit() else 6
     if prio <= 3 or ERROR_WORDS.search(msg):
         msg = paint(msg, "1;31")
@@ -87,7 +104,8 @@ def main(argv):
         fail("unknown project: %s" % name)
     uid = pwd.getpwnam(projects[name]["account"]).pw_uid
 
-    cmd = ["journalctl", "--no-pager", "--output", "json", "_UID=%d" % uid, "--lines", "100"]
+    # --all: without it, JSON output replaces a message over 4 KB with null.
+    cmd = ["journalctl", "--no-pager", "--all", "--output", "json", "_UID=%d" % uid, "--lines", "100"]
     args = argv[2:]
     while args:
         opt = args.pop(0)

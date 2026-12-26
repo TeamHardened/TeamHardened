@@ -853,6 +853,36 @@
           - "'webtest-writes-shared=no' in disk.stdout"
         fail_msg: "{{ disk.stdout }}"
 
+    # ---- Logs a visitor wrote -------------------------------------------------
+    # What a container logs is often a visitor's own text. project-logs must
+    # show its escape sequences, not send them to the admin's terminal, and
+    # must show lines over 4 KB, which journalctl's JSON output leaves out
+    # unless asked for them.
+    - name: Log escape sequences and a long line as a project's account, and read them
+      ansible.builtin.shell: |
+        set -eo pipefail
+        log() { setpriv --reuid=ct-webtest --regid=ct-webtest --clear-groups systemd-cat -t webtest-visitor; }
+        printf 'start\033[2J\033]0;title\007\033[31mred\033[0m end\n' | log
+        python3 -c 'print("long " + "B" * 6000 + " tail")' | log
+        journalctl --sync
+        /usr/local/sbin/project-logs webtest -s -5m > /tmp/visitor-logs
+        printf 'control: %s\n' "$(LC_ALL=C grep -c "$(printf '\033\|\007')" /tmp/visitor-logs || true)"
+        printf 'shown: %s\n' "$(grep -cF 'start\x1b[2J\x1b]0;title\x07red end' /tmp/visitor-logs || true)"
+        printf 'long: %s\n' "$(grep -c 'long B*B tail' /tmp/visitor-logs || true)"
+        rm -f /tmp/visitor-logs
+      args:
+        executable: /bin/bash
+      register: visitor_logs
+      changed_when: false
+
+    - name: Assert the admin's terminal gets no control characters, and every line
+      ansible.builtin.assert:
+        that:
+          - "'control: 0' in visitor_logs.stdout_lines"
+          - "'shown: 1' in visitor_logs.stdout_lines"
+          - "'long: 1' in visitor_logs.stdout_lines"
+        fail_msg: "{{ visitor_logs.stdout_lines }}"
+
     # ---- project-admin sudo ----------------------------------------------------
     - name: Use the project-admin's sudo rules
       ansible.builtin.shell: |

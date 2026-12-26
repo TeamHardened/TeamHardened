@@ -276,7 +276,7 @@ Sooner or later a real person gets a "403 Forbidden" page: an admin whose page b
    sudo waf-log <project> --request <Request ID>
    ```
 
-   It shows the request and **why** the WAF refused it, with what to change ([the code](../projects/files/waf-log.py#L178 "§doc projects.waf-request")). Project-admins can run it for their own project. Without the ID, `sudo waf-log <project> --blocked -s -1h` lists everything refused in the last hour.
+   It shows the request and **why** the WAF refused it, with what to change ([the code](../projects/files/waf-log.py#L195 "§doc projects.waf-request")). Project-admins can run it for their own project. Without the ID, `sudo waf-log <project> --blocked -s -1h` lists everything refused in the last hour.
 
 2. **If the address is banned, lift the ban.** A ban answers every request with 403, even plain images, so it hides the reason that started it:
 
