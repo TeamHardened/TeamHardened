@@ -100,6 +100,27 @@
 # revoking access.
 # =============================================================================
 
+# §doc users.unlisted — Admins deleted from the list
+# Deleting an admin's entry says they are gone, but the tasks below only look
+# at the accounts in the list: without this, the account of a deleted entry
+# kept its key, its sudo and its groups, and no run ever mentioned it. A
+# member of admin_group (only this playbook adds any) who is not in
+# admin_users is therefore closed like a suspended admin, with a warning.
+# The account this run connects as is never closed, or a mistake in
+# admin_users would lock its author out; it is warned about instead.
+- name: Read who is in the admin group
+  ansible.builtin.getent:
+    database: group
+    key: "{{ admin_group }}"
+    fail_key: false # no such group yet: a dry run on a new host
+
+- name: Find admin accounts that are not in admin_users
+  ansible.builtin.set_fact:
+    users_unlisted_accounts: >-
+      {{ (((ansible_facts.getent_group[admin_group] | default([], true)) + ['', '', ''])[2].split(',')
+          | map('trim') | reject('equalto', '') | list)
+         | difference(admin_users | map(attribute='name') | list) }}
+
 - name: Categorise active and suspended admin users
   # Suspension is TRUTHINESS-based, not equality with the literal `true`. The
   # README and quickstart document `suspended: "2026-04-01"` (a departure date),
@@ -116,7 +137,13 @@
     users_active_users: >-
       {{ (admin_users | rejectattr('suspended', 'defined') | list)
          + (admin_users | selectattr('suspended', 'defined') | rejectattr('suspended') | list) }}
-    users_suspended_users: "{{ admin_users | selectattr('suspended', 'defined') | selectattr('suspended') | list }}"
+    users_suspended_users: >-
+      {{ (admin_users | selectattr('suspended', 'defined') | selectattr('suspended') | list)
+         + ([] if users_unmanaged_keys_enabled | bool
+            else users_unlisted_accounts | difference(_users_connecting_accounts)
+                 | map('community.general.dict_kv', 'name') | list) }}
+  vars:
+    _users_connecting_accounts: "{{ [ansible_user | default(''), ansible_facts.env.SUDO_USER | default('')] }}"
 
 # Sub-categorise active users by role. Users with role omitted or set to
 # "superuser" get full access; "project-admin" users get scoped access.
@@ -486,9 +513,26 @@
 # '!' to the shadow password field, blocking password auth (belt-and-suspenders
 # since password auth should already be disabled in sshd_config).
 # §doc users.suspension — Suspension
+- name: "WARNING: admin accounts that are not in admin_users"
+  ansible.builtin.debug:
+    msg:
+      - "WARNING: {{ item }} is in the group {{ admin_group }} but not in admin_users."
+      - "{{ _kept if users_unmanaged_keys_enabled | bool or item in _users_connecting_accounts else _closed }}"
+      - "Whoever left keeps an entry with a suspended date, so nobody else is given"
+      - "their UID; whoever still needs access needs an active entry."
+  loop: "{{ users_unlisted_accounts }}"
+  vars:
+    _kept: "The account keeps its keys, its groups and its sudo rights."
+    _closed: "This run closes the account: its password, shell, keys and groups."
+    _users_connecting_accounts: "{{ [ansible_user | default(''), ansible_facts.env.SUDO_USER | default('')] }}"
+
+# The uid matters where the account does not exist yet (a host added after
+# the admin left): without it, the account made here would take the next free
+# number, which may be the one reserved for somebody else.
 - name: Lock suspended admin accounts (shell + password)
   ansible.builtin.user:
     name: "{{ item.name }}"
+    uid: "{{ item.uid | default(omit) }}"
     shell: /sbin/nologin
     password_lock: true
     state: present # keep the account — do not delete (preserves UID)
@@ -520,7 +564,20 @@
   loop_control:
     label: "{{ item.name }}"
 
-# The three steps above stop new logins only: a session already open keeps
+# An account may ask systemd to run its services without a login, from boot
+# on ("lingering"), and on most distributions nobody has to allow it. A
+# service left that way would start again at every boot, whatever its
+# owner's shell, password and keys are.
+# §doc users.no-linger — A suspended admin's services do not start again
+- name: Keep suspended admins' own services from starting at boot
+  ansible.builtin.command:
+    argv: [loginctl, disable-linger, "{{ item.name }}"]
+    removes: "/var/lib/systemd/linger/{{ item.name }}"
+  loop: "{{ users_suspended_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# The steps above stop new logins only: a session already open keeps
 # its shell, its group rights (a process keeps the groups it started with)
 # and anything left running in tmux or in the background. logind ends all of
 # them: every session of the account and every process in them. An account
@@ -584,6 +641,43 @@
   when:
     - users_project_admin_processes_end_at_logout | bool
     - users_project_admins | length > 0
+
+# Lingering (above) is the way around that: a service of the account's own
+# would outlive the logout, and start at every boot. polkit decides who may
+# turn it on; where it is not installed, only root may.
+- name: Look for polkit's rules
+  ansible.builtin.stat:
+    path: /etc/polkit-1/rules.d
+  register: _users_polkit
+
+- name: Refuse services without a login to project-admins (polkit)
+  ansible.builtin.template:
+    src: polkit-project-admins.rules.j2
+    dest: /etc/polkit-1/rules.d/10-teamhardened-project-admins.rules
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - users_project_admin_processes_end_at_logout | bool
+    - users_project_admins | length > 0
+    - _users_polkit.stat.isdir | default(false)
+
+- name: Turn off the ones a project-admin already has
+  ansible.builtin.command:
+    argv: [loginctl, disable-linger, "{{ item.name }}"]
+    removes: "/var/lib/systemd/linger/{{ item.name }}"
+  loop: "{{ users_project_admins }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: users_project_admin_processes_end_at_logout | bool
+
+- name: Remove the polkit rule when it has no project-admin to apply to
+  ansible.builtin.file:
+    path: /etc/polkit-1/rules.d/10-teamhardened-project-admins.rules
+    state: absent
+  when:
+    - not (users_project_admin_processes_end_at_logout | bool) or users_project_admins | length == 0
+    - _users_polkit.stat.isdir | default(false)
 
 - name: Remove the logout rule when it has no project-admin to apply to
   ansible.builtin.file:

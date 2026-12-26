@@ -427,7 +427,7 @@ In the first two, your key and the vault never leave your workstation; the secon
 
 To run on the jump host:
 
-1. In `settings.yml`, set `ssh_jump_host` and `ssh_jump_agent_forwarding: true`, and run the playbook once from your workstation. sshd on the jump host then accepts forwarded agents, and your home there gets `~/.ssh/teamhardened.pub`, the public key the hosts know you by ([users role](../users/tasks/main.yml#L420 "§doc users.jump-key")).
+1. In `settings.yml`, set `ssh_jump_host` and `ssh_jump_agent_forwarding: true`, and run the playbook once from your workstation. sshd on the jump host then accepts forwarded agents, and your home there gets `~/.ssh/teamhardened.pub`, the public key the hosts know you by ([users role](../users/tasks/main.yml#L447 "§doc users.jump-key")).
 2. Log in with your agent forwarded, to the jump host alone: `ssh -A <you>@<jump host>`, or `ForwardAgent yes` under its own `Host` entry in `~/.ssh/config`, never under `Host *`.
 3. On the jump host, set up the toolchain in your home as on a workstation (clone the repository and your deployment, the virtual environment, the collections; the main [README](../../README.md) lists the commands). With egress filtering on, `pip` and `ansible-galaxy` need their sites in `firewall_egress_allowlist` for that step.
 4. Point Ansible at your public key, so ssh asks your agent to sign with it (ansible.cfg's `private_key_file` names a file that is only on your workstation): `export ANSIBLE_PRIVATE_KEY_FILE=~/.ssh/teamhardened.pub`.

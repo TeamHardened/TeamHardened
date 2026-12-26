@@ -33,6 +33,9 @@
 #      them to enrollment, but a superuser without a sudo password still
 #      only reaches its dialog; Rocky, the jump host itself, still wants a
 #      code from that address
+#  15. Admins who leave (users role): one suspended, one whose entry was
+#      deleted and one who left before the host existed end up without
+#      shell, key, groups or running services, each with their own UID
 # =============================================================================
 
 - name: Verify — ssh role security assertions
@@ -1497,3 +1500,86 @@
           - key_role_stopped
           - "'the key of keyadmin is of another type' in key_stop_message"
         fail_msg: "stopped={{ key_role_stopped }} message={{ key_stop_message | default('') }}"
+
+# An admin leaves in one of three ways: their entry gets a suspended date,
+# their entry is deleted, or it was suspended before this host existed. All
+# three must end with a closed account under its own UID. leaver and padmin
+# also left a service that systemd starts at every boot without a login.
+- name: Verify — nothing of an admin who left stays behind
+  hosts: all
+  become: true
+  gather_facts: true
+  roles:
+    - common
+  vars:
+    _key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINY9gjOlPyLG7RwPzaordBJz87EeL9dzwFC5XjTLZQB2 molecule"
+    _staying:
+      - {name: testadmin, uid: 1001, ssh_public_key: "{{ _key }}"}
+      - {name: padmin, uid: 1002, role: project-admin, ssh_public_key: "{{ _key }}"}
+    _users_vars: &users_vars
+      server_hostname: molecule-test
+      container_platform: podman
+      alert_email_from: molecule-test@example.com
+      alert_email_subject_prefix: "[molecule-test]"
+  tasks:
+    - name: Run the users role with two admins who will leave
+      ansible.builtin.include_role:
+        name: users
+      vars:
+        <<: *users_vars
+        admin_users: >-
+          {{ _staying + [{'name': 'leaver', 'uid': 1003, 'role': 'project-admin', 'ssh_public_key': _key},
+                         {'name': 'deleted', 'uid': 1004, 'ssh_public_key': _key}] }}
+
+    - name: Leave a service of padmin's and leaver's running without a login
+      ansible.builtin.shell: |
+        set -e
+        for u in padmin leaver; do
+          d=/home/$u/.config/systemd/user; mkdir -p "$d/default.target.wants"
+          printf '[Service]\nExecStart=/usr/bin/sleep 98765\n' > "$d/left.service"
+          ln -sf ../left.service "$d/default.target.wants/left.service"
+          chown -R "$u:" "/home/$u/.config"
+          loginctl enable-linger "$u"
+        done
+        for i in $(seq 20); do
+          [ "$(pgrep -f 'sleep 98765' | wc -l)" -ge 2 ] && exit 0
+          sleep 1
+        done
+        echo 'the services did not start'; exit 1
+      changed_when: true
+
+    - name: Run the users role after they left
+      ansible.builtin.include_role:
+        name: users
+      vars:
+        <<: *users_vars
+        admin_users: >-
+          {{ _staying + [{'name': 'leaver', 'uid': 1003, 'role': 'project-admin', 'suspended': '2026-12-01', 'ssh_public_key': _key},
+                         {'name': 'earlier', 'uid': 1040, 'suspended': '2026-01-01', 'ssh_public_key': _key}] }}
+
+    - name: Read what is left of them
+      ansible.builtin.shell: |
+        for u in leaver deleted earlier padmin; do
+          printf '%s uid=%s shell=%s groups=%s key=%s linger=%s\n' "$u" "$(id -u "$u")" \
+            "$(getent passwd "$u" | cut -d: -f7)" "$(id -nG "$u" | tr ' ' ,)" \
+            "$(test -s "/home/$u/.ssh/authorized_keys" && echo yes || echo no)" \
+            "$(test -e "/var/lib/systemd/linger/$u" && echo yes || echo no)"
+        done
+        for i in $(seq 20); do pgrep -f 'sleep 98765' >/dev/null || break; sleep 1; done
+        echo "services left: $(pgrep -f 'sleep 98765' | wc -l)"
+        # As padmin's own account would ask: polkit's rule refuses it, and
+        # without polkit only root may.
+        if setpriv --reuid=1002 --regid="$(id -g padmin)" --init-groups loginctl enable-linger padmin 2>/dev/null; then echo 'padmin again: yes'; else echo 'padmin again: refused'; fi
+      register: _left
+      changed_when: false
+
+    - name: Assert their accounts are closed, under their own UIDs, and nothing runs
+      ansible.builtin.assert:
+        that:
+          - "'leaver uid=1003 shell=/sbin/nologin groups=leaver key=no linger=no' in _left.stdout_lines"
+          - "'deleted uid=1004 shell=/sbin/nologin groups=deleted key=no linger=no' in _left.stdout_lines"
+          - "'earlier uid=1040 shell=/sbin/nologin groups=earlier key=no linger=no' in _left.stdout_lines"
+          - "'padmin uid=1002 shell=/bin/bash groups=padmin,admins key=yes linger=no' in _left.stdout_lines"
+          - "'services left: 0' in _left.stdout_lines"
+          - "'padmin again: refused' in _left.stdout_lines"
+        fail_msg: "{{ _left.stdout_lines }}"

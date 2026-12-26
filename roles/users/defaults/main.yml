@@ -16,7 +16,9 @@
 # Learn: roles/users/README.md#access-that-follows-the-configuration
 # =============================================================================
 
-users_unmanaged_keys_enabled: false # true: keys added outside Ansible's control persist
+# true: keys added outside Ansible's control persist, and so do accounts in
+# the admin group that are not in admin_users (each run warns about both)
+users_unmanaged_keys_enabled: false
 users_root_password_enabled: false # true: root's own password stays usable (brute force, reuse)
 # sudo's session recording: everything typed and shown in each sudo
 # session, played back with sudoreplay. Off by default: the auditd role

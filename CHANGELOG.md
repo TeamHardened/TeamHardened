@@ -4,6 +4,12 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-26
+
+- ⚠️ **Fixed: an admin whose entry was deleted from `admin_users` kept everything:** account, key, groups and sudo, and no run mentioned it. A run now closes such an account like a suspended one, with a warning. **Before the next run, check that everyone in the group `admins` on your servers (`getent group admins`) is in `admin_users`;** an account you added by hand is closed too, unless `users_unmanaged_keys_enabled` is true. The account the run connects as is never closed.
+- **Fixed: a suspended admin's own services kept running.** systemd lets an account run services without a login, from boot on (`loginctl enable-linger`), and suspension did not turn that off, so a program left that way started again at every boot. It is turned off now, and project-admins, whose processes are meant to end at logout, can no longer turn it on.
+- **Fixed: an admin suspended before a server was added got a free UID there** instead of their own, possibly the one reserved for somebody else. The next run corrects it.
+
 ## 2026-12-25
 
 - ⚠️ **Changed: the exit VPN gives Tailscale's clients an exit node of their own.** A Tailscale device using an exit node sends its DNS lookups to that node's own Tailscale daemon, and the host's answered them through the host's resolver, outside Mullvad's tunnel; Tailscale's firewall also accepts their traffic before UFW's, so the exit VPN's refusals never applied to it. With `clients_from: [tailscale]`, the exit VPN now runs a second Tailscale node, `<host>-mullvad`, inside its namespace, with no root or privilege: everything it sends, its devices' lookups included, goes through Mullvad's tunnel, and its firewall lets it reach nothing else and no private network. The host's own node stays for SSH and admin tools, and may no longer be an exit node beside it. **Before your next run**, on hosts with `tailscale` in `clients_from`: set `tailscale_advertise_exit_node: false`, add `vault_exit_vpn_tailscale_authkey` to your secrets, and after the run approve `<host>-mullvad` as an exit node in Tailscale's admin console and pick it on each device. Tailscale's own Mullvad exit nodes, a paid add-on, are the alternative with nothing to run on the host ([roles/exit_vpn/README.md](roles/exit_vpn/README.md#tailscales-clients-an-exit-node-of-its-own)).

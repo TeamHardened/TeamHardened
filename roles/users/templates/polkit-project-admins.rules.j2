@@ -1,0 +1,17 @@
+// {{ ansible_managed }}
+{# §doc users.no-linger-rule — A project-admin cannot leave services running #}
+//
+// Refuses "lingering" to project-admins: services of an account's own that
+// run without a login, from boot on. systemd lets every account turn it on
+// for itself (loginctl enable-linger), and a service left that way would
+// outlive the logout that is meant to end a project-admin's processes
+// (/etc/systemd/logind.conf.d/50-teamhardened-project-admins.conf ).
+//
+// The projects' own accounts are not affected: their services do start at
+// boot, and root turned that on for them.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.login1.set-self-linger" &&
+        {{ users_project_admins | map(attribute='name') | sort | to_json }}.indexOf(subject.user) >= 0) {
+        return polkit.Result.NO;
+    }
+});
