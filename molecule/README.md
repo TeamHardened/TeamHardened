@@ -519,9 +519,9 @@ Converges the role on Debian 13 and Rocky Linux 10 with AIDE, rkhunter, chkrootk
 | Logwatch's digest is raised with `host-alert` (logged on `local3` with its summary) | Logwatch's own mailer would bypass the logs |
 | The compliance scans are scheduled (OpenSCAP on Rocky only) and their script, settings and state are root's alone; a DevSec baselines scan, a Lynis scan and (Rocky) an OpenSCAP scan each run, raise their first findings with `host-alert`, keep `0600` reports, and no waived check is among the failures they remember | A scan that cannot run, or alerts on what [docs/compliance.md](../docs/compliance.md) waived, is ignored before long |
 
-### `molecule/base/` — accounts, passwords, services and setuid (base role)
+### `molecule/base/` — accounts, passwords, services, setuid and the hosting platform (base role)
 
-Runs the parts of the base role a container can hold, on Debian 13, Ubuntu 26.04 and Rocky Linux 10: `accounts`, `pam`, `services`, `setuid` and (Rocky) `crypto_policy`. The kernel's own settings would change the kernel the containers share with the test machine; [tests/kernel/base-hardening.yml](../tests/kernel/README.md) checks those on VMs. Prepare installs what the packages task would (pam_pwquality, sudo, cron; authselect's local profile on Rocky) and a stand-in `avahi-daemon` that runs. The password prompts are tested through sudo's PAM stack, with `files/pamauth.py`.
+Runs the parts of the base role a container can hold, on Debian 13, Ubuntu 26.04 and Rocky Linux 10: `accounts`, `pam`, `services`, `setuid`, `platform`, `boot_check` and (Rocky) `crypto_policy`. The kernel's own settings would change the kernel the containers share with the test machine; [tests/kernel/base-hardening.yml](../tests/kernel/README.md) checks those on VMs. Prepare installs what the packages task would (pam_pwquality, sudo, cron; authselect's local profile on Rocky), QEMU's guest agent, the real `rpcbind` with its socket open, and a stand-in `avahi-daemon` that runs. The password prompts are tested through sudo's PAM stack, with `files/pamauth.py`.
 
 | Assertion | Why it matters |
 |---|---|

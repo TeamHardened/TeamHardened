@@ -237,3 +237,47 @@ base_storage_cis_volumes:
 # the volume group free (partman gives what is left to its last volume):
 # removed by storage_cis.yml while it holds no file system.
 base_storage_cis_placeholder: unallocated
+
+# §doc base.platform-agent-commands — What the hypervisor may ask QEMU's guest agent
+# (tasks/platform.yml). Left out, because each one gives root to whoever may
+# ask: guest-exec (run a command), guest-file-* (read and write files),
+# guest-set-user-password, guest-ssh-* (add a key), and guest-get-users (who
+# is logged in). A list of what is allowed rather than of what is refused, so
+# a command a later version of the agent adds is refused too.
+base_guest_agent_commands:
+  # The hypervisor finds the agent and asks what it can do.
+  - guest-sync
+  - guest-sync-delimited
+  - guest-ping
+  - guest-info
+  # The host's addresses, name and system, which Proxmox shows, and Packer
+  # and launch.yml read.
+  - guest-network-get-interfaces
+  - guest-network-get-route
+  - guest-get-host-name
+  - guest-get-osinfo
+  - guest-get-timezone
+  # A clean shutdown from the hypervisor's console.
+  - guest-shutdown
+  # Backups and snapshots: a file system at rest while the copy is made, and
+  # unused blocks handed back.
+  - guest-fsfreeze-status
+  - guest-fsfreeze-freeze
+  - guest-fsfreeze-freeze-list
+  - guest-fsfreeze-thaw
+  - guest-fstrim
+  - guest-get-fsinfo
+  - guest-get-disks
+  - guest-get-diskstats
+  # The clock after a pause: the hypervisor runs the VM's clock anyway.
+  - guest-get-time
+  - guest-set-time
+  # Processors and memory added while the VM runs, and their use.
+  - guest-get-vcpus
+  - guest-set-vcpus
+  - guest-get-cpustats
+  - guest-get-load
+  - guest-get-memory-blocks
+  - guest-set-memory-blocks
+  - guest-get-memory-block-info
+  - guest-get-devices

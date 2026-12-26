@@ -122,7 +122,7 @@ HCLOUD_TOKEN=$(cat ~/.config/hcloud-token) scripts/servers/check-cloud-server.py
 | A boot loader or kernel replaced by a rootkit | Secure Boot with the distribution's signed boot chain |
 | A compromised server attacks its neighbours on the network | The hypervisor's guards: no spoofed MAC addresses, no DHCP answers, no router advertisements |
 | The server's memory, with its keys, written to the host's disk | Shut down instead of save; no checkpoints or snapshots with memory |
-| The host or console reaching into the guest | Guest Service Interface off; vSphere's isolation settings |
+| The host or console reaching into the guest | Guest Service Interface off; vSphere's isolation settings; and from inside the guest, whatever the hypervisor is set to, [the playbook's own refusal](../roles/base/README.md#the-hosting-platforms-ways-in) |
 | A guest breaking out through emulated hardware | Devices a server does not use removed |
 | The installer starting again at a reboot, or a server that cannot boot after install | The ISO ejected once installed, while the VM is off; enough memory to install |
 | The provider account stolen | Two-factor authentication and key-only console access, checked |

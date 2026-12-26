@@ -41,6 +41,10 @@ Authentication works both ways. The server has its own key pair, the **host key*
 
 Nobody logs in as `root`. Each admin logs in to their own account and uses `sudo` for administrative commands, so the audit trail says "alice restarted the database", not "root did". The [users](../users/README.md) role creates those accounts; this role makes them the only way in.
 
+### Only one way in
+
+sshd listens on one port, and the [firewall](../firewall/README.md) decides who reaches it. systemd 256 and later quietly add two more ways, at every boot, without anything being configured: a socket for the hypervisor (*vsock*, a channel between a VM and the machine it runs on, which no firewall rule sees) and a socket file for every local account, for which sshd knows no client address. A login there still needs a key and a code, but closing the SSH port, or stopping sshd, no longer keeps anyone out. The role [switches both off](tasks/local_sockets.yml#L2 "§doc ssh.local-sockets"); `ssh_local_sockets_enabled` keeps them, for a host administered from its hypervisor.
+
 ### TOTP at the console
 
 SSH is not the only way in. Every server also has a **console**, its screen and keyboard: for a cloud server, a page in the provider's web interface; for a VM, the hypervisor's console window. A console login asks for the admin's password and nothing else by default, so there the password is the only factor. That is why the default password standard asks for 15 characters (the [base role's password standards](../base/README.md#password-standards)).
@@ -79,6 +83,7 @@ Each control stops something the others do not:
 | Non-admin SSH access | [AllowGroups](templates/sshd_config.j2#L213 "§doc ssh.allowgroups") — every other account is rejected before authentication |
 | Weak or quantum-vulnerable key exchange | [restricted ciphers, MACs and post-quantum key exchange](templates/sshd_config.j2#L314 "§doc ssh.crypto") |
 | Lateral movement through a forwarded agent, firewall bypass through tunnels | [forwarding, tunnels and the agent](templates/sshd_config.j2#L235 "§doc ssh.forwarding") |
+| The hypervisor reaching sshd past the firewall, a local account reaching it without an address | [systemd's own sockets for sshd closed](tasks/local_sockets.yml#L2 "§doc ssh.local-sockets") |
 | Weak host keys | [host keys](templates/sshd_config.j2#L61 "§doc ssh.host-keys") — DSA and RSA [replaced](tasks/main.yml#L383 "§doc ssh.host-key-tasks") by Ed25519 and ECDSA-384 |
 | Cloud images or the installer re-enabling weak settings | [cloud-image and installer drop-ins removed](tasks/main.yml#L328 "§doc ssh.cloud-dropins"), the drop-in directory root's alone, [after package updates too](tasks/main.yml#L296 "§doc ssh.dropin-dir") |
 | A scanner reading the distribution's package, so its unpatched flaws, from the version sshd announces | [the distribution's part left out](templates/sshd_config.j2#L448 "§doc ssh.misc") (Debian, Ubuntu); OpenSSH's own version stays, as clients adapt to it |
@@ -155,7 +160,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > The internet's background radiation of SSH scanners runs 24/7, trying millions of username/password combinations against any open port 22. With `PasswordAuthentication no`, these attempts fail instantly regardless of what password is tried — there is no password-based login path to attack. This makes fail2ban's job easier (it still catches persistent key-based probers) and eliminates the entire class of credential-guessing attacks.
 >
-> **Configurable:** `PasswordAuthentication` in `sshd_config` — 🚨 `true` re-opens password guessing. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L118 "§doc ssh.passwords"), [sshd_config](defaults/main.yml#L58 "§doc ssh.sshd-config").
+> **Configurable:** `PasswordAuthentication` in `sshd_config` — 🚨 `true` re-opens password guessing. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L118 "§doc ssh.passwords"), [sshd_config](defaults/main.yml#L64 "§doc ssh.sshd-config").
 >
 > [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
@@ -168,7 +173,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > A direct root SSH login leaves no record of which human performed which action — the audit trail says "root did X" but not "Alice, who had root access, did X." Disabling root login (`PermitRootLogin no`) forces every admin to log in as their named account and use `sudo` to elevate. Every sudo invocation is logged with the original username, creating an attributable audit trail even after escalation.
 >
-> **Configurable:** `PermitRootLogin` in `sshd_config` — 🚨 anything but `\"no\"` allows root logins nobody can attribute. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L155 "§doc ssh.root-login"), [sshd_config](defaults/main.yml#L58 "§doc ssh.sshd-config").
+> **Configurable:** `PermitRootLogin` in `sshd_config` — 🚨 anything but `\"no\"` allows root logins nobody can attribute. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L155 "§doc ssh.root-login"), [sshd_config](defaults/main.yml#L64 "§doc ssh.sshd-config").
 >
 > [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
@@ -194,7 +199,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > CBC-mode ciphers like AES-128-CBC are vulnerable to padding oracle attacks (BEAST, Lucky13, POODLE) because the server's error response when decryption fails leaks information about the plaintext. AEAD ciphers (ChaCha20-Poly1305, AES-256-GCM) encrypt and authenticate in a single step with no padding to oracle. Similarly, MAC-then-Encrypt MACs (hmac-sha2-256 without -etm) authenticate plaintext, which leaks timing information; Encrypt-then-MAC (-etm variants) authenticate ciphertext, eliminating this leak entirely. Key exchange prefers the post-quantum hybrids described in [Post-quantum cryptography status](#post-quantum-cryptography-status) and drops 2048-bit Diffie-Hellman and the NIST-curve ECDH variants.
 >
-> **Configurable:** `KexAlgorithms`, `Ciphers`, `MACs` and `HostKeyAlgorithms` in `sshd_config` — 🚨 another list, or `null` (OpenSSH's broader built-in list), reopens what the restricted suite closes. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L314 "§doc ssh.crypto"), [sshd_config](defaults/main.yml#L58 "§doc ssh.sshd-config").
+> **Configurable:** `KexAlgorithms`, `Ciphers`, `MACs` and `HostKeyAlgorithms` in `sshd_config` — 🚨 another list, or `null` (OpenSSH's broader built-in list), reopens what the restricted suite closes. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L314 "§doc ssh.crypto"), [sshd_config](defaults/main.yml#L64 "§doc ssh.sshd-config").
 >
 > [Read more 🡽](https://infosec.mozilla.org/guidelines/openssh)
 
@@ -207,7 +212,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > SSH agent forwarding lets a remote server ask your local SSH agent to sign authentication requests — useful for pivoting through bastion hosts. But if the server you connect to is compromised, its root user can use the forwarded agent socket to authenticate to any other server your key grants access to, for the duration of your connection. With `AllowAgentForwarding no`, the agent socket is never created on the remote side, eliminating this lateral movement path even on a fully-compromised host.
 >
-> **Configurable:** `AllowAgentForwarding` in `sshd_config` — ⚠️ prefer `ProxyJump` on the client to turning it on. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L235 "§doc ssh.forwarding"), [sshd_config](defaults/main.yml#L58 "§doc ssh.sshd-config").
+> **Configurable:** `AllowAgentForwarding` in `sshd_config` — ⚠️ prefer `ProxyJump` on the client to turning it on. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L235 "§doc ssh.forwarding"), [sshd_config](defaults/main.yml#L64 "§doc ssh.sshd-config").
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -229,7 +234,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >     IdentitiesOnly yes
 > ```
 >
-> **Configurable:** `MaxAuthTries` and `MaxStartups` in `sshd_config` — ⚠️ higher values throttle less (OpenSSH's own defaults are 6 and `10:30:100`). **In the code:** [sshd_config.j2](templates/sshd_config.j2#L164 "§doc ssh.rate-limit"), [sshd_config](defaults/main.yml#L58 "§doc ssh.sshd-config").
+> **Configurable:** `MaxAuthTries` and `MaxStartups` in `sshd_config` — ⚠️ higher values throttle less (OpenSSH's own defaults are 6 and `10:30:100`). **In the code:** [sshd_config.j2](templates/sshd_config.j2#L164 "§doc ssh.rate-limit"), [sshd_config](defaults/main.yml#L64 "§doc ssh.sshd-config").
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -255,7 +260,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > Default SSH logging records that someone logged in but not *which key* they used. If you later discover that a developer's laptop was stolen and their key was used to access your server, you need to know which key it was to correlate the timeline. `LogLevel VERBOSE` adds the key fingerprint to every authentication event. Combined with `authorized_keys` management in this playbook, you can match the fingerprint to a named person.
 >
-> **Configurable:** `LogLevel` in `sshd_config` — ⚠️ `INFO` loses the key fingerprint of each login. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L433 "§doc ssh.logging"), [sshd_config](defaults/main.yml#L58 "§doc ssh.sshd-config").
+> **Configurable:** `LogLevel` in `sshd_config` — ⚠️ `INFO` loses the key fingerprint of each login. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L433 "§doc ssh.logging"), [sshd_config](defaults/main.yml#L64 "§doc ssh.sshd-config").
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -268,7 +273,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > In many jurisdictions, prosecuting unauthorized access requires demonstrating that the system was not publicly accessible and that the intruder was warned. A pre-login banner (displayed via `/etc/issue.net` before any credentials are entered) establishes both facts in the server's own log and in any session recording. It is a low-effort legal prerequisite for the cases where you need to involve law enforcement.
 >
-> **Configurable:** `Banner` in `sshd_config` — ⚠️ `none` removes the pre-login warning. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L448 "§doc ssh.misc"), [sshd_config](defaults/main.yml#L58 "§doc ssh.sshd-config").
+> **Configurable:** `Banner` in `sshd_config` — ⚠️ `none` removes the pre-login warning. **In the code:** [sshd_config.j2](templates/sshd_config.j2#L448 "§doc ssh.misc"), [sshd_config](defaults/main.yml#L64 "§doc ssh.sshd-config").
 >
 > [Read more 🡽](https://man.openbsd.org/sshd_config)
 
@@ -285,7 +290,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 > - at the start of each run, restarts sshd when any of those files is newer than the last time sshd applied them, which also mends a host a run left in that state;
 > - at the end, asks sshd, from the host itself, which login methods it offers before a key is accepted. The answer must be `publickey` alone, or the run stops and says how to restart sshd safely.
 >
-> **Configurable:** nothing; it follows the settings above. **In the code:** [the check before anything is written](tasks/main.yml#L195 "§doc ssh.applied-check"), [applied and checked before the role ends](tasks/main.yml#L798 "§doc ssh.apply-now").
+> **Configurable:** nothing; it follows the settings above. **In the code:** [the check before anything is written](tasks/main.yml#L195 "§doc ssh.applied-check"), [applied and checked before the role ends](tasks/main.yml#L801 "§doc ssh.apply-now").
 
 </details>
 
@@ -467,7 +472,7 @@ Host old-nas.example.org
 
 An admin who must reach one host with a password allows it the same way (`PasswordAuthentication yes` under its `Host` line); the password is still typed each time, as no SSH setting stores one.
 
-[`ssh_client_config_enabled: false`](defaults/main.yml#L46 "§doc ssh.client-setting") leaves the client as the distribution ships it.
+[`ssh_client_config_enabled: false`](defaults/main.yml#L52 "§doc ssh.client-setting") leaves the client as the distribution ships it.
 
 ### Bootstrap safety
 
@@ -477,10 +482,10 @@ This role is tagged `bootstrap` and runs third, after `base` and `users` and bef
 
 Every setting and implementation detail is explained where it is set. Start with the settings, then read the template: each directive carries a comment on the attack it stops.
 
-- **Settings you change:** [the SSH port](../common/defaults/main/ssh.yml#L7 "§doc ssh.port") (the inventory's `ansible_port`; change it later with [change-ssh-port.yml](../../change-ssh-port.yml)), [two-factor login, who may log in, the RSA host key](defaults/main.yml#L11 "§doc ssh.settings"), [sshd's own settings, `sshd_config`](defaults/main.yml#L58 "§doc ssh.sshd-config") ([checked](tasks/main.yml#L53 "§doc ssh.sshd-config-checks")), [TOTP at the console](../common/defaults/main/passwords.yml#L86 "§doc passwords.console-totp"), file transfer (`ssh_sftp_enabled`, in the same settings), and the admin accounts and their keys in the [users](../users/README.md) role.
+- **Settings you change:** [the SSH port](../common/defaults/main/ssh.yml#L7 "§doc ssh.port") (the inventory's `ansible_port`; change it later with [change-ssh-port.yml](../../change-ssh-port.yml)), [two-factor login, who may log in, the RSA host key](defaults/main.yml#L11 "§doc ssh.settings"), [sshd's own settings, `sshd_config`](defaults/main.yml#L64 "§doc ssh.sshd-config") ([checked](tasks/main.yml#L53 "§doc ssh.sshd-config-checks")), [TOTP at the console](../common/defaults/main/passwords.yml#L86 "§doc passwords.console-totp"), file transfer (`ssh_sftp_enabled`, in the same settings), and the admin accounts and their keys in the [users](../users/README.md) role.
 - **The sshd configuration**, `templates/sshd_config.j2`: [host keys](templates/sshd_config.j2#L61 "§doc ssh.host-keys") · [key + TOTP authentication](templates/sshd_config.j2#L89 "§doc ssh.authentication") · [no password logins](templates/sshd_config.j2#L118 "§doc ssh.passwords") · [no root login](templates/sshd_config.j2#L155 "§doc ssh.root-login") · [rate limits](templates/sshd_config.j2#L164 "§doc ssh.rate-limit") · [AllowGroups](templates/sshd_config.j2#L213 "§doc ssh.allowgroups") · [forwarding and tunnels](templates/sshd_config.j2#L235 "§doc ssh.forwarding") · [cryptography](templates/sshd_config.j2#L314 "§doc ssh.crypto") · [logging](templates/sshd_config.j2#L433 "§doc ssh.logging") · [banner and the rest](templates/sshd_config.j2#L448 "§doc ssh.misc") · [file transfer](templates/sshd_config.j2#L484 "§doc ssh.sftp") · [Tailscale SSH](templates/sshd_config.j2#L537 "§doc ssh.tailscale")
 - **The PAM stack**, `templates/pam_sshd.j2`: [the TOTP step](templates/pam_sshd.j2#L17 "§doc ssh.pam-auth") · [account and session, per distribution](templates/pam_sshd.j2#L110 "§doc ssh.pam-session") · [an expired password does not stop an SSH login](templates/pam_sshd.j2#L122 "§doc ssh.pam-account") · [session input logging](templates/pam_sshd.j2#L159 "§doc ssh.pam-tty-audit")
-- **The tasks**, `tasks/main.yml`: [cloud-image drop-ins removed](tasks/main.yml#L328 "§doc ssh.cloud-dropins") · [host keys replaced](tasks/main.yml#L383 "§doc ssh.host-key-tasks") · [what the installed sshd supports](tasks/main.yml#L533 "§doc ssh.feature-probe") · [the SSH client's settings](templates/ssh_client_config.j2#L2 "§doc ssh.client") · [the config deployed and validated](tasks/main.yml#L595 "§doc ssh.deploy-config") · [TOTP enrollment set up](tasks/main.yml#L571 "§doc ssh.totp-helper") · [the active admins](tasks/totp.yml#L194 "§doc ssh.enroll-admins") · [TOTP at the console](tasks/main.yml#L725 "§doc ssh.console-totp") · [session input logging at the console](tasks/main.yml#L769 "§doc ssh.console-tty-audit") · [sshd runs what is on disk](tasks/main.yml#L195 "§doc ssh.applied-check") · [applied before the role ends, then checked](tasks/main.yml#L798 "§doc ssh.apply-now")
+- **The tasks**, `tasks/main.yml`: [cloud-image drop-ins removed](tasks/main.yml#L328 "§doc ssh.cloud-dropins") · [host keys replaced](tasks/main.yml#L383 "§doc ssh.host-key-tasks") · [what the installed sshd supports](tasks/main.yml#L533 "§doc ssh.feature-probe") · [the SSH client's settings](templates/ssh_client_config.j2#L2 "§doc ssh.client") · [the config deployed and validated](tasks/main.yml#L595 "§doc ssh.deploy-config") · [TOTP enrollment set up](tasks/main.yml#L571 "§doc ssh.totp-helper") · [the active admins](tasks/totp.yml#L194 "§doc ssh.enroll-admins") · [TOTP at the console](tasks/main.yml#L725 "§doc ssh.console-totp") · [session input logging at the console](tasks/main.yml#L769 "§doc ssh.console-tty-audit") · [sshd runs what is on disk](tasks/main.yml#L195 "§doc ssh.applied-check") · [applied before the role ends, then checked](tasks/main.yml#L801 "§doc ssh.apply-now")
 - **TOTP enrollment**: [the windows, kept by totp-enroll-sync](templates/totp-enroll-sync.j2#L6 "§doc ssh.enroll-sync") · [the forced command for the window](templates/sshd_config.j2#L570 "§doc ssh.enroll-match") · [nullok for the window only](templates/pam_sshd.j2#L63 "§doc ssh.pam-enroll") · [sudo totp-enroll](templates/totp-enroll.j2#L6 "§doc ssh.assisted-enroll")
 - **Per distribution**, package names, paths and service names: [Debian and Ubuntu](vars/Debian.yml#L2 "§doc ssh.vars-debian") · [Rocky and AlmaLinux](vars/RedHat.yml#L2 "§doc ssh.vars-redhat") · [openSUSE](vars/Suse.yml#L2 "§doc ssh.vars-suse")
 

@@ -20,7 +20,9 @@
 #        /var/tmp or /var/log does not run;
 #     5. io_uring is refused;
 #     6. the clock follows a time server it authenticated with NTS;
-#     7. SELinux or AppArmor enforces.
+#     7. SELinux or AppArmor enforces;
+#     8. sshd has no socket beside its port, and cloud-init (where installed)
+#        takes no user data.
 #   It reads the deployment's own settings (base_kernel_modules_allowed,
 #   base_kernel_boot_options_skipped, ...) from the inventory, and removes
 #   what it made. On a host where the blocklist fails, it unloads each
@@ -271,6 +273,20 @@
       register: _mac
       changed_when: false
 
+    # ---- 8. The hosting platform's ways in ---------------------------------
+    # Only a booted host shows them: systemd's generator makes sshd's sockets
+    # at boot, and cloud-init reads its settings then.
+    - name: Look for sshd's sockets beside its port, and cloud-init's user data
+      ansible.builtin.shell: | # noqa: command-instead-of-module (a list, which the module cannot give)
+        set -o pipefail
+        systemctl list-units --type=socket --state=active --no-legend --plain 'sshd-*.socket' | awk '{print "socket " $1}'
+        if command -v cloud-init > /dev/null; then cloud-init query merged_cfg | grep -o '"allow_userdata": [a-z]*'; fi
+        true
+      args:
+        executable: /bin/bash
+      register: _platform
+      changed_when: false
+
     - name: Remove the probe
       ansible.builtin.file:
         path: "{{ _probe_dir }}"
@@ -355,6 +371,10 @@
              + ([('chrony\'s selected source is not authenticated with NTS: ' ~ _selected | join(', '))]
                 if _nts_wanted and _selected | length > 0 and _selected[0] not in _nts_sources else [])
              + (['chrony reports the clock unsynchronised'] if _chrony.stdout is not search('Leap status\s*:\s*Normal') else [])
+             + ([('sshd has sockets beside its port: ' ~ _platform.stdout_lines | select('match', 'socket ') | join(', '))]
+                if _platform.stdout is search('(?m)^socket ') and not (ssh_local_sockets_enabled | default(false) | bool) else [])
+             + (['cloud-init still carries out the provider\'s user data']
+                if _platform.stdout is search('"allow_userdata": true') and not (base_platform_commands_enabled | default(false) | bool) else [])
              + ([('neither SELinux nor AppArmor enforces: ' ~ (_mac_line or 'neither is present'))]
                 if not (_mac_line is search('^selinux 1') or _mac_line is search('^apparmor Y [1-9]')) else []) }}
       ansible.builtin.assert:

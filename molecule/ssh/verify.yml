@@ -7,7 +7,9 @@
 #
 # Assertions cover:
 #   1. sshd service is running
-#   2. sshd is listening on the configured port (22)
+#   2. sshd is listening on the configured port (22), and only there: systemd's
+#      generator, which would give it a socket for the hypervisor and one for
+#      local accounts at every boot, is switched off
 #   3. PasswordAuthentication is disabled (key-only login)
 #   4. PermitRootLogin is disabled; the banner names no distribution
 #      package; the drop-in directory is root's alone, without the
@@ -106,6 +108,29 @@
       ansible.builtin.command: ss -tlnp
       register: ss_output
       changed_when: false
+
+    # Run by hand, the generator still makes its sockets, which proves this
+    # systemd has them; asked through systemd (daemon-reload runs every
+    # generator, as a boot does), it makes none.
+    - name: Look for systemd's own sockets for sshd
+      ansible.builtin.shell: |
+        d=$(mktemp -d)
+        /usr/lib/systemd/system-generators/systemd-ssh-generator "$d" "$d" "$d" 2>/dev/null
+        echo "by hand: $(find "$d" -name 'sshd-*.socket' -type f | wc -l)"
+        rm -rf "$d"
+        systemctl daemon-reload
+        echo "by systemd: $(find /run/systemd/generator* -name 'sshd-*.socket' | wc -l)"
+        echo "open: $(systemctl list-units --type=socket --state=active --no-legend --plain 'sshd-*.socket' | wc -l)"
+      register: _generator
+      changed_when: false
+
+    - name: Assert sshd has no way in beside its port
+      ansible.builtin.assert:
+        that:
+          - "_generator.stdout is search('by hand: [1-9]')"
+          - "'by systemd: 0' in _generator.stdout_lines"
+          - "'open: 0' in _generator.stdout_lines"
+        fail_msg: "{{ _generator.stdout_lines }}"
 
     - name: Assert SSH is listening on port 22 (configured ssh_port)
       ansible.builtin.assert:

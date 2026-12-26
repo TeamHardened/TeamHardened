@@ -1,0 +1,81 @@
+---
+# §doc ssh.local-sockets — No sshd beside the one on its port
+# =============================================================================
+# systemd 256 and later (Debian 13, Ubuntu 26.04, Rocky and AlmaLinux 10) ship
+# a generator, systemd-ssh-generator, that makes sockets for sshd at every
+# boot, whatever is configured and without sshd's own service:
+#
+#   sshd-vsock.socket       port 22 on AF_VSOCK, the channel between a VM and
+#                           its hypervisor. It is not a network interface, so
+#                           no firewall rule sees it: whoever runs the
+#                           hypervisor reaches sshd with port 22 closed to
+#                           everyone, or sshd stopped.
+#   sshd-unix-local.socket  a socket file every local account may connect to,
+#                           where sshd knows no client address: rules by
+#                           address (the jump host's, fail2ban, CrowdSec) have
+#                           nothing to go by.
+#
+# A login there still needs an admin's key and TOTP code, but the firewall is
+# meant to decide who can try. Linking a generator's name to /dev/null in
+# /etc is systemd's way to switch it off for good, as masking is for a unit.
+#
+# ssh_local_sockets_enabled: true keeps them, for a host administered from its
+# hypervisor over vsock (`ssh vsock/<CID>`); every run warns.
+# =============================================================================
+
+- name: Create systemd's directory for generators switched off
+  ansible.builtin.file:
+    path: /etc/systemd/system-generators
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: not (ssh_local_sockets_enabled | bool)
+
+- name: Switch off systemd's generator of sockets for sshd
+  ansible.builtin.file:
+    path: /etc/systemd/system-generators/systemd-ssh-generator
+    src: /dev/null
+    state: link
+    force: true
+  register: _ssh_generator_off
+  when: not (ssh_local_sockets_enabled | bool)
+
+- name: Let systemd's generator make sockets for sshd
+  ansible.builtin.file:
+    path: /etc/systemd/system-generators/systemd-ssh-generator
+    state: absent
+  register: _ssh_generator_on
+  when: ssh_local_sockets_enabled | bool
+
+- name: Have systemd run its generators again
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: _ssh_generator_off is changed or _ssh_generator_on is changed
+
+# The sockets the last boot made stay open after their files are gone.
+- name: Find sockets the generator made that are still open
+  ansible.builtin.command: # noqa: command-instead-of-module (a list, which the module cannot give)
+    cmd: >-
+      systemctl list-units --type=socket --state=active --no-legend --no-pager --plain
+      'sshd-vsock.socket' 'sshd-unix-*.socket'
+  register: _ssh_local_sockets
+  changed_when: false
+  check_mode: false
+  when: not (ssh_local_sockets_enabled | bool)
+
+- name: Close them
+  ansible.builtin.command: systemctl stop {{ item }} # noqa: command-instead-of-module (the module refuses a unit whose file is gone)
+  loop: "{{ _ssh_local_sockets.stdout_lines | default([]) | map('split') | map('first') | list }}"
+  changed_when: true
+  when: not (ssh_local_sockets_enabled | bool)
+
+- name: Warn that sshd also answers beside its port
+  ansible.builtin.debug:
+    msg: >-
+      ⚠️  ssh_local_sockets_enabled is true: from the next boot, systemd gives
+      sshd a socket for the hypervisor (vsock, port 22) and one for local
+      accounts. The firewall sees neither, so closing the SSH port does not
+      keep the hosting platform from trying to log in; an admin's key and
+      TOTP code still do.
+  when: ssh_local_sockets_enabled | bool

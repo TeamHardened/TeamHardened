@@ -795,6 +795,9 @@
     state: started
     enabled: true
 
+- name: Close the sockets systemd makes for sshd beside its port
+  ansible.builtin.include_tasks: local_sockets.yml
+
 # §doc ssh.apply-now — Applied before the role ends, then checked
 # Handlers normally wait for the end of the play, and a host that fails in
 # any later role loses them: sshd would keep its old settings. Apply them

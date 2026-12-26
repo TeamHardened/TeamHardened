@@ -43,6 +43,12 @@ ssh_sftp_enabled: true
 # warns.
 ssh_rsa_host_key_enabled: false
 
+# Keep the sockets systemd makes for sshd beside its port: one for the
+# hypervisor (vsock), one for local accounts. No firewall rule sees either.
+# true for a host administered from its hypervisor with `ssh vsock/<CID>`;
+# every run warns (roles/ssh/README.md#only-one-way-in).
+ssh_local_sockets_enabled: false
+
 # §doc ssh.client-setting — The SSH client on the server
 # true: connections from this server (git pulls, SFTP backups, an admin
 # hopping on) use the server's own restricted algorithms, keep the hosts

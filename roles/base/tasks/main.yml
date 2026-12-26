@@ -213,6 +213,13 @@
       tags: services # lets `--tags` reach the included tasks too
   tags: services
 
+- name: Refuse commands from the hosting platform
+  ansible.builtin.include_tasks:
+    file: platform.yml
+    apply:
+      tags: platform # lets `--tags` reach the included tasks too
+  tags: platform
+
 - name: Secure filesystem mount points
   ansible.builtin.include_tasks:
     file: mounts.yml

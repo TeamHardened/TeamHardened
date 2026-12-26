@@ -34,6 +34,18 @@
         tasks_from: services
       vars: *test_vars
 
+    - name: Refuse commands from the hosting platform (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: platform
+      vars: *test_vars
+
+    - name: Report every restart (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: boot_check
+      vars: *test_vars
+
     - name: Set account defaults, cron and at access (base role)
       ansible.builtin.include_role:
         name: base

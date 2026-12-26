@@ -102,3 +102,12 @@ base_proc_hidepid_on_compose_hosts: false
 # Pipe buffer pages per account (fs.pipe-user-pages-soft,
 # templates/sysctl-hardening.conf.j2): the kernel's default.
 base_pipe_user_pages_soft: 16384
+
+# The hosting platform's ways in (tasks/platform.yml): QEMU's guest agent as
+# this family's unit starts it, without its list of commands, and the
+# services that let Hyper-V copy files into the VM as root
+# (hyperv-daemons, for older and newer kernels).
+base_guest_agent_exec: /usr/bin/qemu-ga -p /dev/virtio-ports/org.qemu.guest_agent.0
+base_hyperv_file_copy_units:
+  - hv_fcopy_daemon.service
+  - hv_fcopy_uio_daemon.service

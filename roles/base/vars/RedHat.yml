@@ -110,3 +110,11 @@ base_proc_hidepid_on_compose_hosts: true
 # EL10.3's crun 1.31 can pass a container's seccomp filter through a pipe
 # (crun issue 2537). Back to 16384 once EL10 ships crun with the fix.
 base_pipe_user_pages_soft: 65536
+
+# The hosting platform's ways in (tasks/platform.yml): QEMU's guest agent as
+# this family's unit starts it, without its list of commands, and the
+# services that let Hyper-V copy files into the VM as root
+# (hypervfcopyd, one of the hyperv-daemons).
+base_guest_agent_exec: /usr/bin/qemu-ga --method=virtio-serial --path=/dev/virtio-ports/org.qemu.guest_agent.0 -F${FSFREEZE_HOOK_PATHNAME}
+base_hyperv_file_copy_units:
+  - hypervfcopyd.service

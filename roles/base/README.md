@@ -39,7 +39,7 @@ Ordinary file permissions stop nothing that runs as root. *Mandatory access cont
 
 ### Kernel modules that never load
 
-Much of the kernel is in modules, loaded when first needed, and the kernel decides that something is needed when any account asks: opening a socket of a network protocol loads its module, mounting an image loads its filesystem's driver. So code that almost nobody uses, and few people review, is within reach of every local account and every container. Many kernel privilege escalations started in exactly such modules (the DCCP, RDS and TIPC protocols, old filesystems). The role [refuses them](tasks/modprobe.yml#L2 "§doc base.module-blocklist"): every attempt to load one fails. The list covers filesystems of old systems and optical discs, rarely used network protocols, and hardware a server in a data centre or a VM does not have (Bluetooth, FireWire, Thunderbolt, USB disks); each is named with what it is in `/etc/modprobe.d/00-teamhardened-blocklist.conf`. A host that needs one, such as a physical server that backs up to a USB disk, [allows it by name](defaults/main.yml#L152 "§doc base.module-blocklist-setting"), and every run says so.
+Much of the kernel is in modules, loaded when first needed, and the kernel decides that something is needed when any account asks: opening a socket of a network protocol loads its module, mounting an image loads its filesystem's driver. So code that almost nobody uses, and few people review, is within reach of every local account and every container. Many kernel privilege escalations started in exactly such modules (the DCCP, RDS and TIPC protocols, old filesystems). The role [refuses them](tasks/modprobe.yml#L2 "§doc base.module-blocklist"): every attempt to load one fails. The list covers filesystems of old systems and optical discs, rarely used network protocols, kernel code behind recent root exploits that a server does not need (IPsec, the kernel's cryptography for programs, packet-rewriting rules), and hardware a server in a data centre or a VM does not have (Bluetooth, FireWire, Thunderbolt, USB disks); each is named with what it is in `/etc/modprobe.d/00-teamhardened-blocklist.conf`. A host that needs one, such as a physical server that backs up to a USB disk or a host with an IPsec tunnel of its own, [allows it by name](defaults/main.yml#L152 "§doc base.module-blocklist-setting"), and every run says so. A host with the [strongswan](../strongswan/README.md) role may load IPsec's without being told.
 
 ### Programs that run as root for anyone
 
@@ -62,12 +62,15 @@ A few of the kernel's defences can only be chosen when it starts, so they go on 
 - **Audit from the start:** processes started before auditd are audited too, and records are not lost while it starts.
 - **Kernel memory harder to exploit:** each kind of object in its own cache, memory wiped when it is handed out and when it is freed, pages and stack offsets in random order, no fixed-address vsyscall page, and no debugfs.
 - **Only signed modules:** the kernel [loads only modules the distribution signed](tasks/kernel_cmdline.yml#L41 "§doc base.module-signatures"). A rootkit is most often a kernel module, and one built by an attacker is unsigned. Hosts with Secure Boot already work this way; this brings it to those without, such as most cloud VMs. The run stops on a host that has an unsigned module loaded now, rather than leave it unable to load it after the reboot.
+- **No orders from the machine underneath:** systemd ignores the settings a hypervisor can hand it at boot, some of which are commands to run as root ([the hosting platform's ways in](#the-hosting-platforms-ways-in)).
 
 The run never reboots: the options take effect at the next boot, which the reboot alert announces until then. [`base_kernel_boot_options_skipped`](defaults/main.yml#L200 "§doc base.kernel-cmdline-setting") leaves one out by name, and [`base_module_signatures_required`](defaults/main.yml#L210 "§doc base.module-signatures-setting") allows unsigned modules; every run warns about either. A host that does not boot with GRUB is told to add them by hand.
 
 ### A password for the boot menu
 
 At GRUB's boot menu, anyone at the console can press `e` and add `init=/bin/sh` to the kernel's options: the server then starts a root shell with no password, before SSH, PAM or anything else the playbook set up. On a physical server, the console is anyone in the room, or anyone with the remote console of its management board (iLO, iDRAC, IPMI). With [`grub_password_enabled`](defaults/main.yml#L230 "§doc base.grub-password-setting"), GRUB [asks for a password](tasks/grub_password.yml#L2 "§doc base.grub-password") before an entry can be edited or its command line opened. Every Linux entry still boots without it, so the server restarts on its own. Recovery entries leave the menu, as some distributions' recovery mode opens a root shell without asking; with the password, you edit an entry instead. Before writing the menu, the run reads the one the scripts would write, and if any Linux entry in it would ask for the password at boot, it takes the password out again and stops.
+
+One way past the menu is to make the start fail. When the root disk does not appear (someone unplugs it), the small system that starts first, the *initramfs*, opens a root shell at the console, with no password. With the boot password on, the role adds [boot options](vars/main.yml#L197 "§doc base.no-boot-shell") that restart the server instead, until the disk is back. To repair such a server, use a rescue system, or take the options out at the menu, with the password.
 
 It is off by default: on a VM, whoever has the console can also read its disk from another machine. On a physical server, also give the firmware a password and let it boot only from the disk, or a USB stick starts past GRUB.
 
@@ -76,6 +79,28 @@ It is off by default: on a VM, whoever has the console can also read its disk fr
 The kernel takes every USB device for what it claims to be. A memory stick or a cable that is really a keyboard types commands into an open console faster than anyone can watch; one that claims to be a network card can become the server's route. With [`usbguard_enabled`](defaults/main.yml#L244 "§doc base.usbguard-setting"), [USBGuard](tasks/usbguard.yml#L2 "§doc base.usbguard") allows the devices the server had when it was switched on and [blocks every other one](templates/usbguard-daemon.conf.j2#L5 "§doc base.usbguard-conf"): it stays plugged in, but no driver ever talks to it, and [an alert](templates/usbguard-alert.j2#L6 "§doc base.usbguard-alert") describes it. A device plugged in while the server was off is blocked and reported at the next boot.
 
 It is off by default, as a VM has no USB port anyone can reach. Plug in the keyboard you would use at the console before the run that switches it on; one plugged in later is blocked too. To allow a device for good, find its number with `sudo usbguard list-devices --blocked`, then run `sudo usbguard allow-device -p <number>`.
+
+### The hosting platform's ways in
+
+A VM has doors that open from the outside, and none of them asks for an SSH key or a TOTP code. They exist so that a platform can set a server up and rescue it, and they work for anyone who gets an account on the hypervisor, a support tool at the hosting provider, or an admin's password for the provider's control panel:
+
+- **Guest tools** run inside the VM as root and take orders from the hypervisor: QEMU's guest agent (Proxmox, Hetzner), VMware Tools, Hyper-V's file copy. They can run a command, write a file or set root's password. The role leaves the agent [a list of harmless commands](vars/main.yml#L241 "§doc base.platform-agent-commands") (the address the console shows, a clean shutdown, file systems frozen for a backup) and [switches the rest off](tasks/platform.yml#L2 "§doc base.platform").
+- **cloud-init** reads the server's *user data* from the provider at every boot, and carries it out again when the provider says this is a new server. The role lets it [set up the network and grow the disk](tasks/platform.yml#L165 "§doc base.platform-cloud-init"), and nothing else, once the first boot is over.
+- **systemd credentials** are settings handed over by whatever starts the machine, such as a line in the VM's definition. One can define a service, so a command run as root at the next boot. A [boot option](vars/main.yml#L150 "§doc base.kernel-cmdline-list") makes systemd ignore them.
+- **A socket to sshd** that only the hypervisor sees, past the firewall: the [ssh role](../ssh/README.md#only-one-way-in) closes it.
+
+The price is the provider's conveniences: "reset the root password" in the control panel, `qm guest exec` and Invoke-VMScript stop working. You log in over SSH, or boot the provider's rescue system. [`base_platform_commands_enabled`](defaults/main.yml#L138 "§doc base.platform-setting") allows it all again, with a warning on every run.
+
+None of this makes the platform harmless. Whoever controls the hypervisor itself can read the VM's memory and its unencrypted disk, and change the disk while the VM is off. What the role takes away is the quick and quiet way in: a button, with nothing in the server's own logs. For the rest, choose the provider with care, protect its account with two-factor authentication, and notice when a server goes down.
+
+### An alert after every restart
+
+To read or change a server's disk from outside, to boot it from another system or with other boot options, someone has to take it down first. The server cannot prevent that, and once it is back everything looks normal. A restart that nobody asked for is often the only sign. So after every start, [boot-check](templates/boot-check.j2#L6 "§doc base.boot-check") raises one alert that says when the server went down and came back, and how:
+
+- **a notice** when it was shut down properly from inside and nothing changed: what you expect after your own reboot;
+- **a warning** when it stopped without shutting down (a crash, a power cut, a reset), when the hypervisor's or the provider's console asked for the shutdown, when it started with boot options that are not in its own configuration, or when the machine, its firmware or its Secure Boot setting is not the one it was.
+
+Someone who edits the disk and knows this check can remove its records too; the alert is a tripwire, not a proof. The other half is the [ids](../ids/README.md) role's file integrity checks, which compare the files themselves. [`base_boot_alert_enabled`](defaults/main.yml#L127 "§doc base.boot-alert-setting") switches the alert off for a host that is turned off and on all the time.
 
 ### Each account sees its own processes
 
@@ -198,7 +223,7 @@ Many roles find things worth telling a person about: a scan finding, a failed ba
 | Threat | Mitigation in the code |
 |---|---|
 | Cleartext-password tools | [removed](tasks/packages.yml#L24 "§doc base.remove-packages") |
-| Unneeded network services | [stopped, disabled and masked](tasks/services.yml#L25 "§doc base.services") |
+| Unneeded network services | [stopped, disabled and masked](tasks/services.yml#L25 "§doc base.services"), with the sockets that hold their ports open |
 | Malware staged in shared memory | [/dev/shm mounted noexec,nosuid,nodev](tasks/mounts.yml#L24 "§doc base.shm") |
 | Tools or setuid programs left in /tmp | [/tmp in memory, nosuid and nodev](tasks/mounts.yml#L212 "§doc base.tmp"), empty at every boot |
 | A project or a flood of audit records filling the disk that logging, auditing and mail need | [the audit history and the container storage on volumes of their own](tasks/storage.yml#L47 "§doc base.storage") |
@@ -221,6 +246,10 @@ Many roles find things worth telling a person about: a scan finding, a failed ba
 | A server forwarding packets by accident | [forwarding on for exit nodes only](tasks/forwarding.yml#L2 "§doc base.forwarding") |
 | A forged router on the network segment | [IPv6 router advertisements refused](tasks/router_advertisements.yml#L2 "§doc base.router-advertisements") where the host's IPv6 needs none, by the kernel and its network manager |
 | A reboot or a root shell from the console | [Ctrl-Alt-Del and the debug shell masked](tasks/services.yml#L87 "§doc base.masked-units") |
+| The hosting platform, or whoever got into it, running commands as root in the VM | [guest tools](tasks/platform.yml#L2 "§doc base.platform") and [cloud-init](tasks/platform.yml#L165 "§doc base.platform-cloud-init") without commands, files or passwords; `systemd.import_credentials=no` among the [boot options](vars/main.yml#L150 "§doc base.kernel-cmdline-list") |
+| A server taken down to read or change its disk, or started another way | [an alert after every restart](templates/boot-check.j2#L6 "§doc base.boot-check"), a warning when it was not an ordinary one |
+| A program run as a lesser account typing commands into the admin's terminal | [TIOCSTI off](templates/sysctl-hardening.conf.j2#L194 "§doc base.sysctl-entry-points") |
+| A root shell from the initramfs when the disk is unplugged, on a physical server | [boot options that restart instead](vars/main.yml#L197 "§doc base.no-boot-shell"), with the GRUB password |
 | A root shell from the boot menu (`init=/bin/sh`), on a physical server | [a GRUB password](tasks/grub_password.yml#L2 "§doc base.grub-password") for editing an entry, every Linux entry still booting unattended (off by default) |
 | A USB device posing as a keyboard or a network card, on a physical server | [only the devices the server had are allowed](tasks/usbguard.yml#L2 "§doc base.usbguard"), [an alert for any other](templates/usbguard-alert.j2#L6 "§doc base.usbguard-alert") (USBGuard, off by default) |
 | An admin's files read by other accounts, a job left behind to come back | [home directories for their owner, cron and at for root only](tasks/accounts.yml#L2 "§doc base.accounts"), cron's own jobs readable by root alone |
@@ -683,6 +712,14 @@ These commands only read; they are safe on a production server. On a test VM, [b
    Each `findmnt` names a volume (`/dev/mapper/<group>-audit`, `-containers`); the audit one has `nosuid,nodev,noexec`. `vgs` shows the reserve as `VFree`. Without free space when the host was built, both print nothing, and the run's warning says why.
 
    With `storage_layout: cis`, `findmnt -no SOURCE,OPTIONS /var /var/tmp /var/log /home` (one path at a time) names `-var`, `-var_tmp`, `-var_log` and `-home`, `/var` and `/home` with `nosuid,nodev`, `/var/tmp` and `/var/log` with `noexec` as well.
+
+20. **The hosting platform cannot run commands here, and restarts are recorded:**
+
+   ```bash
+   systemctl show -p ExecStart qemu-guest-agent | grep -o 'allow-rpcs=[^ ]*'; sudo cloud-init query merged_cfg | grep -A1 allow_userdata; sudo boot-check --print
+   ```
+
+   The first line lists the commands the guest agent answers, without `guest-exec`, `guest-file-` or `guest-set-user-password`; the second says `"allow_userdata": false`; each prints nothing, or "command not found", on a host without that program. `boot-check` prints what it will compare the next start with. On Proxmox, `qm guest exec <VM number> id` on the hypervisor answers that the command is disabled.
 
 ## Running it
 

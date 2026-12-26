@@ -91,6 +91,21 @@ truncate -s 0 /etc/machine-id
 # older ones. Remove it; dbus will recreate it from /etc/machine-id on first use.
 rm -f /var/lib/dbus/machine-id
 
+echo "==> [3/9] Removing other values each node must have for itself"
+# The random seed a host saves for its next boot, so its random numbers never
+# start from the same place twice: from one image, every node's would. The
+# service is stopped first (which saves the seed) and stays stopped, or the
+# shutdown before the snapshot would write it again.
+systemctl stop systemd-random-seed.service 2> /dev/null || true
+rm -f /var/lib/systemd/random-seed
+# The key systemd encrypts service credentials with (systemd-creds), made on
+# its first use. Shared, any node could read another's.
+rm -f /var/lib/systemd/credential.secret
+# The addresses the build VM was given: a node that asks for the same one
+# again can take it from another node.
+rm -f /var/lib/NetworkManager/*.lease /var/lib/NetworkManager/secret_key \
+      /var/lib/dhcp/*.leases /var/lib/dhclient/*.lease* 2> /dev/null || true
+
 echo "==> [4/9] Cleaning cloud-init state"
 # cloud-init stores instance data in /var/lib/cloud/. Without cleaning this,
 # cloud-init may detect that it has already run (instance already initialized)

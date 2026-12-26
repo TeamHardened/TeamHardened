@@ -12,6 +12,11 @@
 #   5. a new password may not be an earlier one
 #   6. an unused service is stopped and masked: it cannot be started again;
 #      Ctrl-Alt-Del and the debug shell are masked
+#   6b. the hosting platform's ways in: QEMU's guest agent, started with the
+#      role's list, answers the hypervisor but runs no command, reads no file
+#      and sets no password; Hyper-V's file copy is masked
+#   6c. the boot check reports a restart: a notice after a proper shutdown, a
+#      warning after a stop without one or with foreign boot options
 #   7. the programs on the list lose setuid and setgid, and stay without
 #      them when their package is installed again; sudo, su and passwd keep
 #      theirs
@@ -279,6 +284,87 @@
       ansible.builtin.assert:
         that: _cad_burst.stdout == 'none'
         fail_msg: "CtrlAltDelBurstAction={{ _cad_burst.stdout }}"
+
+    # -------------------------------------------------------------------------
+    # 6b. The hosting platform's ways in
+    # -------------------------------------------------------------------------
+    # A container has no channel to a hypervisor, so the agent is started
+    # with the unit's own arguments and a socket instead (the last --method
+    # and --path win), and asked what a hypervisor would ask.
+    - name: Ask QEMU's guest agent for what the hypervisor may and may not have
+      ansible.builtin.script:
+        cmd: files/guest-agent.py
+        executable: python3 -I
+      register: _agent
+      changed_when: false
+
+    - name: Assert the agent gives the platform no commands, files or passwords
+      ansible.builtin.assert:
+        that:
+          - _agent_answers['guest-ping'] == 'answered'
+          - _agent_answers['guest-network-get-interfaces'] == 'answered'
+          - _agent_answers['guest-fsfreeze-status'] == 'answered'
+          - _agent_answers['guest-exec'] == 'refused'
+          - _agent_answers['guest-file-open'] == 'refused'
+          - _agent_answers['guest-set-user-password'] == 'refused'
+          - _agent_answers['guest-ssh-add-authorized-keys'] == 'refused'
+          - _agent_answers['ran'] == 'no'
+        fail_msg: "{{ _agent.stdout }}"
+      vars:
+        _agent_answers: "{{ _agent.stdout | from_json }}"
+
+    - name: Read the other platforms' settings
+      ansible.builtin.shell: |
+        for u in {{ base_hyperv_file_copy_units | join(' ') }}; do systemctl is-enabled "$u"; done | sort -u
+        grep -A1 -F -e '[guestoperations]' -e '[deployPkg]' /etc/vmware-tools/tools.conf | grep -v '^--'
+        python3 -c 'import yaml; c = yaml.safe_load(open("/etc/cloud/cloud.cfg.d/zz-teamhardened.cfg")); print(c["allow_userdata"], c["vendor_data"]["enabled"], c["users"])' 2>&1 | tail -1
+      register: _platform
+      changed_when: false
+
+    - name: Assert Hyper-V copies no files and VMware runs nothing
+      ansible.builtin.assert:
+        that:
+          - _platform.stdout_lines[0] == 'masked'
+          - "'disabled=true' in _platform.stdout_lines"
+          - "'enable-customization=false' in _platform.stdout_lines"
+          - _platform.stdout_lines[-1] == 'False False []' or 'yaml' in _platform.stdout_lines[-1] # an image without PyYAML
+        fail_msg: "{{ _platform.stdout_lines }}"
+
+    # -------------------------------------------------------------------------
+    # 6c. The boot check
+    # -------------------------------------------------------------------------
+    # A container has no boot of its own, so the check compares with a copy of
+    # its records that says the last boot was another one. A stand-in for
+    # host-alert prints the alert.
+    - name: Let the boot check find that the host restarted
+      ansible.builtin.shell: |
+        set -e
+        t=$(mktemp -d); export BOOT_CHECK_STATE="$t/state" PATH="$t/bin:$PATH"
+        mkdir "$t/state" "$t/bin"
+        printf '#!/bin/sh\necho "$*"; grep "^  - " || true\n' > "$t/bin/host-alert"; chmod +x "$t/bin/host-alert"
+        last() { sed "s/^boot\t.*/boot\tanother/" /var/lib/boot-check/facts > "$t/state/facts"; }
+        echo "== same boot";      cp /var/lib/boot-check/facts "$t/state/facts"; boot-check start
+        echo "== shut down";      last; date +%s > "$t/state/shutdown"; boot-check start
+        echo "== forced off";     last; boot-check start
+        echo "== other machine";  last; sed -i "s/^machine\t.*/machine\tanother/" "$t/state/facts"; date +%s > "$t/state/shutdown"; boot-check start
+        echo "== reported once";  boot-check start
+        rm -rf "$t"
+      args:
+        executable: /bin/bash
+      register: _boot
+      changed_when: false
+
+    - name: Assert it reports each restart once, and how it happened
+      ansible.builtin.assert:
+        that:
+          - _boot_parts[0] == 'same boot'
+          - _boot_parts[1] is search('--severity notice') and _boot_parts[1] is not search('  - ')
+          - _boot_parts[2] is search('--severity warning') and _boot_parts[2] is search('did not shut down')
+          - _boot_parts[3] is search('--severity warning') and _boot_parts[3] is search('The machine changed')
+          - _boot_parts[4] == 'reported once'
+        fail_msg: "{{ _boot.stdout }}"
+      vars:
+        _boot_parts: "{{ _boot.stdout.split('== ') | map('trim') | reject('equalto', '') | list }}"
 
     # -------------------------------------------------------------------------
     # 7. setuid and setgid
