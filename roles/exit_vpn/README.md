@@ -129,7 +129,7 @@ Set `exit_vpn: {}` and run again: the Tailscale exit node, if any, logs out of t
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off, and Mullvad's options](defaults/main.yml#L10 "§doc exit_vpn.enable-setting"); [the namespace, the routes, the check, the pin](defaults/main.yml#L46 "§doc exit_vpn.settings"); the account in `vault/secrets.yml.example`.
+- **Settings you change:** [on or off, and Mullvad's options](defaults/main.yml#L10 "§doc exit_vpn.enable-setting"); [the namespace, the routes, the check, the pin](defaults/main.yml#L46 "§doc exit_vpn.settings"), [the Tailscale exit node's name and tags](defaults/main.yml#L76 "§doc exit_vpn.tailscale-settings"); the account in `vault/secrets.yml.example`.
 - **The role:** [what it sets up](tasks/main.yml#L2 "§doc exit_vpn.overview") · [the checks](tasks/validate.yml#L2 "§doc exit_vpn.checks") · [only an exit node's clients](tasks/validate.yml#L110 "§doc exit_vpn.exit-check") · [the routing table](tasks/configure.yml#L6 "§doc exit_vpn.table") · [Tailscale's exit node](tasks/tailscale.yml#L2 "§doc exit_vpn.tailscale") · [turning it off](tasks/remove.yml#L2 "§doc exit_vpn.remove")
 - **Units and scripts:** [the namespace](templates/exitvpn-netns.service.j2#L2 "§doc exit_vpn.netns") · [the daemon](templates/exitvpn-mullvad.service.j2#L2 "§doc exit_vpn.daemon") · [its settings](templates/exitvpn-mullvad.j2#L6 "§doc exit_vpn.configure") · [the Tailscale exit node](templates/exitvpn-tailscaled.service.j2#L2 "§doc exit_vpn.tailscaled") · [the health check](templates/exitvpn-check.j2#L6 "§doc exit_vpn.check")
 - **Elsewhere:** [the exit node's own block](../firewall/tasks/exit_forward.yml#L2 "§doc firewall.exit-forward") (firewall role)

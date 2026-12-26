@@ -73,6 +73,7 @@ exit_vpn_check_interval_minutes: 10
 exit_vpn_mullvad_version: "2026.6"
 exit_vpn_mullvad_deb_sha256: 2fd44cb7c8f284ec03c98d0b8a519db49666f0a155c769792cce8c7ebf08174d
 
+# §doc exit_vpn.tailscale-settings — The Tailscale exit node's name and tags
 # The Tailscale exit node inside the namespace (clients_from: [tailscale]):
 # its name in the tailnet, and the tags it asks for (each one must be in
 # the tailnet policy's tagOwners, as for the host's own node). Both take
