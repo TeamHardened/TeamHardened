@@ -46,20 +46,6 @@
       ansible.builtin.command: ufw allow 9999/tcp comment 'other role [managed]'
       changed_when: true
 
-    # A server that --limit left out, or that did not answer: in the
-    # inventory, but not in this play. And one gone from the inventory.
-    - name: Add a server to the inventory that takes no part in this run
-      ansible.builtin.add_host:
-        name: absent-peer
-      changed_when: false
-
-    - name: Add the rules earlier runs made for both servers
-      ansible.builtin.shell: |
-        ufw allow from 192.0.2.10 to any port 8000 proto tcp comment 'restic from absent-peer [auto] [managed]'
-        ufw allow from 192.0.2.11 to any port 5432 proto tcp comment 'db linked from grafana on absent-peer [auto] [managed]'
-        ufw allow from 192.0.2.12 to any port 8000 proto tcp comment 'restic from gone-peer [auto] [managed]'
-      changed_when: true
-
     - name: Record it the way another role would
       ansible.builtin.set_fact:
         molecule_ufw_managed_rules:
@@ -77,17 +63,11 @@
     - name: Assert the prune step selected only the removed port and range
       ansible.builtin.assert:
         that:
-          - firewall_prune_stale_rules | map(attribute='spec') | sort == _expected
+          - firewall_prune_stale_rules | map(attribute='spec') | sort == ['allow 41000:41010/tcp', 'allow 8443/tcp']
         fail_msg: >-
           The prune step chose {{ firewall_prune_stale_rules }} for deletion;
           expected only the 8443/tcp rule and the 41000:41010/tcp range removed
-          from firewall_public_ports, and the rule for gone-peer. The two for
-          absent-peer, which is in the inventory but not in this run, stay.
-      vars:
-        _expected:
-          - allow 41000:41010/tcp
-          - allow 8443/tcp
-          - allow from 192.0.2.12 to any port 8000 proto tcp
+          from firewall_public_ports.
 
     - name: Prune again (must find nothing)
       ansible.builtin.include_role:
@@ -98,6 +78,67 @@
       ansible.builtin.assert:
         that: firewall_prune_stale_rules | length == 0
         fail_msg: "A second prune still found stale rules: {{ firewall_prune_stale_rules }}"
+
+# A full run without all the servers: --limit left one out, or it did not
+# answer. This play has one of the three hosts; the Rocky Linux one stands
+# for the server that missed it, and gone-peer for one deleted from the
+# inventory. (A host made with add_host would not do: Ansible adds it to the
+# play itself.)
+- name: Side effect — the rules of a server that is not in the run
+  hosts: firewall-debian13
+  become: true
+  vars:
+    ssh_port: 22
+    admin_group: admins
+    container_platform: docker_root
+    server_hostname: molecule-test
+    server_timezone: UTC
+    firewall_public_ports:
+      - { port: "{{ ssh_port }}", proto: tcp, comment: "SSH" }
+      - { port: "40000:40100", proto: udp, comment: "test: a range (RTP)" }
+    firewall_blocked_ports: []
+    firewall_egress_enabled: false
+    tailscale_enabled: false
+    cloudflared_enabled: false
+    webhook_enabled: false
+    ids_enabled: false
+    k8s_storage_enabled: false
+    syslog_remote_host: ""
+  tasks:
+    - name: Add the rules earlier runs made for both servers
+      ansible.builtin.shell: |
+        ufw allow from 192.0.2.10 to any port 8000 proto tcp comment 'restic from firewall-rockylinux10 [auto] [managed]'
+        ufw allow from 192.0.2.11 to any port 5432 proto tcp comment 'db linked from grafana on firewall-rockylinux10 [auto] [managed]'
+        ufw allow from 192.0.2.12 to any port 8000 proto tcp comment 'restic from gone-peer [auto] [managed]'
+      changed_when: true
+
+    - name: Run the firewall role
+      ansible.builtin.include_role:
+        name: firewall
+
+    - name: Prune
+      ansible.builtin.include_role:
+        name: firewall
+        tasks_from: prune
+
+    - name: Read the rules that are left
+      ansible.builtin.command: ufw show added
+      register: _left
+      changed_when: false
+
+    - name: Assert only the rule of the server gone from the inventory was deleted
+      ansible.builtin.assert:
+        that:
+          - _left.stdout is search('192\.0\.2\.10 ')
+          - _left.stdout is search('192\.0\.2\.11 ')
+          - _left.stdout is not search('192\.0\.2\.12 ')
+        fail_msg: "{{ _left.stdout }}"
+
+    - name: Take the two rules out again
+      ansible.builtin.shell: |
+        ufw delete allow from 192.0.2.10 to any port 8000 proto tcp
+        ufw delete allow from 192.0.2.11 to any port 5432 proto tcp
+      changed_when: true
 
 # firewall_ssh_interfaces (roles/firewall/tasks/main.yml), by behaviour: each
 # host gets a second interface (a dummy, mgmt0, standing in for a management

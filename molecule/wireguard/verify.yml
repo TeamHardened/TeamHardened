@@ -394,7 +394,7 @@
           - _wireguard_absent == ['wg-debian13']
           - conf_after.stat.checksum == conf_before.stat.checksum
           - wireguard_public_endpoint == '[2001:db8::7]:' ~ wireguard_port
-        fail_msg: "{{ [_wireguard_absent, conf_before.stat.checksum, conf_after.stat.checksum, wireguard_public_endpoint] }}"
+        fail_msg: "{{ [_wireguard_absent, conf_before.stat.checksum, conf_after.stat.checksum, wireguard_public_endpoint] | to_json }}"
 
     - name: Run the role with endpoints only a tunnel has
       ansible.builtin.include_tasks: refuse_endpoint.yml
