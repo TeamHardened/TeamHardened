@@ -23,7 +23,9 @@
 #      output says a service failed, its journal says why.
 #   6. Destroy the scenario's containers and delete the virtualenv and the
 #      state, however the test ended (a watcher does it when the runner
-#      kills the job outright).
+#      kills the job outright). Docker sometimes fails to remove a container
+#      at first, so this is tried three times; if it still fails, so does
+#      the job, and its last lines say whether the tests had passed.
 #
 # The test containers' anonymous volumes go with them (keep_volumes: false
 # in every molecule/*/molecule.yml), so a runner's disk does not fill up
@@ -90,10 +92,28 @@ cleanup() {
   fi
   if [ -n "$containers" ]; then
     # The test leaves them (--destroy never, below): removed here, after a
-    # failure's diagnosis, a pass or an interruption alike. A destroy that
-    # fails fails the job, since the next job's preflight would refuse the
-    # containers left behind.
-    molecule destroy -s "$scenario" || { [ "$rc" -ne 0 ] || rc=1; }
+    # failure's diagnosis, a pass or an interruption alike. Tried again
+    # after a pause, because a container that Docker could not remove at
+    # once often goes the next time; each try's error stays in the log. A
+    # destroy that keeps failing fails the job, since the next job's
+    # preflight would refuse the containers left behind.
+    local try destroyed=""
+    for try in 1 2 3; do
+      if molecule destroy -s "$scenario"; then
+        destroyed=1
+        break
+      fi
+      echo "Removing the '$scenario' containers failed (try $try of 3)."
+      if [ "$try" -lt 3 ]; then sleep 15; fi
+    done
+    if [ -z "$destroyed" ]; then
+      if [ "$rc" -eq 0 ]; then
+        echo "The '$scenario' tests passed; only removing their containers failed."
+        rc=1
+      else
+        echo "The '$scenario' run had already failed or been stopped (exit code $rc), before this."
+      fi
+    fi
   fi
   rm -f -- "$owner"
   rm -rf -- "${work:?}"
