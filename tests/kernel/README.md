@@ -11,6 +11,7 @@
 | [base-hardening.yml](base-hardening.yml) | On a host the playbook provisioned, the [base role](../../roles/base/README.md)'s kernel measures work: no refused module loads (from an ordinary account's socket, root's mount or `modprobe`), the kernel booted with its options and refuses a module whose signature was cut off, `/proc` hides other accounts' processes, `/tmp` gives no setuid or device rights, `/var/tmp` and `/var/log` none and run no program, `/home` none, io_uring is refused, the clock follows an NTS-authenticated server, and SELinux or AppArmor enforces |
 | [check-run.py](check-run.py) | On hosts the playbook provisioned, the preview of a run (`--check --diff`) passes, and reaches the base role's module check and the firewall prune instead of skipping them |
 | [storage.yml](storage.yml) | On a host the playbook provisioned from a golden image that left free space, the [base role](../../roles/base/README.md#separate-volumes-for-what-can-fill-the-disk)'s volumes work: `/var/log/audit` and the container storage come up at boot from their own volumes, with their mount options and SELinux labels, nothing is left hidden under them, auditd writes to its volume, and a project's build account still builds an image with `/var/tmp` `noexec` |
+| [pasta-signal.yml](pasta-signal.yml) | On a Podman host the playbook provisioned, Podman can stop, restart and recreate the last container on an account's networks: pasta's AppArmor profile lets Podman's signal through once the [projects role](../../roles/projects/README.md#pasta-signal) adds its rule |
 | [tailscale-dns.yml](tailscale-dns.yml) | With a DNS provider, [Tailscale](../../roles/tailscale/README.md) answers only the tailnet's names, and that route survives restarts and the dns role |
 
 ## Why audit rules need a kernel
@@ -58,6 +59,15 @@ The base role makes the volumes from the host's own disks, which a container doe
 ```bash
 scripts/ansible-connect.py -i <inventory> -l <test host>
 ansible-playbook tests/kernel/storage.yml -i <inventory> -l <test host>
+```
+
+## Why pasta's AppArmor rule needs a kernel
+
+On Ubuntu 26.04, pasta's AppArmor profile refused the signal Podman sends it when the last container on an account's networks stops, so a restart failed and left the service down, as a forced recreate does. Molecule's containers load no AppArmor profiles, so they cannot show it. [pasta-signal.yml](pasta-signal.yml) runs a throwaway container as `ct-pull`, which runs no other, on a network of its own, with an image `ct-pull` already holds. It stops, starts, restarts and recreates the container, and fails on a "kill network process" error or an AppArmor denial for pasta in the audit log. It removes the container and the network afterwards, and reports hosts without Podman projects as skipped.
+
+```bash
+scripts/ansible-connect.py -i <inventory> -l <test host>
+ansible-playbook tests/kernel/pasta-signal.yml -i <inventory> -l <test host>
 ```
 
 ## Why a check run needs a provisioned host

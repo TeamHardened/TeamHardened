@@ -5,3 +5,7 @@
 # Host devices (tasks/devices.yml): AppArmor confines containers by
 # profile, not by a label on the device node, so the node needs none.
 projects_device_seclabel: ""
+
+# pasta's AppArmor profile, from the passt package (tasks/apparmor.yml adds
+# the one signal Podman must be able to send it).
+projects_pasta_apparmor_profile: /etc/apparmor.d/usr.bin.pasta

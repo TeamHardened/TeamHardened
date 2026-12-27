@@ -1788,6 +1788,15 @@ def netns_dependents(cfg, svc):
             if dcfg.get("network_mode") == "service:" + svc]
 
 
+def pasta_hint(stderr):
+    """A pointer to the fix when Podman could not stop pasta (the projects
+    role's tasks/apparmor.yml): the profile lost the rule that lets it."""
+    if "rootless netns: kill network process: permission denied" in (stderr or ""):
+        return (" (AppArmor refused Podman's signal to pasta: run the playbook, whose"
+                " projects role allows it; roles/projects/README.md#pasta-signal)")
+    return ""
+
+
 def compose_up(name, *args):
     """`compose up`, retried when a port is still held.
 
@@ -1834,7 +1843,8 @@ def start_service(name, svc, timeout, cfg=None):
         res = compose_up(name, "--no-deps", svc)
         ok = res.returncode == 0
         if not ok:
-            log("    %s failed to start: %s" % (svc, " | ".join(res.stderr.strip().splitlines()[-3:])))
+            log("    %s failed to start: %s%s" % (svc, " | ".join(res.stderr.strip().splitlines()[-3:]),
+                                                pasta_hint(res.stderr)))
         for dep in deps:
             compose_up(name, "--no-deps", dep)
         return ok and wait_healthy(name, svc, timeout)
@@ -1972,8 +1982,8 @@ def apply_project(name):
     remove_netns_dependents(name, cfg, parents)
     res = compose_up(name, "--remove-orphans")
     if res.returncode != 0:
-        raise Failure("compose up failed for %s: %s"
-                      % (name, " | ".join(res.stderr.strip().splitlines()[-3:])))
+        raise Failure("compose up failed for %s: %s%s"
+                      % (name, " | ".join(res.stderr.strip().splitlines()[-3:]), pasta_hint(res.stderr)))
     log("%s started" % name)
     if not waf_apply(name, cfg):
         raise Failure("the WAF stopped serving %s with its template's and labels' settings; they were rolled back"
@@ -2429,7 +2439,8 @@ def cmd_restart(name, svc):
     with locked():
         res = compose(name, "restart", svc, check=False)
         if res.returncode != 0:
-            raise Failure("could not restart %s of %s: %s" % (svc, name, (res.stderr or "").strip()[-200:]))
+            raise Failure("could not restart %s of %s: %s%s"
+                          % (svc, name, (res.stderr or "").strip()[-200:], pasta_hint(res.stderr)))
         if not wait_healthy(name, svc, project(name)["rollback_wait_seconds"]):
             raise Failure("%s of %s is not healthy after its restart" % (svc, name))
     log("%s: restarted %s" % (name, svc))
@@ -2466,7 +2477,8 @@ def recreate_service(name, svc, cfg):
     compose(name, "rm", "--force", "--stop", svc, check=False)
     res = compose_up(name, "--no-deps", svc)
     if res.returncode != 0:
-        log("    %s failed to start: %s" % (svc, " | ".join(res.stderr.strip().splitlines()[-3:])))
+        log("    %s failed to start: %s%s" % (svc, " | ".join(res.stderr.strip().splitlines()[-3:]),
+                                            pasta_hint(res.stderr)))
     for dep in deps:
         compose_up(name, "--no-deps", dep)
     return res.returncode == 0 and wait_healthy(name, svc, project(name)["rollback_wait_seconds"])

@@ -1,0 +1,79 @@
+---
+# =============================================================================
+# tests/kernel/pasta-signal.yml — Podman can stop pasta, on real VMs
+#
+# WHY A TEST OUTSIDE MOLECULE:
+#   On Ubuntu 26.04, pasta's AppArmor profile refused Podman's SIGTERM, so
+#   stopping, restarting or recreating the last container on an account's
+#   networks failed and left the service down (field report 22). The
+#   projects role adds the rule that lets it (roles/projects/tasks/
+#   apparmor.yml). Molecule's containers load no AppArmor profiles, so only
+#   a VM shows whether the signal gets through.
+#
+#   On a Podman host the playbook provisioned, the test runs a throwaway
+#   container as ct-pull, on a network of its own, with an image ct-pull
+#   already holds (it pulls nothing). ct-pull runs no other container, so
+#   stopping this one makes Podman stop the account's pasta: the stop, a
+#   restart and a forced recreate must all succeed, with no "kill network
+#   process" error and no AppArmor denial for pasta. It removes the
+#   container and the network afterwards. Hosts with SELinux instead, or
+#   without Podman projects, are reported as skipped.
+#   ansible-playbook tests/kernel/pasta-signal.yml -i <inventory>
+# =============================================================================
+
+- name: Podman can stop pasta, on real VMs
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Stop, restart and recreate a container whose network is the account's last
+      ansible.builtin.shell: |
+        set -u -o pipefail
+        acct=ct-pull
+        getent passwd "$acct" >/dev/null || { echo "skipped: no $acct (no Podman projects)"; exit 0; }
+        command -v podman >/dev/null || { echo "skipped: no Podman"; exit 0; }
+        uid=$(id -u "$acct"); home=$(getent passwd "$acct" | cut -d: -f6)
+        [ -d /run/user/$uid ] || { echo "skipped: $acct has no running user manager"; exit 0; }
+        as() { (cd / && runuser -u "$acct" -- env -i HOME="$home" XDG_RUNTIME_DIR=/run/user/$uid PATH=/usr/bin:/bin "$@"); }
+        img=""
+        for i in $(as podman images --format '{{ "{{" }}.ID{{ "}}" }}' 2>/dev/null); do
+          if as podman run --rm --network none --pull never --entrypoint /bin/sh "$i" -c true >/dev/null 2>&1; then img=$i; break; fi
+        done
+        [ -n "$img" ] || { echo "skipped: $acct holds no image with /bin/sh"; exit 0; }
+        net=kernel-test-pasta; ctr=kernel-test-pasta
+        since=$(date +%s)
+        fail=""
+        as podman network create "$net" >/dev/null
+        step() {
+          local out
+          out=$(as "$@" 2>&1) || fail="$fail; $* failed: $(echo "$out" | tail -n 2 | tr '\n' ' ')"
+          case "$out" in *"kill network process"*) fail="$fail; $*: pasta not stopped";; esac
+        }
+        run=(podman run -d --name "$ctr" --network "$net" --pull never --entrypoint /bin/sh "$img" -c 'sleep 600')
+        step "${run[@]}"
+        step podman stop -t 2 "$ctr"
+        step podman start "$ctr"
+        step podman restart -t 2 "$ctr"
+        # A forced recreate is a removal of the running container, then a
+        # new one: what Compose does for an update.
+        step podman rm -f -t 2 "$ctr"
+        step "${run[@]}"
+        step podman rm -f -t 2 "$ctr"
+        as podman network rm -f "$net" >/dev/null 2>&1 || true
+        # The denials since the test began, by each record's own time
+        # (audit(<seconds>.<ms>:<serial>)), from the auditd role's log.
+        denials=$(awk -v since="$since" '/apparmor="DENIED"/ && /profile="pasta"/ {
+                    if (match($0, /audit\([0-9]+/) && substr($0, RSTART + 6, RLENGTH - 6) + 0 >= since) n++
+                  } END { print n + 0 }' /var/log/audit/audit.log 2>/dev/null || echo 0)
+        [ "$denials" -eq 0 ] || fail="$fail; $denials AppArmor denial(s) for pasta"
+        if [ -n "$fail" ]; then echo "FAILED${fail}"; else echo "passed as $acct with image $img"; fi
+      args:
+        executable: /bin/bash
+      register: _pasta
+      changed_when: false
+
+    - name: Report what the host did
+      ansible.builtin.assert:
+        that: _pasta.stdout is not search('FAILED')
+        fail_msg: "{{ _pasta.stdout }}"
+        success_msg: "{{ _pasta.stdout }}"

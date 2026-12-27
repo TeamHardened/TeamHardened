@@ -205,6 +205,20 @@
   loop_control:
     label: "{{ item.project }}/{{ item.service }}: {{ item.on_change }}"
 
+# Every change is applied now: reloaded or restarted above, or read by its
+# project as it started (configs.yml says why they are recorded). Also
+# forgets a project or service no longer listed.
+- name: Forget the applied changes of configuration files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {%- set out = _projects_configs_pending.files | default([]) | map(attribute='path') | list -%}
+    {%- for c in projects_configs_changed | default([]) -%}
+      {%- set _ = out.append(projects_configs_pending_dir ~ '/' ~ c.project ~ '@' ~ c.service) -%}
+    {%- endfor -%}
+    {{ out | unique }}
+
 # A changed WAF setting (a new site, a new upstream) is in the scheduler's
 # environment; `projectctl start` runs `compose up`, which recreates
 # exactly the containers whose configuration changed. (Image changes are the

@@ -30,6 +30,11 @@
 - name: Install the engine, its helpers and docker-compose
   ansible.builtin.include_tasks: install.yml
 
+# After passt is installed, before any project starts.
+- name: Let Podman stop pasta (AppArmor)
+  ansible.builtin.include_tasks: apparmor.yml
+  when: projects_pasta_apparmor_profile | length > 0
+
 - name: Clone project repositories and set their ownership
   ansible.builtin.include_tasks: project_repos.yml
   # Repositories stay root-owned; compose files of projects with

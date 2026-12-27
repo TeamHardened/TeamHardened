@@ -191,6 +191,12 @@
         printf 'unlinked-reach: %s\n' "$(molecule-as ct-webtest podman exec webtest-web-1 wget -q -T 5 -O - http://169.254.1.3:20003/ 2>/dev/null || echo blocked)"
         printf 'account-direct: %s\n' "$(molecule-as ct-second curl -s -m 5 http://127.0.0.1:20003/ || echo blocked)"
         printf 'other-account: %s\n' "$(molecule-as ct-pull curl -s -m 5 http://127.0.0.1:20003/ || echo blocked)"
+        printf 'pending: %s\n' "$(ls -A /var/lib/projects/configs-pending | wc -l)"
+        if [ -e /etc/apparmor.d/usr.bin.pasta ] && [ -e /etc/apparmor.d/podman ]; then
+          printf 'pasta-rule: %s\n' "$(grep -c 'signal (receive) set=(term) peer=podman,' /etc/apparmor.d/usr.bin.pasta)"
+        else
+          printf 'pasta-rule: not needed\n'
+        fi
       register: f1f2
       changed_when: false
 
@@ -212,6 +218,10 @@
           - "'unlinked-reach: blocked' in f1f2.stdout"
           - "'account-direct: webtest-ok' in f1f2.stdout"
           - "'other-account: blocked' in f1f2.stdout"
+          # Every change applied, so none is left to retry (configs.yml).
+          - "'pending: 0' in f1f2.stdout"
+          # Where pasta's and Podman's profiles both exist (tasks/apparmor.yml).
+          - "'pasta-rule: 1' in f1f2.stdout or 'pasta-rule: not needed' in f1f2.stdout"
         fail_msg: "{{ f1f2.stdout }}"
 
     # An SSH tunnel's connection is made by the admin's own session process,

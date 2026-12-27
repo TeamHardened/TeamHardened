@@ -1,0 +1,84 @@
+---
+# §doc projects.pasta-signal — Podman may stop pasta (AppArmor)
+# =============================================================================
+# projects role — let Podman stop pasta, on hosts where AppArmor confines it
+#
+# pasta (package passt) is the network stack of rootless Podman: one pasta
+# process per account connects the account's container networks to the
+# host. When the last container on those networks stops, Podman stops that
+# pasta with SIGTERM.
+#
+# The passt package ships an AppArmor profile for pasta that allows it no
+# signals. Ubuntu 26.04's AppArmor gives Podman a profile of its own
+# (`podman`, flags=(unconfined): no restrictions, only a name), and
+# pasta's profile refuses SIGTERM from it ("rootless netns: kill network
+# process: permission denied"; found on Ubuntu 26.04, Podman 5.7). Podman
+# then fails to stop, restart or recreate the only container on an
+# account's networks, and leaves it stopped, or "created" beside a renamed
+# copy that blocks the next start: a changed configuration file's restart
+# failed the run and left the service down (field report 22), and an
+# image update's recreate fails the same way.
+#
+# The fix is one rule in pasta's profile: it may receive SIGTERM from the
+# process labelled `podman`. It lets in that one signal from that one
+# sender, which runs as the same account; what pasta itself may do is
+# unchanged. The
+# profile includes no local override file, so the rule goes into the
+# packaged profile itself, between markers. dpkg then treats the profile
+# as changed by the admin: an update of passt that changes the profile
+# keeps this one and puts its own beside it as usr.bin.pasta.dpkg-dist
+# (unattended-upgrades does so without asking, and still installs the
+# update: roles/base/templates/50unattended-upgrades.j2, "Locally changed
+# configuration files kept"), which the run reports below. Only where both profiles exist: without a `podman`
+# profile, the rule would name no sender.
+# =============================================================================
+
+- name: Find pasta's and Podman's AppArmor profiles
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ projects_pasta_apparmor_profile }}"
+    - /etc/apparmor.d/podman
+  register: _projects_aa_profiles
+
+- name: Let Podman stop pasta (AppArmor)
+  ansible.builtin.blockinfile:
+    path: "{{ projects_pasta_apparmor_profile }}"
+    marker: "  # {mark} TeamHardened: Podman may stop pasta (roles/projects/tasks/apparmor.yml)"
+    insertafter: '^\s*include <abstractions/pasta>'
+    block: "  signal (receive) set=(term) peer=podman,"
+    state: "{{ 'present' if projects_engine == 'podman' else 'absent' }}"
+  register: _projects_aa_rule
+  when: _projects_aa_profiles.results | map(attribute='stat.exists') | min
+
+# Loaded at once, not by a handler: the projects start later in this run.
+# Not in a container (the Molecule tests), which shares its host's kernel
+# and its profiles: the file is changed there, and nothing loaded.
+- name: Load pasta's changed profile
+  ansible.builtin.command:
+    argv: [apparmor_parser, --replace, "{{ projects_pasta_apparmor_profile }}"]
+  changed_when: true
+  when:
+    - _projects_aa_rule is changed
+    - ansible_facts.apparmor.status | default('disabled') == 'enabled'
+    - not (ansible_facts.virtualization_role | default('') == 'guest'
+           and ansible_facts.virtualization_type | default('') in ['docker', 'podman', 'container', 'containerd', 'lxc'])
+
+- name: Look for a newer pasta profile that passt's update left aside
+  ansible.builtin.stat:
+    path: "{{ projects_pasta_apparmor_profile }}.dpkg-dist"
+  register: _projects_aa_dist
+  when: _projects_aa_profiles.results | map(attribute='stat.exists') | min
+
+- name: "WARNING: passt's update brought a new pasta profile, not yet in use"
+  ansible.builtin.debug:
+    msg: >-
+      passt's update left its new AppArmor profile for pasta in
+      {{ projects_pasta_apparmor_profile }}.dpkg-dist, because the profile
+      in use carries this role's rule (Podman may stop pasta). To take the
+      new profile, check what changed (diff {{ projects_pasta_apparmor_profile }}
+      {{ projects_pasta_apparmor_profile }}.dpkg-dist), then move the
+      .dpkg-dist file over the profile and run the playbook again, which
+      adds the rule back and loads it. See
+      roles/projects/README.md#pasta-signal
+  when: _projects_aa_dist.stat.exists | default(false)

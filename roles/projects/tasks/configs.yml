@@ -168,6 +168,19 @@
     - ansible_facts.selinux.status | default('disabled') == 'enabled'
     - _roots | length > 0
 
+# §doc projects.configs-pending — A change not yet applied is retried
+# A file is in place before its service is reloaded or restarted
+# (services.yml), so a run that stops in between (a failed restart, a lost
+# connection) leaves the new file unapplied, and the next run would see no
+# change. So each service whose files changed is recorded on the host, and
+# forgotten only once every reload and restart of the run has succeeded:
+# the next run applies whatever the last one left undone.
+- name: Find the changes an earlier run did not apply
+  ansible.builtin.find:
+    paths: "{{ projects_configs_pending_dir }}"
+    patterns: ["*@*"]
+  register: _projects_configs_pending
+
 # A service whose files changed is reloaded or restarted once the projects
 # run (services.yml); a project whose mounts changed restarts as a whole
 # (projects_override_changed, accounts.yml).
@@ -175,15 +188,30 @@
   ansible.builtin.set_fact:
     projects_configs_changed: >-
       {%- set out = [] -%}
+      {%- for f in _projects_configs_pending.files | default([]) -%}
+        {%- set pair = (f.path | basename).split('@', 1) -%}
+        {%- set _ = out.append({'project': pair[0], 'service': pair[1]}) -%}
+      {%- endfor -%}
       {%- for r in (_projects_configs_text.results | default([]) + _projects_configs_templated.results | default([])
                     + _projects_configs_pruned.results | default([])) | select('changed') -%}
         {%- set _ = out.append({'project': r.item.project, 'service': r.item.service}) -%}
       {%- endfor -%}
       {%- set res = [] -%}
       {%- for c in out | unique -%}
-        {%- set p = projects_running | selectattr('name', 'equalto', c.project) | first -%}
+        {%- set p = projects_running | selectattr('name', 'equalto', c.project) | first | default({'configs': []}) -%}
         {%- for conf in p.configs | selectattr('service', 'equalto', c.service) -%}
           {%- set _ = res.append(c | combine({'on_change': conf.on_change | default('restart')})) -%}
         {%- endfor -%}
       {%- endfor -%}
       {{ res }}
+
+- name: Record the changes until they are applied
+  ansible.builtin.copy:
+    dest: "{{ projects_configs_pending_dir }}/{{ item.project }}@{{ item.service }}"
+    content: ""
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ projects_configs_changed }}"
+  loop_control:
+    label: "{{ item.project }}/{{ item.service }}"

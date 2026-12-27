@@ -11,3 +11,6 @@
 # host open every device its account can (F6 of
 # docs/design/host-devices-plan.md, tested on Rocky 10.3).
 projects_device_seclabel: "system_u:object_r:container_file_t:s0"
+
+# pasta's AppArmor profile (tasks/apparmor.yml): none, SELinux confines it.
+projects_pasta_apparmor_profile: ""
