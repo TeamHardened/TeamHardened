@@ -1,28 +1,56 @@
 ---
-# Galaxy collections, pinned to exact versions so every control node and CI run
-# uses identical module code, and a compromised upstream release cannot arrive
-# until a pin is deliberately bumped and reviewed. Installed project-locally
-# into ./collections (see collections_path in ansible.cfg):
+# Ansible collections, pinned so every control node and CI run uses identical
+# module code, and a compromised upstream release cannot arrive until a pin is
+# deliberately bumped and reviewed. Installed project-locally into
+# ./collections (see collections_path in ansible.cfg):
 #   ansible-galaxy collection install -r requirements.yml
-# Record the resolved versions for CVE tracking with:
-#   ansible-galaxy collection list > sbom/galaxy-versions.txt
+#
+# They come from each project's own repository on GitHub, not from Ansible
+# Galaxy, the usual download site: in December 2026 Galaxy was down for most
+# of a day, and nothing could be installed or tested. Each one is pinned to a
+# commit, with its name and release in the comment after it: a release tag
+# can be moved to other code, a commit cannot. To bump one, change both:
+#   git ls-remote --tags https://github.com/<owner>/<repository>.git '<release>*'
+# prints the release's commit (where there are two lines, the one ending in
+# ^{}). Then install, and check that commit and release agree:
+#   python3 ci/audit-collections.py
+# Renovate proposes new releases (renovate.json5).
+#
+# A collection these ones depend on must be listed too, or ansible-galaxy
+# looks for it on Galaxy.
 #
 # Compatibility: these versions require ansible-core >= 2.18 (community.general
 # 13.x); ci/requirements.txt pins ansible-core 2.21.
 collections:
-  - name: community.general # ufw, zypper, zypper_repository, modprobe, timezone
-    version: "13.4.0"
-  - name: ansible.posix # acl, authorized_key, iptables, mount, seboolean, timer/profile_tasks callbacks
-    version: "2.2.2"
-  - name: community.docker # not used by the roles; required by molecule's docker driver (molecule/)
-    version: "5.4.0"
+  # ufw, zypper, zypper_repository, modprobe, timezone
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
+    version: 049524674b13ad9782849c427266935c8ec61954 # community.general 13.4.0
+  # acl, authorized_key, iptables, mount, seboolean, timer/profile_tasks callbacks
+  - name: https://github.com/ansible-collections/ansible.posix.git
+    type: git
+    version: e98d9a0756458be1ac710988498000973889075c # ansible.posix 2.2.2
+  # not used by the roles; required by molecule's docker driver (molecule/)
+  - name: https://github.com/ansible-collections/community.docker.git
+    type: git
+    version: 6be1a09bebd60cb5d07e4f4753b2f393e44fe0e2 # community.docker 5.4.0
+  # needed by community.general and community.docker; unlisted, it would come from Galaxy
+  - name: https://github.com/ansible-collections/community.library_inventory_filtering.git
+    type: git
+    version: 5f70dd8678885157cb186e8b64382a30cab3e12f # community.library_inventory_filtering_v1 1.1.5
   # launch.yml only (roles/launch): the platforms' APIs, called from the
   # control machine. Their Python libraries are in ci/requirements-launch.txt .
-  - name: linode.cloud # instance, instance_list
-    version: "0.51.0"
-  - name: hetzner.hcloud # server, server_info, ssh_key, ssh_key_info
-    version: "7.2.0"
-  - name: community.proxmox # proxmox_kvm, proxmox_vm_info
-    version: "2.1.0"
-  - name: vmware.vmware # deploy_folder_template, vm_info
-    version: "2.12.0"
+  # Linode's is apart, in ci/requirements-linode.yml : it installs only from
+  # Galaxy.
+  # server, server_info, ssh_key, ssh_key_info
+  - name: https://github.com/ansible-collections/hetzner.hcloud.git
+    type: git
+    version: 2f39d63cef2747cae2ecda49918041ebf596813f # hetzner.hcloud 7.2.0
+  # proxmox_kvm, proxmox_vm_info
+  - name: https://github.com/ansible-collections/community.proxmox.git
+    type: git
+    version: db51fb20d0188635f8a411e28acbdf87d08d0def # community.proxmox 2.1.0
+  # deploy_folder_template, vm_info
+  - name: https://github.com/ansible-collections/vmware.vmware.git
+    type: git
+    version: 2cd4be423d3c0d52e14cf40de470cf1c3b26b39c # vmware.vmware 2.12.0

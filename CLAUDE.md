@@ -108,7 +108,7 @@ TeamHardened/
 ├── playbook.yml          # top-level play, defines role order
 ├── launch.yml            # creates servers from the golden images (launch role), before playbook.yml
 ├── ansible.cfg           # inventory path, remote user, SSH key, pipelining
-├── requirements.yml      # galaxy collections, exact pins (community.general, ansible.posix; community.docker for molecule)
+├── requirements.yml      # Ansible collections, pinned to commits of their own repositories (community.general, ansible.posix; community.docker for molecule)
 ├── ci/requirements.txt   # control-node toolchain, exact pins (ansible-core, ansible-lint, molecule)
 ├── ci/requirements-launch.txt # the platforms' Python libraries, for launch.yml only
 ├── inventories/

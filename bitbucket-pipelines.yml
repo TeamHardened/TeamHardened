@@ -122,7 +122,7 @@ pipelines:
     #
     # Uses the 'safety' profile (see .ansible-lint) which catches risky patterns
     # without pure style noise. Style rules are warnings only — they appear in
-    # output but do not fail the step. The Galaxy collection install is required
+    # output but do not fail the step. Installing the collections is required
     # because ansible-lint resolves collection-qualified module names.
     # -----------------------------------------------------------------------
     - step:
@@ -306,13 +306,9 @@ pipelines:
       # ---------------------------------------------------------------------
       # Ansible collections version audit
       #
-      # Checks that installed Ansible Galaxy collections satisfy the minimum
-      # version constraints in requirements.yml , and warns if a newer major
-      # version is available (indicating a potential breaking change or
-      # security fix).
-      #
-      # This is an informational step — it does not fail CI on version
-      # differences because major version updates require manual testing.
+      # Checks that what is installed is what requirements.yml pins: each pin is a
+      # commit with its release in a comment, and the two must agree
+      # (ci/audit-collections.py). Renovate proposes new releases (renovate.json5).
       # ---------------------------------------------------------------------
       - step:
           name: Ansible collections version audit
@@ -325,55 +321,11 @@ pipelines:
                 - "requirements.yml"
                 - "roles/bunkerweb/**"
           script:
+            # This image has no git, which fetches the collections.
+            - apt-get update -qq && apt-get install -y -qq --no-install-recommends git > /dev/null
             - pip install -r ci/requirements.txt
             - ansible-galaxy collection install -r requirements.yml
-            - |
-              echo "=== Installed Ansible Galaxy collections ==="
-              python3 <<'PYEOF'
-              import json, subprocess, yaml
-
-              # Read installed collections
-              raw = subprocess.check_output(
-                  ["ansible-galaxy", "collection", "list", "--format", "json"],
-                  text=True,
-              )
-              # ansible-galaxy list --format json outputs a dict of path → {name: version}
-              installed = {}
-              data = json.loads(raw)
-              for path_collections in data.values():
-                  for fqcn, info in path_collections.items():
-                      installed[fqcn] = info.get("version", "unknown")
-
-              # Read requirements.yml to get minimum version constraints
-              with open("requirements.yml") as f:
-                  reqs = yaml.safe_load(f)
-
-              print(f"{'Collection':<40} {'Installed':<15} {'Required':<15} Status")
-              print("-" * 80)
-
-              has_outdated = False
-              for req in reqs.get("collections", []):
-                  name = req["name"]
-                  required = req.get("version", "any")
-                  inst_ver = installed.get(name, "NOT INSTALLED")
-
-                  status = "OK"
-                  if inst_ver == "NOT INSTALLED":
-                      status = "MISSING"
-                      has_outdated = True
-                  elif required.startswith(">="):
-                      min_ver = required[2:]
-                      if inst_ver == min_ver:
-                          status = "AT MINIMUM — check for updates"
-                  print(f"{name:<40} {inst_ver:<15} {required:<15} {status}")
-
-              print("")
-              if has_outdated:
-                  print("WARNING: Some collections are missing. Run:")
-                  print("  ansible-galaxy collection install -r requirements.yml")
-              else:
-                  print("All required collections are installed.")
-              PYEOF
+            - python3 ci/audit-collections.py
 
   # ===========================================================================
   # CUSTOM PIPELINES — manual triggers and scheduled runs
@@ -631,52 +583,11 @@ pipelines:
           caches:
             - pip
           script:
+            # This image has no git, which fetches the collections.
+            - apt-get update -qq && apt-get install -y -qq --no-install-recommends git > /dev/null
             - pip install -r ci/requirements.txt
             - ansible-galaxy collection install -r requirements.yml
-            - |
-              echo "=== Installed Ansible Galaxy collections ==="
-              python3 <<'PYEOF'
-              import json, subprocess, yaml
-
-              raw = subprocess.check_output(
-                  ["ansible-galaxy", "collection", "list", "--format", "json"],
-                  text=True,
-              )
-              installed = {}
-              data = json.loads(raw)
-              for path_collections in data.values():
-                  for fqcn, info in path_collections.items():
-                      installed[fqcn] = info.get("version", "unknown")
-
-              with open("requirements.yml") as f:
-                  reqs = yaml.safe_load(f)
-
-              print(f"{'Collection':<40} {'Installed':<15} {'Required':<15} Status")
-              print("-" * 80)
-
-              has_outdated = False
-              for req in reqs.get("collections", []):
-                  name = req["name"]
-                  required = req.get("version", "any")
-                  inst_ver = installed.get(name, "NOT INSTALLED")
-
-                  status = "OK"
-                  if inst_ver == "NOT INSTALLED":
-                      status = "MISSING"
-                      has_outdated = True
-                  elif required.startswith(">="):
-                      min_ver = required[2:]
-                      if inst_ver == min_ver:
-                          status = "AT MINIMUM — check for updates"
-                  print(f"{name:<40} {inst_ver:<15} {required:<15} {status}")
-
-              print("")
-              if has_outdated:
-                  print("WARNING: Some collections are missing. Run:")
-                  print("  ansible-galaxy collection install -r requirements.yml")
-              else:
-                  print("All required collections are installed.")
-              PYEOF
+            - python3 ci/audit-collections.py
 
     # =========================================================================
     # Packer golden image builds (from packer-build.yml)
@@ -707,7 +618,7 @@ pipelines:
             - pip
           script:
             # Install Packer — Bitbucket does not have a setup-packer action
-            - apt-get update && apt-get install -y curl unzip
+            - apt-get update && apt-get install -y curl unzip git
             - export PACKER_VERSION="1.16.1"
             # The zip's sha256, from HashiCorp's signed SHA256SUMS for this
             # version: change both together (ci/README.md,
@@ -718,7 +629,7 @@ pipelines:
             - unzip -o /tmp/packer.zip -d /usr/local/bin/
             - packer version
 
-            # Install Ansible and Galaxy collections (required by Packer's
+            # Install Ansible and its collections (required by Packer's
             # ansible provisioner to run the playbook inside the build VM)
             - pip install -r ci/requirements.txt
             - ansible-galaxy collection install -r requirements.yml
@@ -742,7 +653,7 @@ pipelines:
             - pip
           script:
             # Install Packer
-            - apt-get update && apt-get install -y curl unzip
+            - apt-get update && apt-get install -y curl unzip git
             - export PACKER_VERSION="1.16.1"
             # The zip's sha256, from HashiCorp's signed SHA256SUMS for this
             # version: change both together (ci/README.md,
@@ -753,7 +664,7 @@ pipelines:
             - unzip -o /tmp/packer.zip -d /usr/local/bin/
             - packer version
 
-            # Install Ansible and Galaxy collections
+            # Install Ansible and its collections
             - pip install -r ci/requirements.txt
             - ansible-galaxy collection install -r requirements.yml
 
@@ -775,7 +686,7 @@ pipelines:
               caches:
                 - pip
               script:
-                - apt-get update && apt-get install -y curl unzip
+                - apt-get update && apt-get install -y curl unzip git
                 - export PACKER_VERSION="1.16.1"
                 # The zip's sha256, from HashiCorp's signed SHA256SUMS for this
                 # version: change both together (ci/README.md,
@@ -798,7 +709,7 @@ pipelines:
               caches:
                 - pip
               script:
-                - apt-get update && apt-get install -y curl unzip
+                - apt-get update && apt-get install -y curl unzip git
                 - export PACKER_VERSION="1.16.1"
                 # The zip's sha256, from HashiCorp's signed SHA256SUMS for this
                 # version: change both together (ci/README.md,

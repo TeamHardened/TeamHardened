@@ -6,15 +6,16 @@ This directory holds supporting files for the runtime SBOM scanning performed by
 
 | File | Description |
 |---|---|
-| `galaxy-versions.txt` | Snapshot of installed Galaxy collection versions from `ansible-galaxy collection list`. Commit alongside any `requirements.yml` update so there is a record of what version was actually installed. |
+| `galaxy-versions.txt` | Snapshot of installed collection versions from `ansible-galaxy collection list`. Commit alongside any `requirements.yml` update so there is a record of what version was actually installed. |
 | `vex.cdx.json` | CycloneDX VEX (Vulnerability Exploitability Exchange) document recording confirmed false positives — vulnerabilities that trivy reports but are not present due to distro backports or configuration. |
 
-## Keeping Galaxy collections up to date
+## Keeping the Ansible collections up to date
 
-`requirements.yml` pins each collection to an exact version, so a compromised upstream release cannot arrive until a pin is deliberately bumped. To bump one, pick a release at least 7 days old, read its changelog for breaking changes, set the new version in `requirements.yml`, then install and record it:
+`requirements.yml` pins each collection to one commit of its own repository, so a compromised upstream release cannot arrive until a pin is deliberately bumped. To bump one, pick a release at least 7 days old, read its changelog for breaking changes, set its commit and its release in `requirements.yml` (whose header says how to find the commit), then install, check and record it:
 
 ```bash
-ansible-galaxy collection install -r requirements.yml
+ansible-galaxy collection install --force -r requirements.yml
+python3 ci/audit-collections.py
 ansible-galaxy collection list > sbom/galaxy-versions.txt
 ```
 

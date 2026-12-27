@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-27
+
+- **Changed: the Ansible collections come from their own GitHub repositories, not from Ansible Galaxy,** which was down for most of a day, so nothing could be installed or tested. The command is the same (`ansible-galaxy collection install -r requirements.yml`, which now needs `git`), and so are the versions, each pinned to a commit; an installed copy needs nothing. Only creating servers at Linode (`launch.yml`) still needs Galaxy, for Linode's collection: `ansible-galaxy collection install -r ci/requirements-linode.yml`.
+
 ## 2026-12-26
 
 - ⚠️ **New: the hosting platform can no longer run commands on a server.** Whoever got into the hypervisor or the provider's control panel had root on every VM, without an SSH key or a TOTP code, through doors that are there to set a VM up. The base role now closes them: QEMU's guest agent and VMware Tools run no commands, touch no files and set no passwords; Hyper-V's file copy is masked; cloud-init, once the first boot is over, no longer carries out the provider's user data or adds its accounts and keys; and systemd ignores the settings a VM's definition can hand it at boot (`systemd.import_credentials=no`). The ssh role closes the sockets systemd makes for sshd beside its port, one of which the hypervisor reaches past the firewall. The address in the console, clean shutdowns, backups' file system freeze, the provider's network settings and disk growth still work. The provider's "reset the root password" button, `qm guest exec` and Invoke-VMScript do not: **before the next run, check that you can log in over SSH, and know how to start the provider's rescue system.** `base_platform_commands_enabled: true` keeps the old behaviour, with a warning on every run ([roles/base/README.md](roles/base/README.md#the-hosting-platforms-ways-in)). The boot option takes effect at the next reboot, which the reboot alert announces.

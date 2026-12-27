@@ -151,13 +151,9 @@ jobs:
   # ===========================================================================
   # Job 2: ansible-collections-audit
   #
-  # Checks that installed Ansible Galaxy collections satisfy the minimum version
-  # constraints in requirements.yml , and warns if a newer major version is
-  # available (indicating a potential breaking change or security fix).
-  #
-  # This is an informational job — it does not fail CI on version differences
-  # because major version updates require manual testing. The output is visible
-  # in the workflow log for a developer to review during the weekly scan.
+  # Checks that what is installed is what requirements.yml pins: each pin is a
+  # commit with its release in a comment, and the two must agree
+  # (ci/audit-collections.py). Renovate proposes new releases (renovate.json5).
   # ===========================================================================
   ansible-collections-audit:
     name: Ansible collections version audit
@@ -181,63 +177,10 @@ jobs:
       - name: Install Ansible
         run: . ci/ci-venv.sh
 
-      - name: Install Ansible Galaxy collections
+      - name: Install the Ansible collections
         run: ansible-galaxy collection install -r requirements.yml
 
-      - name: Audit installed collection versions
-        # List installed collections and compare against requirements.yml .
-        # For each collection, print the installed version and the minimum
-        # required version from requirements.yml . Warns if the installed version
-        # is at the minimum (no headroom for security patches without a version bump).
-        shell: bash
-        run: |
-          echo "=== Installed Ansible Galaxy collections ==="
-          # The script runs ansible-galaxy itself (a pipe into a heredoc'd
-          # script never reached it).
-          python3 - <<'PYEOF'
-          import json, sys, re, subprocess
-
-          # Read installed collections
-          raw = subprocess.check_output(
-            ["ansible-galaxy", "collection", "list", "--format", "json"],
-            text=True,
-          )
-          # ansible-galaxy list --format json outputs a dict of path → {name: version}
-          installed = {}
-          data = json.loads(raw)
-          for path_collections in data.values():
-              for fqcn, info in path_collections.items():
-                  installed[fqcn] = info.get("version", "unknown")
-
-          # Read requirements.yml to get minimum version constraints
-          import yaml
-          with open("requirements.yml") as f:
-              reqs = yaml.safe_load(f)
-
-          print(f"{'Collection':<40} {'Installed':<15} {'Required':<15} Status")
-          print("-" * 80)
-
-          has_outdated = False
-          for req in reqs.get("collections", []):
-              name = req["name"]
-              required = req.get("version", "any")
-              inst_ver = installed.get(name, "NOT INSTALLED")
-
-              status = "OK"
-              if inst_ver == "NOT INSTALLED":
-                  status = "MISSING"
-                  has_outdated = True
-              elif required.startswith(">="):
-                  min_ver = required[2:]
-                  # Simple string comparison — good enough for semver major.minor.patch
-                  if inst_ver == min_ver:
-                      status = "AT MINIMUM — check for updates"
-              print(f"{name:<40} {inst_ver:<15} {required:<15} {status}")
-
-          print("")
-          if has_outdated:
-              print("WARNING: Some collections are missing. Run:")
-              print("  ansible-galaxy collection install -r requirements.yml")
-          else:
-              print("All required collections are installed.")
-          PYEOF
+      # Each pin names a commit and, in a comment, its release: what the
+      # commit installed must be that release (ci/audit-collections.py).
+      - name: Check the installed collections against the pins
+        run: python3 ci/audit-collections.py

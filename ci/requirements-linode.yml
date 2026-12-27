@@ -1,0 +1,14 @@
+---
+# The collection launch.yml creates servers at Linode with (roles/launch).
+# Only for that; install it after the ones in requirements.yml :
+#   ansible-galaxy collection install -r ci/requirements-linode.yml
+#
+# On its own because it comes from Ansible Galaxy: Linode builds the
+# installable package only for Galaxy, and its repository cannot be installed
+# directly, as those of the collections in requirements.yml can. When Galaxy
+# is down, only a first installation for Linode has to wait for it. The
+# version is exact; ansible-galaxy checks the package against the checksum
+# Galaxy gives.
+collections:
+  - name: linode.cloud # instance, instance_list
+    version: "0.51.0"

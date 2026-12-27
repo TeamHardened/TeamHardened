@@ -119,7 +119,7 @@ here.
 |---|---|
 | Python | 3.12 – 3.14 |
 | ansible-core | 2.21 (exact pin in `ci/requirements.txt`); 2.18 minimum if you use a distribution package |
-| Galaxy collections | exact pins in `requirements.yml`, installed into `./collections` |
+| Ansible collections | exact pins in `requirements.yml`, installed into `./collections` with `git` |
 
 Install into a project-local virtual environment after cloning (see the
 [README quick start](README.md#quick-start) for per-OS prerequisites):

@@ -25,7 +25,8 @@
 //
 // THE CI'S OWN PINS: the actions in .github/, .forgejo/ and .gitea/
 // workflows (a commit SHA with its release in a trailing comment: Renovate
-// updates both), and the Python tools in ci/requirements*.txt , one pull
+// updates both), the Ansible collections in requirements.yml (the same way),
+// and the Python tools in ci/requirements*.txt , one pull
 // request for each group's minor and patch releases. Renovate's pull
 // requests open where it runs against the repository: on the forge where
 // the repository lives, never on a mirror, which the next sync would
@@ -93,6 +94,25 @@
   },
   customManagers: [
     {
+      // The Ansible collections, by commit, each with its release in the
+      // comment after it (requirements.yml).
+      customType: "regex",
+      description: "Ansible collections",
+      managerFilePatterns: ["/^requirements\\.yml$/"],
+      matchStrings: [
+        "name: https://github\\.com/(?<depName>[^/\\s]+/[^/\\s]+)\\.git\\n    type: git\\n    version: (?<currentDigest>[a-f0-9]{40}) # \\S+ (?<currentValue>\\S+)",
+      ],
+      datasourceTemplate: "github-tags",
+    },
+    {
+      // Linode's, by its version on Galaxy (ci/requirements-linode.yml).
+      customType: "regex",
+      description: "Linode's Ansible collection",
+      managerFilePatterns: ["/^ci/requirements-linode\\.yml$/"],
+      matchStrings: ["name: (?<depName>linode\\.cloud)[^\\n]*\\n    version: \"(?<currentValue>[^\"]+)\""],
+      datasourceTemplate: "galaxy-collection",
+    },
+    {
       // The images roles deploy: roles/*/vars/main.yml, `image: "<name>:<tag>"`.
       customType: "regex",
       description: "Images the roles deploy",
@@ -142,6 +162,14 @@
     },
   ],
   packageRules: [
+    {
+      // The commit and the release named beside it change together. Then
+      // `ansible-galaxy collection install --force -r requirements.yml` and
+      // `python3 ci/audit-collections.py` check that they agree.
+      matchFileNames: ["requirements.yml"],
+      groupName: "Ansible collections",
+      commitMessagePrefix: "requirements:",
+    },
     {
       // No pull requests for HashiCorp's actions (setup-packer): in December
       // 2026 its release-signing keys and GitHub bot accounts were reported

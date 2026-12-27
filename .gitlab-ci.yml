@@ -118,7 +118,7 @@ default:
 #
 # Uses the 'safety' profile (see .ansible-lint) which catches risky patterns
 # without pure style noise. Style rules are warnings only — they appear in
-# output but do not fail the job. The Galaxy collection install is required
+# output but do not fail the job. Installing the collections is required
 # because ansible-lint resolves collection-qualified module names.
 # ---------------------------------------------------------------------------
 ansible-lint:
@@ -128,6 +128,8 @@ ansible-lint:
   variables:
     PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
   before_script:
+    # This image has no git, which fetches the collections.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git > /dev/null
     - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml
   script:
@@ -558,13 +560,9 @@ trivy-scan:
 # ---------------------------------------------------------------------------
 # Job: ansible-collections-audit
 #
-# Checks that installed Ansible Galaxy collections satisfy the minimum version
-# constraints in requirements.yml , and warns if a newer major version is
-# available (indicating a potential breaking change or security fix).
-#
-# This is an informational job — it does not fail CI on version differences
-# because major version updates require manual testing. The output is visible
-# in the pipeline log for a developer to review during the weekly scan.
+# Checks that what is installed is what requirements.yml pins: each pin is a
+# commit with its release in a comment, and the two must agree
+# (ci/audit-collections.py). Renovate proposes new releases (renovate.json5).
 # ---------------------------------------------------------------------------
 ansible-collections-audit:
   stage: scan
@@ -572,58 +570,12 @@ ansible-collections-audit:
   variables:
     PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
   before_script:
+    # This image has no git, which fetches the collections.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git > /dev/null
     - pip install -r ci/requirements.txt
     - ansible-galaxy collection install -r requirements.yml
   script:
-    - |
-      echo "=== Installed Ansible Galaxy collections ==="
-      python3 <<'PYEOF'
-      import json, sys, subprocess
-
-      # Read installed collections
-      raw = subprocess.check_output(
-        ["ansible-galaxy", "collection", "list", "--format", "json"],
-        text=True,
-      )
-      # ansible-galaxy list --format json outputs a dict of path -> {name: version}
-      installed = {}
-      data = json.loads(raw)
-      for path_collections in data.values():
-          for fqcn, info in path_collections.items():
-              installed[fqcn] = info.get("version", "unknown")
-
-      # Read requirements.yml to get minimum version constraints
-      import yaml
-      with open("requirements.yml") as f:
-          reqs = yaml.safe_load(f)
-
-      print(f"{'Collection':<40} {'Installed':<15} {'Required':<15} Status")
-      print("-" * 80)
-
-      has_outdated = False
-      for req in reqs.get("collections", []):
-          name = req["name"]
-          required = req.get("version", "any")
-          inst_ver = installed.get(name, "NOT INSTALLED")
-
-          status = "OK"
-          if inst_ver == "NOT INSTALLED":
-              status = "MISSING"
-              has_outdated = True
-          elif required.startswith(">="):
-              min_ver = required[2:]
-              # Simple string comparison — good enough for semver major.minor.patch
-              if inst_ver == min_ver:
-                  status = "AT MINIMUM — check for updates"
-          print(f"{name:<40} {inst_ver:<15} {required:<15} {status}")
-
-      print("")
-      if has_outdated:
-          print("WARNING: Some collections are missing. Run:")
-          print("  ansible-galaxy collection install -r requirements.yml")
-      else:
-          print("All required collections are installed.")
-      PYEOF
+    - python3 ci/audit-collections.py
   allow_failure: true
   rules:
     # Run on the weekly schedule (configured in GitLab UI, not YAML)
@@ -675,7 +627,7 @@ build-linode:
     PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
   before_script:
     # Install Packer
-    - apt-get update && apt-get install -y wget unzip
+    - apt-get update && apt-get install -y wget unzip git
     # The zip's sha256, from HashiCorp's signed SHA256SUMS for this version:
     # change both together (ci/README.md,
     # "Upgrading Packer and its plugins").
@@ -723,7 +675,7 @@ build-hetzner:
     PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
   before_script:
     # Install Packer
-    - apt-get update && apt-get install -y wget unzip
+    - apt-get update && apt-get install -y wget unzip git
     # The zip's sha256, from HashiCorp's signed SHA256SUMS for this version:
     # change both together (ci/README.md,
     # "Upgrading Packer and its plugins").

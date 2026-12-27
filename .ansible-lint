@@ -26,7 +26,7 @@ exclude_paths:
   - .git/
   - .claude/ # local agent scratch worktrees — never part of the playbook
   - .venv/ # control-node toolchain (ci/requirements.txt)
-  - collections/ # third-party Galaxy collections (requirements.yml)
+  - collections/ # third-party collections (requirements.yml)
   - ci/
   - packer/
   - molecule/
@@ -42,6 +42,11 @@ skip_list:
   # and a tool's own configuration keeps the tool's name (sshd_config,
   # bunkerweb_settings). docs/design/settings-plan.md, "Naming rules".
   - var-naming[no-role-prefix]
+
+# Installed only to create servers at Linode (ci/requirements-linode.yml).
+mock_modules:
+  - linode.cloud.instance
+  - linode.cloud.instance_list
 
 offline: false
 use_default_rules: true

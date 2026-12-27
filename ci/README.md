@@ -16,7 +16,7 @@ pip install -r ci/requirements.txt
 
 That installs: `ansible`, `ansible-lint`, `yamllint`, `molecule`, `molecule-plugins[docker]`, `docker`, and `PyYAML`.
 
-Also install the Ansible Galaxy collections the playbook depends on:
+Also install the Ansible collections the playbook depends on (from their own repositories, with `git`):
 
 ```bash
 ansible-galaxy collection install -r requirements.yml
@@ -569,7 +569,7 @@ You do not need to run everything manually before every commit. The same jobs ru
 | Every push to `main`/`master` | Molecule: the scenarios the push's changes need ([Which scenarios a push runs](#which-scenarios-a-push-runs)) | Yours, once you set one up, or GitHub's for a public repository ([On GitHub's runners](#on-githubs-runners-for-a-public-repository)); without either, nothing runs. Bitbucket: a pipeline you start by hand or schedule |
 | By hand, on any branch | Molecule: the scenarios you choose | Yours, or the forge's after a warning ([Running on the forge's runners](#running-on-the-forges-runners)) |
 | Every Monday 05:30 UTC, and changes to CI files, `ci/image-digests.lock` or `ci/check-image-digests.sh` | Image digest watch (fails if a pinned image tag was republished) | The forge's (GitHub; GitLab and Bitbucket in their scheduled pipeline) |
-| Every Monday 06:00 UTC, and pushes changing `requirements.yml` or `roles/bunkerweb/` | Trivy CVE scan of the deployed images, Galaxy collection version audit | The forge's |
+| Every Monday 06:00 UTC, and pushes changing `requirements.yml` or `roles/bunkerweb/` | Trivy CVE scan of the deployed images, Ansible collections compared with their pins | The forge's |
 | Pushes changing `packer/` or the four bootstrap roles, and by hand | Packer golden image builds: on a push, a platform only where its token secret is set (without it the job skips its steps) | The forge's |
 | Every two hours, pull requests on Monday mornings (UTC) | Renovate: a pull request for each new release of a pin, once it is a week old ([Renovate](#renovate)) | Codefloe's hosted bot |
 
@@ -581,7 +581,7 @@ Findings from the weekly CVE scan appear in **GitHub → Security → Code scann
 
 ### Renovate
 
-[Renovate 🡽](https://docs.renovatebot.com/) opens a pull request for each new release of something this repository pins: the actions, the Python tools, the images the roles deploy, the tools' versions ([`renovate.json5`](../renovate.json5), whose header lists what each pull request still needs from you). Each sample's repository gets the same for its images, from the settings the samples share ([`renovate-samples.json5`](renovate-samples.json5)): each sample's `renovate.json5` only extends that file.
+[Renovate 🡽](https://docs.renovatebot.com/) opens a pull request for each new release of something this repository pins: the actions, the Python tools, the Ansible collections, the images the roles deploy, the tools' versions ([`renovate.json5`](../renovate.json5), whose header lists what each pull request still needs from you). Each sample's repository gets the same for its images, from the settings the samples share ([`renovate-samples.json5`](renovate-samples.json5)): each sample's `renovate.json5` only extends that file.
 
 On Codefloe it is [Codefloe's hosted bot 🡽](https://docs.codefloe.com/usage/renovate/), the `renovate-bot` account, which runs every two hours. Nothing to run or pay for, but its [defaults 🡽](https://codefloe.com/codefloe/renovate-config) would merge minor, patch and digest updates into the default branch by themselves, without waiting for the tests, and take a release after 3 days. The `SAFETY` settings in both files override every one of these: a pull request only, a release at least 7 days old, opened on Monday mornings. The default branches are protected too, so that a missed override still cannot merge anything. To set up a repository of your own the same way:
 
