@@ -34,6 +34,8 @@
                                 'websockets': p.waf.websockets | default(false),
                                 'certificate': p.waf.certificate
                                                | default('http' if 'public' in p.waf.networks | default(['public']) else 'dns'),
+                                'lets_encrypt': (p.waf.settings | default({})).AUTO_LETS_ENCRYPT
+                                                | default(bunkerweb_global_settings.AUTO_LETS_ENCRYPT | default('no')) == 'yes',
                                 'paranoia_level': (t[0] | waf_paranoia)[0]
                                                   | default(bunkerweb_paranoia_minimum, true) | int,
                                 'paranoia_problem': (t[0] | waf_paranoia)[2],
@@ -154,13 +156,14 @@
   vars:
     _vpns: "{{ item.networks | difference(['public']) }}"
     _running: "{{ bunkerweb_vpn_networks | dict2items | selectattr('value.enabled', 'truthy') | map(attribute='key') | list }}"
-    # The site's own AUTO_LETS_ENCRYPT, else every site's: with it off (a
-    # certificate of your own, or a self-signed one), no challenge runs.
+    # lets_encrypt: the site's own AUTO_LETS_ENCRYPT, else every site's:
+    # with it off (a certificate of your own, or a self-signed one), no
+    # challenge runs.
     _dns_ready: >-
       {{ bunkerweb_dns_provider in bunkerweb_dns_providers
          and (vault_bunkerweb_dns_credentials | default({})) is mapping
          and vault_bunkerweb_dns_credentials | default({}) | length > 0 }}
-    _le: "{{ (item.given.AUTO_LETS_ENCRYPT | default(bunkerweb_global_settings.AUTO_LETS_ENCRYPT | default('no'))) == 'yes' }}"
+    _le: "{{ item.lets_encrypt }}"
   loop: "{{ bunkerweb_sites }}"
   loop_control:
     label: "{{ item.project }}"

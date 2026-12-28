@@ -152,7 +152,7 @@ services:
 {%     endfor %}
       {{ id }}_CUSTOM_CONF_SERVER_HTTP_networks: {{ (rules + ['deny all;']) | join(' ') | to_json }}
 {%   endif %}
-{%   if s.certificate == 'dns' %}
+{%   if s.certificate == 'dns' and s.lets_encrypt %}
       # Its certificate by Let's Encrypt's DNS challenge (waf.certificate:
       # dns): a TXT record written through {{ bunkerweb_dns_provider }}'s API, with the
       # token in scheduler.env. Nothing has to reach the site from the internet.
