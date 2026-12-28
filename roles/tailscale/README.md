@@ -27,6 +27,8 @@ Every enrolled device gets a stable `100.x` address that only other members of t
 
 A **coordination server** decides who is in the tailnet: it enrolls devices, hands out their keys and addresses, and distributes the access rules (ACLs). It never sees the traffic itself, but whoever controls it controls who can join, so its accounts deserve the strongest login you have. By default it is Tailscale's hosted service (proprietary, see [NON_FOSS.md](../../NON_FOSS.md)); [Headscale 🡽](https://github.com/juanfont/headscale) is a free, self-hosted replacement that the same client speaks to (`tailscale_login_server`).
 
+A site that must keep working while its internet connection is down needs its own: a device that restarts cannot connect while Tailscale's hosted service is out of reach. The [Headscale sample 🡽](https://codefloe.com/TeamHardened/headscale) runs one as a project, with its own relay, the policy kept in the deployment, an alert on every change to who may reach what, and a probe that tries from an ordinary member's device what no member may reach.
+
 ### Trusting the interface, not ports
 
 Every packet arriving on `tailscale0` has been decrypted with the key of a member the coordination server admitted. So the firewall trusts the whole interface, and services you bind to all addresses become reachable over the tailnet, and only there. Who among the members may reach what is then set by the tailnet's ACLs, not by this host.
@@ -206,7 +208,7 @@ Tailscale's packages come from its own repository, kept current by the base role
 ## Trade-offs
 
 - **The coordination server decides who joins.** Protect its admin accounts; with Tailscale's hosted service that is a third party ([NON_FOSS.md](../../NON_FOSS.md)), with Headscale it is your server.
-- **Every member reaches every service on `tailscale0`** unless the tailnet's ACLs say otherwise; write ACLs before adding devices you trust less.
+- **Every member reaches every service on `tailscale0`** unless the tailnet's ACLs say otherwise; write ACLs before adding devices you trust less. On a tailnet for people (phones and laptops reaching the pages you publish to them), keep the servers' own links on WireGuard, whose peers are the hosts you list and nobody else: a peer host is reached at its WireGuard address where both have one, before its Tailscale address (`peer_ports`).
 - **The DNS provider wins over the tailnet:** the DNS servers set in the tailnet's admin console are never used while `dns_provider` manages DNS; only the tailnet's names go to Tailscale. With `dns_provider: dhcp`, DNS follows the tailnet by default (`tailscale_accept_dns`).
 - **Tailscale SSH** trades the TOTP check for SSO convenience ([above](#tailscale-ssh)).
 - **Removing a machine from the admin console** is left to you; the role only logs it out.
