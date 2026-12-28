@@ -728,7 +728,7 @@ samples_pinned:
   honeypot: v1.0.1
   infisical: v1.0.1
   mattermost: v1.0.1
-  monitoring: v1.0.2
+  monitoring: v1.1.0
   rest-server-backup: v1.0.0
   sftp-backup: v1.0.0
   syslog-collector: v1.0.3
