@@ -139,7 +139,9 @@ services:
       # WAF asks the sign-on proxy ({{ bunkerweb_sign_in.project }}, on loopback port {{ bunkerweb_sign_in.port }}) at
       # /oauth2/auth{{ (' whether the person is in ' ~ s.sign_in_groups | join(' or ')) if s.sign_in_groups else '' }}; someone not signed in is
       # sent to sign in first. The person's identity reaches the project in
-      # four headers the WAF sets itself, replacing any the visitor sent.
+      # headers the WAF sets itself, replacing any the visitor sent: the
+      # X-Forwarded-* four, their X-Auth-Request-* names (oauth2-proxy's)
+      # and Remote-User, the names applications read it from.
 {%   endif %}
 {%   set nginx = namespace(n=0) %}
 {%   for path in (s.paths or ['/']) %}
@@ -151,16 +153,20 @@ services:
       {{ id }}_REVERSE_PROXY_WS{{ sfx }}: "yes"  # waf.websockets: the Upgrade to a WebSocket is passed on
 {%     endif %}
 {%     if s.sign_in %}
-      {{ id }}_REVERSE_PROXY_AUTH_REQUEST{{ sfx }}: "/oauth2/auth{{ ('?allowed_groups=' ~ s.sign_in_groups | join(',')) if s.sign_in_groups else '' }}"
+      {{ id }}_REVERSE_PROXY_AUTH_REQUEST{{ sfx }}: "/oauth2/auth"
       {{ id }}_REVERSE_PROXY_AUTH_REQUEST_SIGNIN_URL{{ sfx }}: "https://$$host/oauth2/start?rd=$$scheme://$$host$$request_uri"
       {{ id }}_REVERSE_PROXY_AUTH_REQUEST_SET{{ sfx }}: "$$sso_user $$upstream_http_x_auth_request_user;$$sso_email $$upstream_http_x_auth_request_email;$$sso_name $$upstream_http_x_auth_request_preferred_username;$$sso_groups $$upstream_http_x_auth_request_groups"
-      {{ id }}_REVERSE_PROXY_HEADERS{{ sfx }}: "X-Forwarded-User $$sso_user;X-Forwarded-Email $$sso_email;X-Forwarded-Preferred-Username $$sso_name;X-Forwarded-Groups $$sso_groups"
+      {{ id }}_REVERSE_PROXY_HEADERS{{ sfx }}: "X-Forwarded-User $$sso_user;X-Forwarded-Email $$sso_email;X-Forwarded-Preferred-Username $$sso_name;X-Forwarded-Groups $$sso_groups;X-Auth-Request-User $$sso_user;X-Auth-Request-Email $$sso_email;X-Auth-Request-Preferred-Username $$sso_name;X-Auth-Request-Groups $$sso_groups;Remote-User $$sso_user"
 {%     endif %}
 {%   endfor %}
 {%   if s.sign_in %}
-      # The sign-on proxy's own pages (sign-in, callback, the WAF's question).
+      # The sign-on proxy's own pages (sign-in, callback, sign-out).
       {{ id }}_REVERSE_PROXY_HOST_{{ nginx.n }}: "http://{{ bunkerweb_upstream_host }}:{{ bunkerweb_sign_in.port }}"
       {{ id }}_REVERSE_PROXY_URL_{{ nginx.n }}: "/oauth2/"
+      # The WAF's question, answered by the proxy: internal, so no visitor
+      # can ask it, and with the site's groups, which nginx's auth_request
+      # cannot carry in its own address.
+      {{ id }}_CUSTOM_CONF_SERVER_HTTP_signin: "location = /oauth2/auth { internal; proxy_pass http://{{ bunkerweb_upstream_host }}:{{ bunkerweb_sign_in.port }}/oauth2/auth{{ ('?allowed_groups=' ~ s.sign_in_groups | join(',')) if s.sign_in_groups else '' }}; proxy_pass_request_body off; proxy_set_header Content-Length ''; proxy_set_header Host $$host; proxy_set_header X-Forwarded-Proto $$scheme; proxy_set_header X-Forwarded-Host $$host; proxy_set_header X-Forwarded-Uri $$request_uri; proxy_set_header X-Real-IP $$remote_addr; }"
 {%   endif %}
 {%   if 'public' not in s.networks %}
 {# §doc bw.compose-vpn-only — A site that answers its VPNs alone #}

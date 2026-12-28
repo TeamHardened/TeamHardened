@@ -107,7 +107,7 @@
     # The settings networks, paths, websockets, certificate and sign_in
     # write (a site with a sign-in: its headers too), and secrets.
     _owned: >-
-      ^(REVERSE_PROXY_(HOST|URL|WS|AUTH_REQUEST|AUTH_REQUEST_SIGNIN_URL|AUTH_REQUEST_SET{{ '|HEADERS' if item.sign_in else '' }})(_[0-9]+)?|LETS_ENCRYPT_(CHALLENGE|DNS_PROVIDER|DNS_CREDENTIAL_.*)|CUSTOM_CONF_SERVER_HTTP_networks)$
+      ^(REVERSE_PROXY_(HOST|URL|WS|AUTH_REQUEST|AUTH_REQUEST_SIGNIN_URL|AUTH_REQUEST_SET{{ '|HEADERS' if item.sign_in else '' }})(_[0-9]+)?|LETS_ENCRYPT_(CHALLENGE|DNS_PROVIDER|DNS_CREDENTIAL_.*)|CUSTOM_CONF_SERVER_HTTP_(networks|signin))$
   loop: "{{ bunkerweb_sites }}"
   loop_control:
     label: "{{ item.project }}"

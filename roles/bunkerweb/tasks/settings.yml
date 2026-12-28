@@ -10,13 +10,14 @@
 - name: Validate the WAF settings
   ansible.builtin.include_tasks: validate.yml
 
-# Podman hosts: pasta forwards each upstream port to the host's loopback.
-# (Rootless Docker maps the host's loopback for the WAF's account instead:
-# bunkerweb_upstream_host.)
+# Podman hosts: pasta forwards each upstream port to the host's loopback,
+# the sign-on proxy's too (waf.sign_in). (Rootless Docker maps the host's
+# loopback for the WAF's account instead: bunkerweb_upstream_host.)
 - name: Set the WAF's Podman network
   ansible.builtin.set_fact:
     bunkerweb_pasta_network: >-
-      {{ 'pasta:' ~ (bunkerweb_sites | map(attribute='upstream_port') | map('string')
+      {{ 'pasta:' ~ ((bunkerweb_sites + bunkerweb_sign_in_upstreams | default([]))
+                     | map(attribute='upstream_port') | map('string')
                      | map('regex_replace', '^', '-T,') | join(',')) }}
 
 - name: Create the WAF project directory
