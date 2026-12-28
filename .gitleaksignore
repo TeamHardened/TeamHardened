@@ -46,3 +46,5 @@ fcfa1b883eb7196e37a79e9c539540d129120852:roles/monitoring_server/README.md:curl-
 ff13acfb021ef2428cdc9ed3cd57e99e66342222:roles/exit_vpn/vars/main.yml:generic-api-key:40
 # The same line in the branch's draft before it was rebased
 9966141ac76b9fe106ffe1389234a2f835f2c4de:roles/exit_vpn/vars/main.yml:generic-api-key:40
+# projects_podman verify: Sec-WebSocket-Key is the example nonce of RFC 6455 ("the sample nonce")
+00b07cfbb6cdfbb36e8c1b905a5680e9b372ba87:molecule/projects_podman/verify.yml:generic-api-key:473
