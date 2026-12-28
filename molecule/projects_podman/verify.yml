@@ -474,7 +474,8 @@
         printf 'own-loopback: %s\n' "$(c http://127.0.0.1:80/inside/)"
         printf 'ws-setting: %s\n' "$(grep -c '^ *vpn\.molecule\.test_REVERSE_PROXY_WS: "yes"' /etc/projects/bunkerweb/compose.yml)"
         printf 'allow-list: %s\n' "$(grep -o 'vpn\.molecule\.test_CUSTOM_CONF_SERVER_HTTP_networks: .*' /etc/projects/bunkerweb/compose.yml)"
-        printf 'redirect-ifaces: %s\n' "$(iptables -t nat -S ufw-projects-redirect | grep -- '--dport 443 ' | grep -o -- '-i [a-z0-9]*' | sort | tr '\n' ' ')"
+        # once per interface: 443 is redirected for TCP and UDP (HTTP/3)
+        printf 'redirect-ifaces: %s\n' "$(iptables -t nat -S ufw-projects-redirect | grep -- '--dport 443 ' | grep -o -- '-i [a-z0-9]*' | sort -u | tr '\n' ' ')"
       register: vpnsite
       until: "vpnsite.stdout is search('vpn-inside: vpnsite-inside')"
       retries: 12
@@ -491,7 +492,7 @@
           - "vpnsite.stdout is not search('vpn-upgrade: (403|400|000)')"
           - "'own-loopback: 403' in vpnsite.stdout"        # this host: not a VPN address
           - "'ws-setting: 1' in vpnsite.stdout"
-          - "vpnsite.stdout is search('allow-list: \"allow [0-9.]+/[0-9]+; deny all;\"')"
+          - "vpnsite.stdout is search('allow-list: [^ ]+: \"allow [0-9.]+/[0-9]+; deny all;\"')"
           - "'redirect-ifaces: -i eth0 -i wg0 ' in vpnsite.stdout"   # bunkerweb_interfaces + the site's VPN
         fail_msg: "{{ vpnsite.stdout }}"
 
