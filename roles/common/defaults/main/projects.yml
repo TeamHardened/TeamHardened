@@ -209,6 +209,16 @@ projects: []
 #                                      # for this site, its minimum (the labels may raise it):
 #       CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=2"'
 #                                      # See roles/bunkerweb/README.md ("Sites").
+#     networks: [public]               # Compose: who may connect. public (anyone the WAF's
+#                                      # interfaces reach), or VPNs only: tailscale, wireguard,
+#                                      # strongswan (their own addresses; others get 403)
+#     certificate: http                # Let's Encrypt's challenge: http (from the internet), or
+#                                      # dns (bunkerweb_dns_provider), the default and the only
+#                                      # one that works without public
+#     paths: []                        # Compose: only these paths of the service, such as
+#                                      # [/dashboard/] (each a prefix); [] = all of it
+#     websockets: false                # Compose: true lets WebSocket connections through
+#                                      # See roles/bunkerweb/README.md#sites-for-vpn-users-only
 #
 # §doc projects.wordpress-sample — The WordPress sample, ready to copy
 # A hardened WordPress site, the first project of the example profiles

@@ -20,11 +20,6 @@
 # reaches the host at, which must then be the public one.
 strongswan_server_name: "{{ ansible_host | default(inventory_hostname) }}"
 
-# IPv6 in the tunnel, for the devices that leave through an exit node:
-# without it, a device whose network has IPv6 would send that part of its
-# traffic outside the tunnel. A unique local prefix (fd00::/8) ending in
-# ::/64; the server takes ::1, the devices the rest.
-strongswan_subnet6: "fd7a:57a1:3c9e:102::/64"
 
 # How long certificates last, in days. The server's is renewed on any run
 # in its last 30 days, without touching the devices. A device's lasts

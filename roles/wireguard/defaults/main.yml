@@ -14,26 +14,8 @@
 # Learn: roles/wireguard/README.md#only-the-tunnel-addresses
 # =============================================================================
 
-# CIDR for the WireGuard mesh subnet. All peers (servers and admin workstations)
-# get a unique IP from this range. Choose a /24 that does not overlap with:
-#   - Your LAN (commonly 192.168.x.x, 10.0.x.x, 172.16–31.x.x)
-#   - Docker's default bridge (172.17.0.0/16)
-#   - Any cloud VPC subnet your hosts use
-# 10.100.0.0/24 avoids the most common home and cloud LAN ranges.
-# Server IPs: .1–.50 (assign in host_vars/<hostname>.yml)
-# Admin workstations: .200–.254 (assign in wireguard_admin_peers)
-wireguard_subnet: "10.100.0.0/24"
-
-# IPv6 for an exit node (wireguard_exit_node) and the admin workstations
-# that leave through it (exit_via): without IPv6 in the tunnel, a client
-# whose network has IPv6 would send that part of its traffic outside the
-# tunnel, past the exit. Each address is this prefix and the last number of
-# the peer's IPv4 address (10.100.0.200 becomes fd7a:57a1:3c9e:100::200),
-# so nothing more needs assigning. A unique local prefix (fd00::/8, RFC
-# 4193): the exit node hides the clients behind its own address, as it does
-# for IPv4. Change it only if this one is in use on a network you reach;
-# it must end in ::/64.
-wireguard_subnet6: "fd7a:57a1:3c9e:100::/64"
+# The mesh's addresses (wireguard_subnet, wireguard_subnet6) are shared
+# settings, in roles/common/defaults/main/access.yml: the WAF reads them too.
 
 # §doc wireguard.endpoint-setting — The address the other peers dial
 # A server's address OUTSIDE the tunnel, which the other servers and the

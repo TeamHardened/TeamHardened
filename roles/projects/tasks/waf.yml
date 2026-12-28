@@ -31,10 +31,19 @@
         # BunkerWeb generates its configuration on first start; its health
         # check passes only once it serves.
         rollback_wait_seconds: 180
+        # On the interfaces the bunkerweb role chose (every one, unless
+        # bunkerweb_interfaces or VPN-only sites limit them: sites.yml); the
+        # redirect to the WAF happens on those alone. internet: while a site
+        # is public, the internet reaches these ports even when they are
+        # limited to some interfaces, so the accounts may too, on the host's
+        # own addresses (firewall.yml: a site calling itself).
         public_ports:
-          - { port: 80, proto: tcp, comment: "WAF: HTTP (Let's Encrypt, redirect to HTTPS)" }
-          - { port: 443, proto: tcp, comment: "WAF: HTTPS" }
-          - { port: 443, proto: udp, comment: "WAF: HTTP/3" }
+          - { port: 80, proto: tcp, comment: "WAF: HTTP (Let's Encrypt, redirect to HTTPS)",
+              interfaces: "{{ bunkerweb_waf_interfaces }}", internet: "{{ bunkerweb_waf_public }}" }
+          - { port: 443, proto: tcp, comment: "WAF: HTTPS",
+              interfaces: "{{ bunkerweb_waf_interfaces }}", internet: "{{ bunkerweb_waf_public }}" }
+          - { port: 443, proto: udp, comment: "WAF: HTTP/3",
+              interfaces: "{{ bunkerweb_waf_interfaces }}", internet: "{{ bunkerweb_waf_public }}" }
         egress_ports: >-
           {{ [{'port': 443, 'proto': 'tcp', 'dest': 'any', 'comment': "WAF: Let's Encrypt, rule and blocklist updates"}]
              + ([{'port': bunkerweb_database_port | int, 'proto': 'tcp', 'dest': bunkerweb_database_address,

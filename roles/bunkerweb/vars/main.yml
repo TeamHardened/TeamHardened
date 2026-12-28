@@ -125,4 +125,12 @@ bunkerweb_le_email: >-
 _bunkerweb_db_generated: >-
   {{ bunkerweb_database == 'mariadb' and vault_bunkerweb_db_password | default('') | length == 0 }}
 bunkerweb_uses_lets_encrypt: "{{ bunkerweb_global_settings.AUTO_LETS_ENCRYPT | default('no') == 'yes' }}"
+
+# The DNS providers BunkerWeb 1.6 can write the challenge's record with
+# (its letsencrypt plugin), less rfc2136: that one speaks DNS on port 53 to
+# a server of your own, which the WAF's egress rules do not allow.
+bunkerweb_dns_providers: [bunny, cloudns, cloudflare, desec, digitalocean, domainoffensive,
+                          domeneshop, dnsimple, dnsmadeeasy, duckdns, dynu, gandi, gehirn, godaddy,
+                          google, hetzner, hosttech, infomaniak, ionos, linode, luadns, njalla, nsone,
+                          ovh, pdns, porkbun, route53, sakuracloud, scaleway, transip]
 bunkerweb_uses_crowdsec: "{{ bunkerweb_global_settings.USE_CROWDSEC | default('no') == 'yes' }}"

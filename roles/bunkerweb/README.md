@@ -58,9 +58,9 @@ The project's account is described in [projects](../projects/README.md). With a 
 | Known malicious IPs | the CrowdSec community feed (optional) |
 | Scanners probing by IP address | only [known host names](templates/waf-compose.yml.j2#L106 "§doc bw.compose-sites") are served |
 | A project reached around the WAF | upstreams on `127.0.0.1` only, and the firewall lets only the WAF connect ([the WAF project](../projects/tasks/waf.yml#L17 "§doc bw.project")) |
-| A project claiming another's host name | host names come from the inventory, and [each belongs to one site](tasks/sites.yml#L41 "§doc bw.site-checks") |
+| A project claiming another's host name | host names come from the inventory, and [each belongs to one site](tasks/sites.yml#L51 "§doc bw.site-checks") |
 | A compromised WAF taking over the host | no container-engine socket, every capability dropped, `no-new-privileges` ([the WAF container](templates/waf-compose.yml.j2#L44 "§doc bw.compose-waf")); an unprivileged account that reaches only its upstreams on loopback |
-| A stolen database password reaching the database | [MariaDB has no network at all](templates/waf-compose.yml.j2#L191 "§doc bw.compose-mariadb") |
+| A stolen database password reaching the database | [MariaDB has no network at all](templates/waf-compose.yml.j2#L220 "§doc bw.compose-mariadb") |
 | One container's leak exposing every secret | [one secrets file per container](tasks/settings.yml#L88 "§doc bw.secrets") |
 | A compromised WAF reading the cluster's Secrets (Kubernetes) | no Ingress controller, [the chart's ClusterRole deleted](templates/k8s-kustomization.yaml.j2#L39 "§doc bw.k8s-clusterrole"), [no API token in any pod](templates/k8s-kustomization.yaml.j2#L57 "§doc bw.k8s-tokens") |
 | A compromised WAF pod moving through the cluster (Kubernetes) | [NetworkPolicies](templates/k8s-network-policies.yaml.j2#L23 "§doc bw.k8s-netpol"): each component reaches only what it needs |
@@ -100,7 +100,7 @@ A service that answers HTTPS only (a dashboard with a certificate of its own) ta
         MAX_CLIENT_SIZE: "10g"                           # wins over the template's
 ```
 
-The same section works on Compose hosts and Kubernetes nodes. The role [checks every site](tasks/sites.yml#L41 "§doc bw.site-checks") before deploying: a host name belongs to one site only, upstream ports are unique, above 1023 and not the WAF's own, settings are real BunkerWeb setting names, and on Compose hosts the upstream is published on loopback only. Every site gets the [global WAF settings](vars/main.yml#L92 "§doc bw.global-settings") plus its own `settings`.
+The same section works on Compose hosts and Kubernetes nodes. The role [checks every site](tasks/sites.yml#L51 "§doc bw.site-checks") before deploying: a host name belongs to one site only, upstream ports are unique, above 1023 and not the WAF's own, settings are real BunkerWeb setting names, and on Compose hosts the upstream is published on loopback only. Every site gets the [global WAF settings](vars/main.yml#L92 "§doc bw.global-settings") plus its own `settings`.
 
 **The settings for every site** are one map, [`bunkerweb_settings`](../common/defaults/main/waf.yml#L24 "§doc bw.settings"), in BunkerWeb's own names and values, so any setting of [BunkerWeb's reference 🡽](https://docs.bunkerweb.io/latest/features/) can be added as its documentation writes it (`USE_ANTIBOT: "captcha"`, `ALLOWED_METHODS: "GET|POST|HEAD"`); its defaults are commented with why. A site's `settings` use the same names, without the site prefix BunkerWeb's multisite mode needs: the role adds it. The Core Rule Set's paranoia level is the rule set's own directive, as BunkerWeb documents it, `CUSTOM_CONF_MODSEC_CRS_PARANOIA: 'SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=2"'`: [the role reads the level](filter_plugins/waf_paranoia.py#L1 "§doc bw.paranoia") from it as the minimum for every site, or for one site in its `settings`, and writes it back per site with an ID of its own, so that a project can raise its site's level but never lower it. Two kinds of setting are not in either: those the playbook sets itself, which tie each site to its project and the WAF's containers to each other (`SERVER_NAME`, `REVERSE_PROXY_*`, `MULTISITE`, `API_*`, `DATABASE_URI`, …), and secrets, which come from the vault. The role [refuses them](tasks/validate.yml#L100 "§doc bw.settings-checks") in `bunkerweb_settings`, saying where each comes from.
 
@@ -120,6 +120,42 @@ The same section works on Compose hosts and Kubernetes nodes. The role [checks e
 In `settings`, each rule needs an `id` of its own (1000000 to 9799999 are free: BunkerWeb's own rules use 9800000 to 9899999, the community templates' blocks among them, and labels get theirs from projectctl), and the whole value fits on one line. Longer rules belong in a template's files. The Core Rule Set's exclusion profiles for applications (WordPress, Nextcloud, Drupal and others) are plugins in its version 4, which BunkerWeb downloads (`MODSECURITY_CRS_PLUGINS`, a superuser's setting); they are listed in [its documentation 🡽](https://coreruleset.org/docs/).
 
 **Why no autodiscovery:** BunkerWeb can also find sites by watching container labels, but that needs the Docker API (root-equivalent) or a socket proxy, cannot see a rootless host's per-project APIs at all, and would let any project's repository claim any host name. Here only the inventory can, and only superusers edit it.
+
+### Sites for VPN users only
+
+Some pages are for your own people, not the internet: a dashboard, a form for staff, an internal wiki. People without an SSH account cannot use an SSH tunnel to reach them, but they can join your VPN (Tailscale, WireGuard or strongSwan). `networks` on a site lets it answer only the VPNs it names, on Compose hosts:
+
+```yaml
+    waf:
+      server_names: [dashboard.example.org]
+      upstream_port: 20010
+      networks: [tailscale]           # or wireguard, strongswan; public (the default) is everyone
+      paths: [/dashboard/]            # optional: only this part of the application
+      websockets: true                # optional: the dashboard's live updates
+```
+
+Such a site has three things around it:
+
+- **Who may connect:** [only the VPNs' own addresses](templates/waf-compose.yml.j2#L145 "§doc bw.compose-vpn-only"). Everyone else gets `403 Forbidden` before the request reaches the project. These addresses can't be forged from outside: each VPN checks every peer's key, and the kernel drops a packet with a VPN source address that arrives on another interface (strict reverse-path filtering, [base role](../base/README.md)). [Which addresses each VPN has](defaults/main.yml#L38 "§doc bw.vpn-networks"): Tailscale's are the ranges every tailnet uses, so any device in your tailnet may connect. Who is in the tailnet, and what its access policy lets them reach, is the real limit.
+- **Where the WAF listens:** when every site on the host is for VPN users only, ports 80 and 443 are [opened on the VPNs' interfaces alone](tasks/sites.yml#L194 "§doc bw.waf-interfaces"), so the host shows no web port to the internet at all. `bunkerweb_interfaces` [sets the interfaces](../common/defaults/main/waf.yml#L150 "§doc bw.interfaces") for every site. On a host with a second network (an office LAN, a plant network) that must not see the websites, list the public interface alone, and the VPNs that sites name are added to it ([docs/multiple-networks.md](../../docs/multiple-networks.md)).
+- **Only part of an application:** `paths` hands the WAF only those paths of the project (each a prefix: `/dashboard/` covers everything below it), and every other path answers 404. This suits a page that shares its port with an admin editor, such as Node-RED's dashboard and its flow editor. `websockets: true` lets a page's WebSocket connections through, which live dashboards use.
+
+The [site checks](tasks/sites.yml#L127 "§doc bw.vpn-site-checks") refuse a VPN this host does not run, and a VPN-only site whose certificate would need the internet.
+
+#### A certificate without a public web port
+
+Let's Encrypt usually checks that you control a name by fetching a file from the site over the internet (the HTTP challenge). A site for VPN users only refuses that request, so it proves the name with a DNS record instead (the DNS challenge, `certificate: dns`, the default for such a site). BunkerWeb writes a TXT record through the API of the company that hosts the name's DNS zone, Let's Encrypt reads it, and BunkerWeb removes it. The name does not even need a public address: point it at the host's VPN address (in the tailnet's DNS, or a public record holding the VPN address, which reveals nothing that can be reached).
+
+It needs [the provider's name](../common/defaults/main/waf.yml#L160 "§doc bw.dns-challenge") (`bunkerweb_dns_provider`, one of those BunkerWeb supports: bunny, cloudns, cloudflare, desec, digitalocean, domainoffensive, domeneshop, dnsimple, dnsmadeeasy, duckdns, dynu, gandi, gehirn, godaddy, google, hetzner, hosttech, infomaniak, ionos, linode, luadns, njalla, nsone, ovh, pdns, porkbun, route53, sakuracloud, scaleway and transip) and an API token in `secrets.yml`. Each credential is named as [the provider's certbot plugin 🡽](https://eff-certbot.readthedocs.io/en/stable/using.html#dns-plugins) names it:
+
+```yaml
+vault_bunkerweb_dns_credentials:
+  dns_cloudflare_api_token: "…"     # Cloudflare: Zone → DNS → Edit, for this zone only
+```
+
+Create the token with the least it needs: editing DNS records of that one zone. Whoever holds it can obtain a certificate for any name in the zone, and with a broader token can change where your names point. Only the WAF's scheduler container receives it ([one secrets file per container](tasks/settings.yml#L88 "§doc bw.secrets")).
+
+**During an internet outage** the site keeps working for the people who reach it over the VPN, with the certificate it has. A Let's Encrypt certificate lasts 90 days and is renewed 30 days before it expires, so an outage of up to about 30 days passes without warnings in browsers. Let's Encrypt is shortening its certificates (to 45 days by 2028), which shortens that margin with them. A site that must keep working through a longer outage needs a certificate from your own certificate authority, which every visitor's device must then trust (BunkerWeb's `USE_CUSTOM_SSL` in `settings`, with `AUTO_LETS_ENCRYPT: "no"`).
 
 ### Data the WAF sends out
 
@@ -141,7 +177,7 @@ BunkerWeb can send two kinds of data to its makers (`api.bunkerweb.io`), each wi
 
 ### The database
 
-BunkerWeb keeps its settings and the admin UI's accounts in a database. The default, `mariadb`, is a MariaDB container next to the WAF [with no network at all](templates/waf-compose.yml.j2#L191 "§doc bw.compose-mariadb"): it talks to the scheduler and the UI through a Unix socket that only they mount, so nothing can connect to it and it cannot connect anywhere. `sqlite` keeps a file instead (no admin UI); `external` uses an existing server over verified TLS. With `mariadb` the WAF needs no vault value: unless `vault_bunkerweb_db_password` sets one, [the password is generated on the host](tasks/db_password.yml#L2 "§doc bw.db-password") once and kept root-only, and Let's Encrypt's contact address is the first active superuser's email unless `vault_bunkerweb_le_email` sets another. The three choices and their settings are explained [in the deployment's settings.yml](../common/defaults/main/waf.yml#L150 "§doc bw.database-settings"); the role [checks them](tasks/validate.yml#L7 "§doc bw.validate") before deploying anything.
+BunkerWeb keeps its settings and the admin UI's accounts in a database. The default, `mariadb`, is a MariaDB container next to the WAF [with no network at all](templates/waf-compose.yml.j2#L220 "§doc bw.compose-mariadb"): it talks to the scheduler and the UI through a Unix socket that only they mount, so nothing can connect to it and it cannot connect anywhere. `sqlite` keeps a file instead (no admin UI); `external` uses an existing server over verified TLS. With `mariadb` the WAF needs no vault value: unless `vault_bunkerweb_db_password` sets one, [the password is generated on the host](tasks/db_password.yml#L2 "§doc bw.db-password") once and kept root-only, and Let's Encrypt's contact address is the first active superuser's email unless `vault_bunkerweb_le_email` sets another. The three choices and their settings are explained [in the deployment's settings.yml](../common/defaults/main/waf.yml#L174 "§doc bw.database-settings"); the role [checks them](tasks/validate.yml#L7 "§doc bw.validate") before deploying anything.
 
 
 ### The admin UI
@@ -176,7 +212,7 @@ The projects role [runs the WAF as an internal project](../projects/tasks/waf.ym
 <details id="kubernetes">
 <summary><strong>Kubernetes</strong> — from the Helm chart, without its Ingress controller</summary>
 
-The role installs BunkerWeb from its official [Helm chart 🡽](https://github.com/bunkerity/bunkerweb-helm) into an existing cluster, from [the first host of the `[kube_control_plane]` group](tasks/k8s_install.yml#L131 "§doc bw.k8s-kubeconfig"). The playbook does not create the cluster.
+The role installs BunkerWeb from its official [Helm chart 🡽](https://github.com/bunkerity/bunkerweb-helm) into an existing cluster, from [the first host of the `[kube_control_plane]` group](tasks/k8s_install.yml#L137 "§doc bw.k8s-kubeconfig"). The playbook does not create the cluster.
 
 **No Ingress controller.** The chart's controller reads Secrets in every namespace and cannot run with less, so a compromised controller could read every Secret in the cluster. Sites therefore come from the `projects` entries with a [`kubernetes:` section](../common/defaults/main/projects.yml#L8 "§doc projects.projects-setting"), the same `waf:` a Compose host serves, each naming the Service it protects ([the sites](tasks/k8s_install.yml#L9 "§doc bw.k8s-sites")).
 
@@ -199,7 +235,7 @@ spec:
           podSelector: {matchLabels: {bunkerweb.io/component: bunkerweb}
 ```
 
-Re-runs change nothing: [Helm runs only when something changed](tasks/k8s_install.yml#L367 "§doc bw.k8s-upgrade"), and the [cluster secrets are generated once](tasks/k8s_install.yml#L250 "§doc bw.k8s-secrets"). The namespace carries [Pod Security labels](templates/k8s-namespace.yaml.j2#L15 "§doc bw.k8s-podsecurity") that allow the hostPorts and report anything else.
+Re-runs change nothing: [Helm runs only when something changed](tasks/k8s_install.yml#L373 "§doc bw.k8s-upgrade"), and the [cluster secrets are generated once](tasks/k8s_install.yml#L256 "§doc bw.k8s-secrets"). The namespace carries [Pod Security labels](templates/k8s-namespace.yaml.j2#L15 "§doc bw.k8s-podsecurity") that allow the hostPorts and report anything else.
 
 </details>
 
@@ -362,11 +398,11 @@ The WAF's data volumes hold certificates and (with SQLite) its settings: `bunker
 
 Every setting and implementation detail is explained where it is set.
 
-- **Settings you change:** [turning the WAF on, and Kubernetes sites](../common/defaults/main/waf.yml#L6 "§doc bw.feature"); [WAF tuning](../common/defaults/main/waf.yml#L24 "§doc bw.settings"), [data sent out](../common/defaults/main/waf.yml#L103 "§doc bw.data-out"), [the database](../common/defaults/main/waf.yml#L150 "§doc bw.database-settings"), [the admin UI](defaults/main.yml#L10 "§doc bw.ui-settings") and [Kubernetes options](defaults/main.yml#L38 "§doc bw.k8s-settings"); [the secrets](../../vault/secrets.yml.example#L229 "§doc bw.vault") (`secrets.yml`); sites in each project's `waf:` section (above).
+- **Settings you change:** [turning the WAF on, and Kubernetes sites](../common/defaults/main/waf.yml#L6 "§doc bw.feature"); [WAF tuning](../common/defaults/main/waf.yml#L24 "§doc bw.settings"), [the WAF's interfaces](../common/defaults/main/waf.yml#L150 "§doc bw.interfaces"), [the DNS challenge](../common/defaults/main/waf.yml#L160 "§doc bw.dns-challenge"), [the VPNs' addresses](defaults/main.yml#L38 "§doc bw.vpn-networks"), [data sent out](../common/defaults/main/waf.yml#L103 "§doc bw.data-out"), [the database](../common/defaults/main/waf.yml#L174 "§doc bw.database-settings"), [the admin UI](defaults/main.yml#L10 "§doc bw.ui-settings") and [Kubernetes options](defaults/main.yml#L64 "§doc bw.k8s-settings"); [the secrets](../../vault/secrets.yml.example#L229 "§doc bw.vault") (`secrets.yml`); sites in each project's `waf:` section (above).
 - **What becomes a BunkerWeb setting:** [the global settings, from `bunkerweb_settings`](vars/main.yml#L92 "§doc bw.global-settings"), [checked](tasks/validate.yml#L100 "§doc bw.settings-checks") for what the playbook sets itself.
-- **The Compose project** (Compose hosts), `templates/waf-compose.yml.j2`: [the WAF](templates/waf-compose.yml.j2#L44 "§doc bw.compose-waf") · [the scheduler](templates/waf-compose.yml.j2#L84 "§doc bw.compose-scheduler") · [sites](templates/waf-compose.yml.j2#L106 "§doc bw.compose-sites") · [global settings](templates/waf-compose.yml.j2#L144 "§doc bw.compose-settings") · [Cloudflare real addresses](templates/waf-compose.yml.j2#L152 "§doc bw.compose-cloudflare") · [MariaDB](templates/waf-compose.yml.j2#L191 "§doc bw.compose-mariadb") · [the UI](templates/waf-compose.yml.j2#L218 "§doc bw.compose-ui")
-- **The tasks:** [site checks](tasks/sites.yml#L41 "§doc bw.site-checks") · [database, UI and secret checks](tasks/validate.yml#L7 "§doc bw.validate") · [secrets per container](tasks/settings.yml#L88 "§doc bw.secrets") · [Compose hosts: the WAF project](../projects/tasks/waf.yml#L17 "§doc bw.project")
-- **Kubernetes:** [chart values](templates/k8s-values.yaml.j2#L27 "§doc bw.k8s-values") · [hostPorts](templates/k8s-kustomization.yaml.j2#L11 "§doc bw.k8s-hostports") · [ClusterRole](templates/k8s-kustomization.yaml.j2#L39 "§doc bw.k8s-clusterrole") · [API tokens](templates/k8s-kustomization.yaml.j2#L57 "§doc bw.k8s-tokens") · [unprivileged Redis and MariaDB](templates/k8s-kustomization.yaml.j2#L71 "§doc bw.k8s-unprivileged") · [NetworkPolicies](templates/k8s-network-policies.yaml.j2#L23 "§doc bw.k8s-netpol") · [Pod Security](templates/k8s-namespace.yaml.j2#L15 "§doc bw.k8s-podsecurity") · [which cluster](tasks/k8s_install.yml#L131 "§doc bw.k8s-kubeconfig") · [secrets](tasks/k8s_install.yml#L250 "§doc bw.k8s-secrets") · [install and upgrade](tasks/k8s_install.yml#L367 "§doc bw.k8s-upgrade")
+- **The Compose project** (Compose hosts), `templates/waf-compose.yml.j2`: [the WAF](templates/waf-compose.yml.j2#L44 "§doc bw.compose-waf") · [the scheduler](templates/waf-compose.yml.j2#L84 "§doc bw.compose-scheduler") · [sites](templates/waf-compose.yml.j2#L106 "§doc bw.compose-sites") · [global settings](templates/waf-compose.yml.j2#L173 "§doc bw.compose-settings") · [Cloudflare real addresses](templates/waf-compose.yml.j2#L181 "§doc bw.compose-cloudflare") · [MariaDB](templates/waf-compose.yml.j2#L220 "§doc bw.compose-mariadb") · [the UI](templates/waf-compose.yml.j2#L247 "§doc bw.compose-ui")
+- **The tasks:** [site checks](tasks/sites.yml#L51 "§doc bw.site-checks") · [VPN-only site checks](tasks/sites.yml#L127 "§doc bw.vpn-site-checks") · [the WAF's interfaces](tasks/sites.yml#L194 "§doc bw.waf-interfaces") · [database, UI and secret checks](tasks/validate.yml#L7 "§doc bw.validate") · [secrets per container](tasks/settings.yml#L88 "§doc bw.secrets") · [Compose hosts: the WAF project](../projects/tasks/waf.yml#L17 "§doc bw.project")
+- **Kubernetes:** [chart values](templates/k8s-values.yaml.j2#L27 "§doc bw.k8s-values") · [hostPorts](templates/k8s-kustomization.yaml.j2#L11 "§doc bw.k8s-hostports") · [ClusterRole](templates/k8s-kustomization.yaml.j2#L39 "§doc bw.k8s-clusterrole") · [API tokens](templates/k8s-kustomization.yaml.j2#L57 "§doc bw.k8s-tokens") · [unprivileged Redis and MariaDB](templates/k8s-kustomization.yaml.j2#L71 "§doc bw.k8s-unprivileged") · [NetworkPolicies](templates/k8s-network-policies.yaml.j2#L23 "§doc bw.k8s-netpol") · [Pod Security](templates/k8s-namespace.yaml.j2#L15 "§doc bw.k8s-podsecurity") · [which cluster](tasks/k8s_install.yml#L137 "§doc bw.k8s-kubeconfig") · [secrets](tasks/k8s_install.yml#L256 "§doc bw.k8s-secrets") · [install and upgrade](tasks/k8s_install.yml#L373 "§doc bw.k8s-upgrade")
 - **Versions:** [images, pinned by digest](vars/main.yml#L24 "§doc bw.images") · [the Helm chart, pinned by SHA-256](vars/main.yml#L73 "§doc bw.chart")
 
 
@@ -377,6 +413,8 @@ Every setting and implementation detail is explained where it is set.
 - **Kubernetes hostPorts bypass UFW.** A node running a BunkerWeb pod has 80/443 open whatever UFW says; choose those nodes with `bunkerweb_k8s_node_selector`.
 - **The bot challenge breaks non-browser clients.** APIs, webhooks and monitoring probes cannot run JavaScript: turn `USE_ANTIBOT` off for those sites in `waf.settings`.
 - **Country blocking is coarse.** CDN edges and corporate VPNs can appear to come from a blocked country.
+- **A site for VPN users only trusts the whole VPN.** Any device in the tailnet (or any WireGuard or strongSwan peer) may load it; who joins the VPN, and its access policy, decide who that is. Give the site a login of its own as well.
+- **The DNS challenge's token can issue certificates** for any name in its zone. Limit it to that zone's records, and keep it in the vault.
 - **A false positive is a rule exclusion, not an off switch.** Turning off the Core Rule Set removes protection from every site; exclude the one rule that misfires instead.
 
 ## Going further

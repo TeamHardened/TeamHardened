@@ -134,11 +134,13 @@
     # them on the host's own addresses too, which anyone on the internet
     # can, so a site that calls its own public address (WordPress's cron and
     # its loopback requests) keeps working. Not a port limited to some
-    # interfaces (a VPN or a LAN), which the internet cannot reach.
+    # interfaces (a VPN or a LAN), which the internet cannot reach, unless
+    # it says the internet reaches it there (internet: the WAF's, while a
+    # site is public and bunkerweb_interfaces names the public interface).
     _public: >-
       {%- set out = [] -%}
       {%- for pp in projects_running | map(attribute='public_ports') | flatten
-            if pp.interfaces | default([]) | length == 0 -%}
+            if pp.interfaces | default([]) | length == 0 or pp.internet | default(false) | bool -%}
         {#- A range stays "low:high", which the rule's conntrack match takes as is. -#}
         {%- set _ = out.append({'port': pp.port | string, 'proto': pp.proto | default('tcp') | lower}) -%}
       {%- endfor -%}

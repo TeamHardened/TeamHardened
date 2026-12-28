@@ -29,6 +29,8 @@
                                 'paranoia_problem': (t[0] | waf_paranoia)[2],
                                 'template_problem': t[1],
                                 'given': p.waf.settings | default({}),
+                                'compose_only': ['networks', 'paths', 'websockets', 'certificate']
+                                                | select('in', p.waf) | list,
                                 'settings': t[0]
                                             | dict2items | rejectattr('key', 'in', (t[0] | waf_paranoia)[1])
                                             | items2dict}) -%}
@@ -59,8 +61,12 @@
       - item.given.values() | map('string') | select('search', '[\n\r]') | list | length == 0
       - item.paranoia_problem == ''
       - item.template_problem == ''
+      - item.compose_only | length == 0
     fail_msg: >-
-      projects '{{ item.project }}' (waf: and kubernetes:):
+      {% if item.compose_only %}projects '{{ item.project }}' waf:
+      {{ item.compose_only | join(', ') }} work on Compose hosts only (the
+      cluster's WAF reaches its sites through their Services, and its ports
+      are each node's). {% endif %}projects '{{ item.project }}' (waf: and kubernetes:):
       server_names must be a non-empty list of lowercase host names; service
       and namespace Kubernetes names (lowercase letters, digits, -), the
       namespace not the WAF's own ({{ bunkerweb_k8s_namespace }}); port the

@@ -6,6 +6,8 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-12-27
 
+- **New: a website for your VPN's users only.** `networks: [tailscale]` (or `wireguard`, `strongswan`) on a project's `waf:` section serves the site to those VPNs' addresses alone, and everyone else gets 403; when no site on the host is public, the WAF's ports 80 and 443 open on the VPNs' interfaces only. People without an SSH account can then use a dashboard or an internal page from their phone or laptop, over the VPN. Its certificate comes by Let's Encrypt's DNS challenge (`bunkerweb_dns_provider` and `vault_bunkerweb_dns_credentials`), since nothing from the internet can reach it. `paths` hands the WAF only some paths of an application (a dashboard, not the editor beside it), and `websockets: true` lets a page's live updates through. See [Sites for VPN users only](roles/bunkerweb/README.md#sites-for-vpn-users-only).
+- **New: `bunkerweb_interfaces` limits the WAF's ports to some interfaces,** on a host with a second network (an office LAN, a plant network) that must not see the websites ([docs/multiple-networks.md](docs/multiple-networks.md)).
 - **Changed: the Ansible collections come from their own GitHub repositories, not from Ansible Galaxy,** which was down for most of a day, so nothing could be installed or tested. The command is the same (`ansible-galaxy collection install -r requirements.yml`, which now needs `git`), and so are the versions, each pinned to a commit; an installed copy needs nothing. Only creating servers at Linode (`launch.yml`) still needs Galaxy, for Linode's collection: `ansible-galaxy collection install -r ci/requirements-linode.yml`.
 
 ## 2026-12-26

@@ -109,12 +109,14 @@
     # plain:   web    — a second site behind the WAF, whose Compose file
     #                   never mentions BunkerWeb: it gets the inventory's
     #                   settings and the host's defaults, nothing else
+    # vpnsite: web    — a site for VPN users only (waf.networks), of which
+    #                   only /inside/ is handed to the WAF (waf.paths)
     - name: Create the test project directories
       ansible.builtin.file:
         path: "{{ item }}"
         state: directory
         mode: "0755"
-      loop: [/srv/webtest/www, /srv/webtest/app, /srv/second, /srv/plain/www, /srv/extdb/tls, /srv/linked/www]
+      loop: [/srv/webtest/www, /srv/webtest/app, /srv/second, /srv/plain/www, /srv/extdb/tls, /srv/linked/www, /srv/vpnsite/www/inside]
 
     - name: Write the test projects
       ansible.builtin.copy:
@@ -248,6 +250,22 @@
                 cap_drop: [ALL]
         - dest: /srv/plain/www/index.html
           content: "plain-ok\n"
+        - dest: /srv/vpnsite/docker-compose.yml
+          content: |
+            services:
+              web:
+                image: docker.io/library/busybox:1.37
+                command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+                ports:
+                  - "127.0.0.1:20006:8080"
+                volumes:
+                  - ./www:/www:ro
+                read_only: true
+                cap_drop: [ALL]
+        - dest: /srv/vpnsite/www/index.html
+          content: "vpnsite-outside\n"
+        - dest: /srv/vpnsite/www/inside/index.html
+          content: "vpnsite-inside\n"
       loop_control:
         label: "{{ item.dest }}"
 
@@ -317,4 +335,4 @@
         echo created
       register: _git_init
       changed_when: "'created' in _git_init.stdout"
-      loop: "{{ ['/srv/webtest', '/srv/second', '/srv/plain', '/srv/linked'] + (['/srv/extdb'] if inventory_hostname == 'podman-rockylinux10' else []) }}"
+      loop: "{{ ['/srv/webtest', '/srv/second', '/srv/plain', '/srv/linked', '/srv/vpnsite'] + (['/srv/extdb'] if inventory_hostname == 'podman-rockylinux10' else []) }}"

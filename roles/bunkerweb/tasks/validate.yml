@@ -116,8 +116,9 @@
       0-9, _) with one-line values.
       {% if _reserved %}The playbook sets {{ _reserved | join(', ') }} itself:
       a site's names and upstream come from its projects[].waf section, the
-      Let's Encrypt address and the CrowdSec key from secrets.yml
-      (vault_bunkerweb_le_email, vault_bunkerweb_crowdsec_api_key). Remove
+      Let's Encrypt address, the CrowdSec key and the DNS provider's token
+      from secrets.yml (vault_bunkerweb_le_email,
+      vault_bunkerweb_crowdsec_api_key, vault_bunkerweb_dns_credentials). Remove
       them.{% endif %} {{ bunkerweb_paranoia[2] }}
     quiet: true
   vars:
@@ -125,7 +126,7 @@
       {{ bunkerweb_global_settings.keys()
          | select('match', '^(MULTISITE|SERVER_NAME|DISABLE_DEFAULT_SERVER|BUNKERWEB_INSTANCES|API_.*'
                            '|DATABASE_.*|USE_REVERSE_PROXY|REVERSE_PROXY_.*|USE_REAL_IP|REAL_IP_.*'
-                           '|EMAIL_LETS_ENCRYPT|CROWDSEC_API_KEY'
+                           '|EMAIL_LETS_ENCRYPT|CROWDSEC_API_KEY|LETS_ENCRYPT_DNS_CREDENTIAL_.*'
                            '|UI_HOST|ADMIN_USERNAME|ADMIN_PASSWORD|FLASK_SECRET|TOTP_.*|REDIS_.*)$')
          | list }}
 

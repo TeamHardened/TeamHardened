@@ -17,7 +17,7 @@ On a host with several interfaces, every network is treated alike unless you say
 |---|---|---|
 | SSH | open on every interface | `firewall_ssh_interfaces` limits it ([below](#ssh-on-the-management-network-only)) |
 | A project's `public_ports` | open on every interface | `interfaces:` on the entry opens it there alone ([below](#a-compose-project-on-more-than-one-network)) |
-| The WAF (ports 80 and 443) | open on every interface | not configurable |
+| The WAF (ports 80 and 443) | open on every interface | `bunkerweb_interfaces` limits it; sites for VPN users only open it on their VPNs ([bunkerweb role](../roles/bunkerweb/README.md#sites-for-vpn-users-only)) |
 | Reverse-path filtering | strict on every interface | `sysctl_rp_filter_loose_interfaces` loosens it where routes are asymmetric ([below](#asymmetric-routes-and-reverse-path-filtering)) |
 | knockd, Suricata | the interface of the default route | `port_knocking_interface`, `suricata_interface` |
 | Forwarding between networks | off | not supported ([below](#routing-between-networks)) |

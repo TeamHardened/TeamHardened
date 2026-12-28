@@ -9,6 +9,11 @@
 #     upstream_tls: false      # true: the upstream answers HTTPS only (its own certificate)
 #     template: <dir>          # a BunkerWeb template the superuser chose (optional)
 #     settings: {}             # extra BunkerWeb settings for this site only
+#     networks: [public]       # or VPNs only: tailscale, wireguard, strongswan
+#     paths: []                # only these paths of the upstream ([] = all of it)
+#     websockets: false        # true: let WebSocket connections through
+#     certificate: http        # Let's Encrypt's challenge: http, or dns
+#                              # (bunkerweb_dns_provider); dns for a VPN-only site
 # A site's settings are its template's (filter_plugins/waf_template.py)
 # under its own settings; projectctl adds what the project's template.json
 # and labels set, where these leave room.
@@ -24,6 +29,11 @@
                                 'server_names': p.waf.server_names | default([]),
                                 'upstream_port': p.waf.upstream_port | default(0) | int,
                                 'upstream_tls': p.waf.upstream_tls | default(false),
+                                'networks': p.waf.networks | default(['public']),
+                                'paths': p.waf.paths | default([]),
+                                'websockets': p.waf.websockets | default(false),
+                                'certificate': p.waf.certificate
+                                               | default('http' if 'public' in p.waf.networks | default(['public']) else 'dns'),
                                 'paranoia_level': (t[0] | waf_paranoia)[0]
                                                   | default(bunkerweb_paranoia_minimum, true) | int,
                                 'paranoia_problem': (t[0] | waf_paranoia)[2],
@@ -51,6 +61,15 @@
       - item.given.keys() | reject('match', '^[A-Z][A-Z0-9_]*$') | list | length == 0
       - item.given.values() | map('string') | select('search', '[\n\r]') | list | length == 0
       - item.upstream_tls is boolean
+      - item.websockets is boolean
+      - item.networks is sequence and item.networks is not string and item.networks | length > 0
+      - item.networks | difference(['public'] + bunkerweb_vpn_networks.keys() | list) | length == 0
+      - item.paths is sequence and item.paths is not string
+      - item.paths | map('string') | reject('match', '^/[A-Za-z0-9._~/-]*$') | list | length == 0
+      - item.paths | unique | length == item.paths | length
+      - item.certificate in ['http', 'dns']
+      # What networks, paths, websockets and certificate set, and secrets
+      - item.given.keys() | select('match', _owned) | list | length == 0
       - item.paranoia_problem == ''
       - item.template_problem == ''
     fail_msg: >-
@@ -58,11 +77,20 @@
       list of lowercase host names; upstream_port a port from 1024 to 65535,
       unique across projects and not {{ bunkerweb_http_port }} or
       {{ bunkerweb_https_port }}; upstream_tls true or false; settings keys
-      BunkerWeb setting names (A-Z, 0-9, _) with single-line values.
+      BunkerWeb setting names (A-Z, 0-9, _) with single-line values;
+      networks a list of public, tailscale, wireguard and strongswan;
+      paths a list of distinct paths, each starting with / (letters, digits
+      and . _ ~ / -); websockets true or false; certificate http or dns.
+      {% if item.given.keys() | select('match', _owned) | list %}settings may not set
+      {{ item.given.keys() | select('match', _owned) | join(', ') }}: networks, paths,
+      websockets and certificate set them, and DNS credentials come from
+      the vault (vault_bunkerweb_dns_credentials).{% endif %}
       {{ item.paranoia_problem }}
       {{ item.template_problem }}
       Got: {{ item | combine({'settings': item.settings.keys() | list}) | to_json }}
     quiet: true
+  vars:
+    _owned: '^(REVERSE_PROXY_(HOST|URL|WS)(_[0-9]+)?|LETS_ENCRYPT_(CHALLENGE|DNS_PROVIDER|DNS_CREDENTIAL_.*)|CUSTOM_CONF_SERVER_HTTP_networks)$'
   loop: "{{ bunkerweb_sites }}"
   loop_control:
     label: "{{ item.project }}"
@@ -77,3 +105,104 @@
     quiet: true
   vars:
     _names: "{{ bunkerweb_sites | map(attribute='server_names') | flatten }}"
+
+# The addresses go into each VPN-only site's nginx configuration, the
+# interface into the firewall's rules: both are checked as such.
+- name: Validate bunkerweb_vpn_networks
+  ansible.builtin.assert:
+    that:
+      - item.value.interface | default('') is match('^[A-Za-z0-9_.-]{1,15}$')
+      - item.value.sources is sequence and item.value.sources is not string
+      - item.value.sources | select | reject('match', '^[0-9A-Fa-f:.]+/[0-9]{1,3}$') | list | length == 0
+    fail_msg: >-
+      bunkerweb_vpn_networks.{{ item.key }} needs interface (an interface
+      name) and sources (a list of networks, such as 100.64.0.0/10). Got:
+      {{ item.value | to_json }}
+    quiet: true
+  loop: "{{ bunkerweb_vpn_networks | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: bunkerweb_sites | map(attribute='networks') | flatten | select('equalto', item.key) | list | length > 0
+
+# §doc bw.vpn-site-checks — What a site for VPN users only needs
+# A site whose networks leave out public answers only those VPNs'
+# addresses. Each VPN named must run on this host, or nothing could reach
+# the site. Its certificate cannot come by Let's Encrypt's HTTP challenge,
+# which connects from the internet: certificate dns needs the provider
+# that hosts the zone (bunkerweb_dns_provider) and its token in the vault.
+- name: Require what each site's networks and certificate need
+  ansible.builtin.assert:
+    that:
+      - _vpns | reject('in', _running) | list | length == 0
+      - item.certificate == 'http' or not _le or _dns_ready
+      - "'public' in item.networks or item.certificate == 'dns' or not _le"
+    fail_msg: >-
+      projects '{{ item.project }}' waf:
+      {% if _vpns | reject('in', _running) | list %}networks names
+      {{ _vpns | reject('in', _running) | join(', ') }}, which this host does not
+      run (tailscale_enabled, wireguard_enabled, strongswan_enabled).{% endif %}
+      {% if 'public' not in item.networks and item.certificate == 'http' and _le %}a
+      site for VPN users only cannot get its certificate by Let's Encrypt's
+      HTTP challenge, which connects from the internet: use certificate:
+      dns.{% endif %}
+      {% if item.certificate == 'dns' and _le and not _dns_ready %}certificate: dns needs
+      bunkerweb_dns_provider (one of {{ bunkerweb_dns_providers | join(', ') }};
+      now '{{ bunkerweb_dns_provider }}') and vault_bunkerweb_dns_credentials
+      in secrets.yml, a mapping of the provider's credential names to their
+      values (roles/bunkerweb/README.md#a-certificate-without-a-public-web-port).{% endif %}
+    quiet: true
+  vars:
+    _vpns: "{{ item.networks | difference(['public']) }}"
+    _running: "{{ bunkerweb_vpn_networks | dict2items | selectattr('value.enabled', 'truthy') | map(attribute='key') | list }}"
+    # The site's own AUTO_LETS_ENCRYPT, else every site's: with it off (a
+    # certificate of your own, or a self-signed one), no challenge runs.
+    _dns_ready: >-
+      {{ bunkerweb_dns_provider in bunkerweb_dns_providers
+         and (vault_bunkerweb_dns_credentials | default({})) is mapping
+         and vault_bunkerweb_dns_credentials | default({}) | length > 0 }}
+    _le: "{{ (item.given.AUTO_LETS_ENCRYPT | default(bunkerweb_global_settings.AUTO_LETS_ENCRYPT | default('no'))) == 'yes' }}"
+  loop: "{{ bunkerweb_sites }}"
+  loop_control:
+    label: "{{ item.project }}"
+
+- name: Require the credentials to fit the WAF's settings
+  ansible.builtin.assert:
+    that:
+      - vault_bunkerweb_dns_credentials.keys() | map('string') | reject('match', '^[a-z][a-z0-9_]*$') | list | length == 0
+      - vault_bunkerweb_dns_credentials.values() | map('string') | select('search', "[\n\r']") | list | length == 0
+    fail_msg: >-
+      vault_bunkerweb_dns_credentials: each key is a credential name of the
+      DNS provider's certbot plugin (lowercase letters, digits, _; such as
+      dns_cloudflare_api_token), each value one line without a single quote.
+    quiet: true
+  when: (vault_bunkerweb_dns_credentials | default({})) is mapping and vault_bunkerweb_dns_credentials | default({}) | length > 0
+  no_log: true
+
+# The names the WAF's ports are opened on must exist, or the rule opens a
+# port on nothing and the sites are unreachable without any error.
+- name: Require each of bunkerweb_interfaces to exist on this host
+  ansible.builtin.assert:
+    that:
+      - bunkerweb_interfaces is sequence and bunkerweb_interfaces is not string
+      - bunkerweb_interfaces | reject('in', ansible_facts.interfaces | default([])) | list | length == 0
+    fail_msg: >-
+      bunkerweb_interfaces lists {{ bunkerweb_interfaces | reject('in', ansible_facts.interfaces | default([])) | list }},
+      which this host does not have. Its interfaces: {{ ansible_facts.interfaces | default([]) | sort | join(', ') }}
+      (ip -br link).
+    quiet: true
+
+# §doc bw.waf-interfaces — The interfaces the WAF's ports open on
+- name: Choose the interfaces the WAF's ports are open on
+  ansible.builtin.set_fact:
+    # [] = every interface. A site's VPNs are added to a list given, so
+    # bunkerweb_interfaces: [eth0] still lets VPN users in; when no site is
+    # public, the VPNs' interfaces are the only ones.
+    bunkerweb_waf_interfaces: >-
+      {%- set vpn = bunkerweb_sites | map(attribute='networks') | flatten | unique
+                    | reject('equalto', 'public') | map('extract', bunkerweb_vpn_networks, 'interface') | list -%}
+      {%- set public = bunkerweb_sites | selectattr('networks', 'contains', 'public') | list | length > 0 -%}
+      {%- if bunkerweb_interfaces | length > 0 -%}{{ (bunkerweb_interfaces + vpn) | unique }}
+      {%- elif public -%}{{ [] }}
+      {%- else -%}{{ vpn }}
+      {%- endif -%}
+    bunkerweb_waf_public: "{{ bunkerweb_sites | selectattr('networks', 'contains', 'public') | list | length > 0 }}"

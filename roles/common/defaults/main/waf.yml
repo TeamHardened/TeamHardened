@@ -147,6 +147,30 @@ bunkerweb_settings:
   # others), whose DNS servers therefore see the addresses looked up.
   # USE_DNSBL: "no"
 
+# §doc bw.interfaces — Where the WAF's ports are open
+# Learn: roles/bunkerweb/README.md#sites-for-vpn-users-only
+# The interfaces the WAF's ports 80 and 443 are open on (Compose hosts),
+# such as [eth0] on a host whose second network must not see the websites
+# (docs/multiple-networks.md). [] = every interface, while any site is
+# public (waf.networks); when every site is for VPN users only, their VPN
+# interfaces alone. The interfaces of the VPNs that sites name are always
+# added. The run refuses a name the host does not have.
+bunkerweb_interfaces: []
+
+# §doc bw.dns-challenge — Certificates for names the internet cannot reach
+# Learn: roles/bunkerweb/README.md#a-certificate-without-a-public-web-port
+# Let's Encrypt's HTTP challenge fetches a file from the site over the
+# internet, which a site for VPN users only (waf.networks) does not let in.
+# Such a site proves the name with a DNS record instead (ACME DNS-01): the
+# WAF writes a TXT record through the API of the provider hosting the
+# zone, with a token from secrets.yml (vault_bunkerweb_dns_credentials).
+# The provider's name as BunkerWeb spells it: cloudflare, desec,
+# digitalocean, gandi, hetzner, linode, ovh, porkbun, route53 and others
+# (roles/bunkerweb/README.md lists them). Give the token the right to edit
+# that zone's TXT records and nothing more: whoever holds it can obtain a
+# certificate for any name in the zone.
+bunkerweb_dns_provider: ""
+
 # §doc bw.database-settings — The database choice
 # Learn: roles/bunkerweb/README.md#the-database
 # BunkerWeb's settings database.

@@ -87,6 +87,18 @@
       vault_bunkerweb_db_password: "molecule-db-password-1234"
       vault_bunkerweb_ui_user: molecule
       vault_bunkerweb_ui_password: "Molecule-UI-pass-9!"
+      # vpnsite is for "WireGuard" users only. No VPN runs in the test
+      # containers: the peer's address stands in for the WireGuard subnet,
+      # so the peer is a VPN user, and this host itself (which pasta may
+      # show as its own address) is not. bunkerweb_interfaces opens the
+      # WAF's ports on eth0 (the internet, here); the VPN's interface is
+      # added to it.
+      bunkerweb_vpn_networks:
+        wireguard:
+          enabled: true
+          interface: wg0
+          sources: ["{{ hostvars[groups['all'] | reject('equalto', inventory_hostname) | first].ansible_facts.default_ipv4.address }}/32"]
+      bunkerweb_interfaces: [eth0]
       firewall_public_ports:
         - { port: "22", proto: tcp, comment: "SSH" }
         - { port: "4443", proto: tcp, comment: "test: egress target (allowed for webtest)" }
@@ -102,7 +114,7 @@
       projects: "{{ _host_projects }}"
       # A name of its own: the fact below would otherwise read itself.
       _host_projects: >-
-        {{ [_webtest, _plain] + ([] if remove_second | default(false) | bool else [_second])
+        {{ [_webtest, _plain, _vpnsite] + ([] if remove_second | default(false) | bool else [_second])
            + ([_extdb] if inventory_hostname == 'podman-rockylinux10' else [])
            + ([_linked] if inventory_hostname == _rocky else []) }}
     _webtest:
@@ -211,6 +223,21 @@
     # them) and the host's defaults apply to it, and webtest's labels never
     # reach it. Its paranoia level,
     # 2, is its minimum (the host's is 1).
+    # A site for VPN users only (here: the hosts' network, see
+    # bunkerweb_vpn_networks), of which only /inside/ reaches the project,
+    # with WebSockets passed on. Its certificate would come by the DNS
+    # challenge; with AUTO_LETS_ENCRYPT off here, none is requested.
+    _vpnsite:
+      name: vpnsite
+      repo: "file:///srv/vpnsite"
+      branch: main
+      update_enabled: false
+      waf:
+        server_names: [vpn.molecule.test]
+        upstream_port: 20006
+        networks: [wireguard]
+        paths: [/inside/]
+        websockets: true
     _plain:
       name: plain
       repo: "file:///srv/plain"

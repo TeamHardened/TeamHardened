@@ -460,6 +460,41 @@
           - "'upstream-20001-remote: 000' in inbound.stdout"
         fail_msg: "{{ inbound.stdout }}"
 
+    # ---- a site for VPN users only (waf.networks, paths, websockets) ---------
+    # vpnsite admits the "WireGuard" subnet alone, which here is the
+    # peer's address (converge.yml): the peer is a VPN user, this host is
+    # not. Only /inside/ is handed to the project.
+    - name: Probe the peer's VPN-only site, from the VPN and from elsewhere
+      ansible.builtin.shell: |
+        c() { curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'Host: vpn.molecule.test' "$@" || true; }
+        printf 'vpn-inside: %s\n' "$(curl -s -m 5 -H 'Host: vpn.molecule.test' http://{{ peer_ip }}:80/inside/ || echo FAIL)"
+        printf 'vpn-root: %s\n' "$(c http://{{ peer_ip }}:80/)"
+        printf 'vpn-upgrade: %s\n' "$(c -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+          -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' http://{{ peer_ip }}:80/inside/)"
+        printf 'own-loopback: %s\n' "$(c http://127.0.0.1:80/inside/)"
+        printf 'ws-setting: %s\n' "$(grep -c '^ *vpn\.molecule\.test_REVERSE_PROXY_WS: "yes"' /etc/projects/bunkerweb/compose.yml)"
+        printf 'allow-list: %s\n' "$(grep -o 'vpn\.molecule\.test_CUSTOM_CONF_SERVER_HTTP_networks: .*' /etc/projects/bunkerweb/compose.yml)"
+        printf 'redirect-ifaces: %s\n' "$(iptables -t nat -S ufw-projects-redirect | grep -- '--dport 443 ' | grep -o -- '-i [a-z0-9]*' | sort | tr '\n' ' ')"
+      register: vpnsite
+      until: "vpnsite.stdout is search('vpn-inside: vpnsite-inside')"
+      retries: 12
+      delay: 5
+      changed_when: false
+
+    - name: Assert the VPN-only site answers its VPN alone, and only its paths
+      ansible.builtin.assert:
+        that:
+          - "'vpn-inside: vpnsite-inside' in vpnsite.stdout"
+          - "'vpn-root: 404' in vpnsite.stdout"            # not in waf.paths
+          # the WebSocket handshake reaches busybox, which knows nothing of
+          # it: anything but the WAF's own 403 or 400 shows it was passed on
+          - "vpnsite.stdout is not search('vpn-upgrade: (403|400|000)')"
+          - "'own-loopback: 403' in vpnsite.stdout"        # this host: not a VPN address
+          - "'ws-setting: 1' in vpnsite.stdout"
+          - "vpnsite.stdout is search('allow-list: \"allow [0-9.]+/[0-9]+; deny all;\"')"
+          - "'redirect-ifaces: -i eth0 -i wg0 ' in vpnsite.stdout"   # bunkerweb_interfaces + the site's VPN
+        fail_msg: "{{ vpnsite.stdout }}"
+
     # serial: 1 — the first host checks its own WAF before the peer has sent
     # it a single request, so it may still be generating its configuration
     # (slower with the database on the other host).
@@ -1322,6 +1357,73 @@
   ansible.builtin.import_playbook: devices.yml
   vars:
     engine: podman
+
+- name: Verify — WAF sites the bunkerweb role refuses
+  hosts: all
+  become: true
+  vars:
+    # Each case's waf: section (and WAF settings), and the check that must
+    # refuse it: site (the site's fields), need (what its networks and
+    # certificate need), or a task's full name. No check: accepted.
+    _waf_cases:
+      - { name: "a VPN this host does not run", waf: { networks: [tailscale] }, check: need }
+      - { name: "an unknown network", waf: { networks: [lan] }, check: site }
+      - { name: "networks as a string", waf: { networks: wireguard }, check: site }
+      - { name: "a path without its slash", waf: { paths: [dashboard] }, check: site }
+      - { name: "websockets as a string", waf: { websockets: "yes" }, check: site }
+      - { name: "a setting networks owns", waf: { settings: { REVERSE_PROXY_WS: "yes" } }, check: site }
+      - name: "the HTTP challenge for a VPN-only site"
+        waf: { networks: [wireguard], certificate: http }
+        le: "yes"
+        check: need
+      - name: "the DNS challenge without a provider"
+        waf: { networks: [wireguard] }
+        le: "yes"
+        credentials: { dns_cloudflare_api_token: molecule-token }
+        check: need
+      - name: "the DNS challenge without credentials"
+        waf: { networks: [wireguard] }
+        le: "yes"
+        provider: cloudflare
+        check: need
+      - name: "an interface the host does not have"
+        waf: {}
+        interfaces: [nosuch0]
+        check: Require each of bunkerweb_interfaces to exist on this host
+      # Accepted: a VPN-only site with its DNS challenge, and one public
+      # site that VPN users reach too.
+      - name: "a VPN-only site with the DNS challenge"
+        waf: { networks: [wireguard], paths: [/dashboard/, /api], websockets: true }
+        le: "yes"
+        provider: cloudflare
+        credentials: { dns_cloudflare_api_token: molecule-token }
+      - { name: "a site for the internet and the VPN", waf: { networks: [wireguard, public] } }
+    _waf_checks:
+      site: Validate each WAF site
+      need: Require what each site's networks and certificate need
+  tasks:
+    - name: Start the list of refusals
+      ansible.builtin.set_fact:
+        _waf_refused: []
+
+    - name: Run the bunkerweb role's site checks with each refused site
+      ansible.builtin.include_tasks: waf-refused.yml
+      loop: "{{ _waf_cases }}"
+      loop_control:
+        loop_var: case
+        label: "{{ case.name }}"
+
+    - name: Assert each site was refused by the check meant for it, and the others accepted
+      vars:
+        _expected: >-
+          {%- set out = [] -%}
+          {%- for c in _waf_cases -%}
+            {%- set _ = out.append(c.name ~ ': ' ~ (_waf_checks[c.check] | default(c.check) if c.check is defined else 'accepted')) -%}
+          {%- endfor -%}
+          {{ out }}
+      ansible.builtin.assert:
+        that: _waf_refused == _expected
+        fail_msg: "Got {{ _waf_refused }}, expected {{ _expected }}"
 
 - name: Verify — Compose values the projects role refuses
   hosts: all

@@ -6,7 +6,7 @@
 
 Tor publishes this host's SSH as an onion service, an address only Tor reaches and only the admins holding a key can find, so SSH can stay closed to the internet while you reach it from anywhere, without a VPN or a fixed address.
 
-**Assumes:** [the firewall](../firewall/README.md), which lets Tor's own account out under egress filtering and closes the public SSH port once you ask it to, and a Tor client on your workstation (Tor itself, or Tor Browser). **Builds on:** [ssh](../ssh/README.md): the login still takes your key and TOTP code. Off by default ([`tor_ssh_onion_enabled`](../common/defaults/main/access.yml#L133 "§doc tor.enable-setting")). To compare it with Tailscale, WireGuard and knockd, see [Choosing a remote-access role](../../docs/remote-access.md).
+**Assumes:** [the firewall](../firewall/README.md), which lets Tor's own account out under egress filtering and closes the public SSH port once you ask it to, and a Tor client on your workstation (Tor itself, or Tor Browser). **Builds on:** [ssh](../ssh/README.md): the login still takes your key and TOTP code. Off by default ([`tor_ssh_onion_enabled`](../common/defaults/main/access.yml#L154 "§doc tor.enable-setting")). To compare it with Tailscale, WireGuard and knockd, see [Choosing a remote-access role](../../docs/remote-access.md).
 
 ## Concepts
 
@@ -183,7 +183,7 @@ Once a run has connected over the onion, set `firewall_ssh_public_enabled: false
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off](../common/defaults/main/access.yml#L133 "§doc tor.enable-setting"); [each admin's key](../common/defaults/main/users.yml#L6 "§doc users.admin-users"); [which Tor, the service's limits, the check's interval](defaults/main.yml#L11 "§doc tor.settings").
+- **Settings you change:** [on or off](../common/defaults/main/access.yml#L154 "§doc tor.enable-setting"); [each admin's key](../common/defaults/main/users.yml#L6 "§doc users.admin-users"); [which Tor, the service's limits, the check's interval](defaults/main.yml#L11 "§doc tor.settings").
 - **The role:** [what it sets up](tasks/main.yml#L2 "§doc tor.overview") · [the checks](tasks/validate.yml#L2 "§doc tor.checks") · [the signing key](tasks/install.yml#L50 "§doc tor.key") · [the admins' keys](tasks/configure.yml#L81 "§doc tor.clients") · [the address on the controller](tasks/configure.yml#L181 "§doc tor.address-file") · [turning it off](tasks/remove.yml#L2 "§doc tor.remove")
 - **`templates/torrc.j2`:** [Tor as an onion service only](templates/torrc.j2#L7 "§doc tor.torrc") · [the service and its defenses](templates/torrc.j2#L36 "§doc tor.service")
 - **Elsewhere:** [the health check](templates/tor-onion-check.j2#L6 "§doc tor.check") · [Tor's way out](../firewall/tasks/account_egress.yml#L2 "§doc firewall.account-egress") (firewall role) · [closing public SSH](../firewall/tasks/main.yml#L367 "§doc firewall.ssh-vpn-only") (firewall role) · [your key](../../scripts/onion-client-key.py)

@@ -1,0 +1,31 @@
+---
+# One waf: section, or one WAF setting, the bunkerweb role refuses
+# (tasks/sites.yml): case.task names the check that must stop it. Only
+# this play's own values apply, none of converge.yml's.
+- name: Check a refused WAF site
+  block:
+    - name: Run the bunkerweb role's site checks
+      ansible.builtin.include_role:
+        name: bunkerweb
+        tasks_from: sites.yml
+      vars:
+        host_projects:
+          - name: vpnsite
+            repo: "file:///srv/vpnsite"
+            waf: "{{ {'server_names': ['vpn.molecule.test'], 'upstream_port': 20006} | combine(case.waf) }}"
+        bunkerweb_settings: "{{ {'AUTO_LETS_ENCRYPT': case.le | default('no')} }}"
+        bunkerweb_interfaces: "{{ case.interfaces | default([]) }}"
+        bunkerweb_dns_provider: "{{ case.provider | default('') }}"
+        vault_bunkerweb_dns_credentials: "{{ case.credentials | default({}) }}"
+        tailscale_enabled: false
+        wireguard_enabled: true
+        wireguard_subnet: 10.100.0.0/24
+        strongswan_enabled: false
+
+    - name: Note that it was accepted
+      ansible.builtin.set_fact:
+        _waf_refused: "{{ _waf_refused + [case.name ~ ': accepted'] }}"
+  rescue:
+    - name: Note which check refused it
+      ansible.builtin.set_fact:
+        _waf_refused: "{{ _waf_refused + [case.name ~ ': ' ~ ansible_failed_task.name | regex_replace('^.* : ', '')] }}"

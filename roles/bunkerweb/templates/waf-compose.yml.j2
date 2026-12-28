@@ -128,8 +128,37 @@ services:
       # host's loopback too, its certificate not checked (it is the
       # project's own, often self-signed; nothing else listens there).
 {%   endif %}
-      {{ id }}_REVERSE_PROXY_HOST: "{{ 'https' if s.upstream_tls else 'http' }}://{{ bunkerweb_upstream_host }}:{{ s.upstream_port }}"
-      {{ id }}_REVERSE_PROXY_URL: "/"
+{%   if s.paths %}
+      # Only these paths reach the project (waf.paths); any other answers
+      # 404 from the WAF, so the rest of the application (an editor next to
+      # its dashboard) cannot be reached through it.
+{%   endif %}
+{%   for path in (s.paths or ['/']) %}
+{%     set sfx = '' if loop.first else '_' ~ loop.index0 %}
+      {{ id }}_REVERSE_PROXY_HOST{{ sfx }}: "{{ 'https' if s.upstream_tls else 'http' }}://{{ bunkerweb_upstream_host }}:{{ s.upstream_port }}"
+      {{ id }}_REVERSE_PROXY_URL{{ sfx }}: "{{ path }}"
+{%     if s.websockets %}
+      {{ id }}_REVERSE_PROXY_WS{{ sfx }}: "yes"  # waf.websockets: the Upgrade to a WebSocket is passed on
+{%     endif %}
+{%   endfor %}
+{%   if 'public' not in s.networks %}
+{# §doc bw.compose-vpn-only — A site that answers its VPNs alone #}
+      # For VPN users only (waf.networks: {{ s.networks | join(', ') }}): any
+      # other address is refused (403), before the request reaches the
+      # project. The addresses are the VPNs' own (vars/main.yml).
+{%     set rules = [] %}
+{%     for src in s.networks | map('extract', bunkerweb_vpn_networks, 'sources') | flatten | select %}
+{%       set _ = rules.append('allow ' ~ src ~ ';') %}
+{%     endfor %}
+      {{ id }}_CUSTOM_CONF_SERVER_HTTP_networks: {{ (rules + ['deny all;']) | join(' ') | to_json }}
+{%   endif %}
+{%   if s.certificate == 'dns' %}
+      # Its certificate by Let's Encrypt's DNS challenge (waf.certificate:
+      # dns): a TXT record written through {{ bunkerweb_dns_provider }}'s API, with the
+      # token in scheduler.env. Nothing has to reach the site from the internet.
+      {{ id }}_LETS_ENCRYPT_CHALLENGE: "dns"
+      {{ id }}_LETS_ENCRYPT_DNS_PROVIDER: "{{ bunkerweb_dns_provider }}"
+{%   endif %}
 {%   if s.paranoia_level > 1 %}
       # The Core Rule Set's paranoia level for this site, from its waf.settings
       # or else bunkerweb_settings (filter_plugins/waf_paranoia.py): its

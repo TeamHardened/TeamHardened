@@ -60,6 +60,27 @@ tailscale_login_server: ""
 # -----------------------------------------------------------------------------
 wireguard_enabled: false
 
+# CIDR for the WireGuard mesh subnet. All peers (servers and admin workstations)
+# get a unique IP from this range. Choose a /24 that does not overlap with:
+#   - Your LAN (commonly 192.168.x.x, 10.0.x.x, 172.16–31.x.x)
+#   - Docker's default bridge (172.17.0.0/16)
+#   - Any cloud VPC subnet your hosts use
+# 10.100.0.0/24 avoids the most common home and cloud LAN ranges.
+# Server IPs: .1–.50 (assign in host_vars/<hostname>.yml)
+# Admin workstations: .200–.254 (assign in wireguard_admin_peers)
+wireguard_subnet: "10.100.0.0/24"
+
+# IPv6 for an exit node (wireguard_exit_node) and the admin workstations
+# that leave through it (exit_via): without IPv6 in the tunnel, a client
+# whose network has IPv6 would send that part of its traffic outside the
+# tunnel, past the exit. Each address is this prefix and the last number of
+# the peer's IPv4 address (10.100.0.200 becomes fd7a:57a1:3c9e:100::200),
+# so nothing more needs assigning. A unique local prefix (fd00::/8, RFC
+# 4193): the exit node hides the clients behind its own address, as it does
+# for IPv4. Change it only if this one is in use on a network you reach;
+# it must end in ::/64.
+wireguard_subnet6: "fd7a:57a1:3c9e:100::/64"
+
 # Admin workstation peers — laptops, desktops, and workstations that should
 # be part of the mesh but are not in the Ansible inventory.
 #
@@ -192,6 +213,12 @@ strongswan_clients: []
 # /24 that no network you use has, nor wireguard_subnet; give each host its
 # own if one device joins two hosts at once.
 strongswan_subnet: "10.102.0.0/24"
+
+# IPv6 in the tunnel, for the devices that leave through an exit node:
+# without it, a device whose network has IPv6 would send that part of its
+# traffic outside the tunnel. A unique local prefix (fd00::/8) ending in
+# ::/64; the server takes ::1, the devices the rest.
+strongswan_subnet6: "fd7a:57a1:3c9e:102::/64"
 
 # §doc strongswan.exit-setting — An exit node for the devices' internet traffic
 # -----------------------------------------------------------------------------

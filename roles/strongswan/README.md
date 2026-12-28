@@ -6,7 +6,7 @@
 
 strongSwan runs an IKEv2 VPN server that the admins' phones, laptops and desktops join with the VPN client their system already has, each with a certificate from a CA only your controller holds, so SSH and the host's own services can stay off the internet, and a device can send all its traffic out through the host.
 
-**Assumes:** [the firewall](../firewall/README.md), which trusts the tunnel's interface, forwards an exit node's traffic to the internet only, and closes the public SSH port once you ask it to. **Builds on:** [ssh](../ssh/README.md): the login still takes your key and TOTP code. Off by default ([`strongswan_enabled`](../common/defaults/main/access.yml#L154 "§doc strongswan.enable-setting")). To compare it with Tailscale, WireGuard, Tor and knockd, see [Choosing a remote-access role](../../docs/remote-access.md).
+**Assumes:** [the firewall](../firewall/README.md), which trusts the tunnel's interface, forwards an exit node's traffic to the internet only, and closes the public SSH port once you ask it to. **Builds on:** [ssh](../ssh/README.md): the login still takes your key and TOTP code. Off by default ([`strongswan_enabled`](../common/defaults/main/access.yml#L175 "§doc strongswan.enable-setting")). To compare it with Tailscale, WireGuard, Tor and knockd, see [Choosing a remote-access role](../../docs/remote-access.md).
 
 ## Concepts
 
@@ -18,7 +18,7 @@ WireGuard is simpler, faster and has less code; IPsec is what a corporate laptop
 
 ### Certificates from your own CA
 
-Each device in [`strongswan_clients`](../common/defaults/main/access.yml#L154 "§doc strongswan.enable-setting") gets a certificate signed by a small **CA** that the run makes once on your controller (`strongswan-pki/`, git-ignored). The server proves itself with a certificate from the same CA, for the name the devices dial (`strongswan_server_name`), so a device can tell the real server from one that intercepts the connection. There are no passwords to phish or guess: a device without a key the CA certified gets no further than the first, unauthenticated exchange.
+Each device in [`strongswan_clients`](../common/defaults/main/access.yml#L175 "§doc strongswan.enable-setting") gets a certificate signed by a small **CA** that the run makes once on your controller (`strongswan-pki/`, git-ignored). The server proves itself with a certificate from the same CA, for the name the devices dial (`strongswan_server_name`), so a device can tell the real server from one that intercepts the connection. There are no passwords to phish or guess: a device without a key the CA certified gets no further than the first, unauthenticated exchange.
 
 The server's key is made on the host and never leaves it. A device's key is made on the controller, because its profile must carry it (an iPhone or Windows imports a PKCS#12 file, key and certificate together).
 
@@ -28,7 +28,7 @@ Each device has a connection of its own on the server, which accepts **only the 
 
 ### An exit node
 
-With [`strongswan_exit_node: true`](../common/defaults/main/access.yml#L196 "§doc strongswan.exit-setting") on a host, the devices whose entry names it in `exit_via` send **all** their internet traffic (IPv4 and IPv6) through it, and their DNS lookups to its resolver. On a café's network, the network then sees only encrypted packets to the host. The host passes the traffic on to the internet only, never to private networks, link-local addresses or the cloud's metadata service, exactly as a [WireGuard exit node](../wireguard/README.md#an-exit-node) does: the two share the base role's forwarding and the firewall's forward block. A device without `exit_via` reaches only the host, even if it asks for more (an iPhone always does): the server narrows what it may send.
+With [`strongswan_exit_node: true`](../common/defaults/main/access.yml#L223 "§doc strongswan.exit-setting") on a host, the devices whose entry names it in `exit_via` send **all** their internet traffic (IPv4 and IPv6) through it, and their DNS lookups to its resolver. On a café's network, the network then sees only encrypted packets to the host. The host passes the traffic on to the internet only, never to private networks, link-local addresses or the cloud's metadata service, exactly as a [WireGuard exit node](../wireguard/README.md#an-exit-node) does: the two share the base role's forwarding and the firewall's forward block. A device without `exit_via` reaches only the host, even if it asks for more (an iPhone always does): the server narrows what it may send.
 
 ### Only a patched server runs
 
@@ -179,7 +179,7 @@ Join from your workstation. In `hosts.yml`, on the host's entry, set `strongswan
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off, the devices, the subnet](../common/defaults/main/access.yml#L154 "§doc strongswan.enable-setting"); [an exit node](../common/defaults/main/access.yml#L196 "§doc strongswan.exit-setting"); [the server's name, IPv6, certificates, MTU](defaults/main.yml#L10 "§doc strongswan.settings").
+- **Settings you change:** [on or off, the devices, the subnet](../common/defaults/main/access.yml#L175 "§doc strongswan.enable-setting"); [an exit node](../common/defaults/main/access.yml#L223 "§doc strongswan.exit-setting"); [the server's name, IPv6, certificates, MTU](defaults/main.yml#L10 "§doc strongswan.settings").
 - **The role:** [what it sets up](tasks/main.yml#L2 "§doc strongswan.overview") · [the checks](tasks/validate.yml#L2 "§doc strongswan.checks") · [the security fixes](tasks/fixes.yml#L2 "§doc strongswan.fixes") · [the CA](tasks/pki.yml#L41 "§doc strongswan.ca") · [the server's certificate](tasks/pki.yml#L103 "§doc strongswan.server-cert") · [the devices' certificates](tasks/pki.yml#L206 "§doc strongswan.client-certs") · [a device taken off the list](tasks/pki.yml#L342 "§doc strongswan.revoke") · [ML-KEM](tasks/configure.yml#L19 "§doc strongswan.mlkem") · [the firewall rules](tasks/firewall.yml#L2 "§doc strongswan.firewall") · [the exit node's DNS](tasks/exit.yml#L2 "§doc strongswan.exit-dns") · [the profiles](tasks/clients.yml#L2 "§doc strongswan.profiles") · [turning it off](tasks/remove.yml#L2 "§doc strongswan.remove")
 - **Templates:** [the connections](templates/swanctl.conf.j2#L4 "§doc strongswan.connections") · [the interface](templates/strongswan-ipsec0.service.j2#L2 "§doc strongswan.interface") · [the exit node's NAT](templates/strongswan-ipsec0.service.j2#L28 "§doc strongswan.exit-nat") · [the sandbox](templates/strongswan-hardening.conf.j2#L2 "§doc strongswan.unit")
 - **Elsewhere:** [packet forwarding](../base/tasks/forwarding.yml#L2 "§doc base.forwarding") (base role) · [what an exit node forwards](../firewall/tasks/exit_forward.yml#L2 "§doc firewall.exit-forward") (firewall role) · [closing public SSH](../firewall/tasks/main.yml#L367 "§doc firewall.ssh-vpn-only") (firewall role)

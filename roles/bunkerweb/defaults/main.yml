@@ -35,6 +35,32 @@ bunkerweb_ui_port: 7000
 bunkerweb_ui_workers: 1
 # (On Kubernetes the UI is a ClusterIP Service only: kubectl port-forward.)
 
+# §doc bw.vpn-networks — The VPNs a site can be limited to
+# Learn: roles/bunkerweb/README.md#sites-for-vpn-users-only
+# waf.networks names them. Each one's interface gets the WAF's ports, and
+# its addresses are the only ones the site answers: a packet with such a
+# source arriving on any other interface is dropped by strict reverse-path
+# filtering first (roles/base/templates/sysctl-hardening.conf.j2), and the
+# VPN itself checks each peer's key, so a source address cannot be forged
+# from outside it. Tailscale's are the ranges every tailnet (and Headscale,
+# by default) assigns from: any device in your tailnet may connect. A
+# Headscale with prefixes of its own (prefixes.v4 and v6 in its
+# configuration) needs them here: copy the whole setting into settings.yml
+# and change tailscale's sources.
+bunkerweb_vpn_networks:
+  tailscale:
+    enabled: "{{ tailscale_enabled | default(false) | bool }}"
+    interface: tailscale0
+    sources: [100.64.0.0/10, "fd7a:115c:a1e0::/48"]
+  wireguard:
+    enabled: "{{ wireguard_enabled | default(false) | bool }}"
+    interface: wg0
+    sources: "{{ [wireguard_subnet | default('')] + ([wireguard_subnet6] if wireguard_subnet6 | default('') else []) }}"
+  strongswan:
+    enabled: "{{ strongswan_enabled | default(false) | bool }}"
+    interface: ipsec0
+    sources: "{{ [strongswan_subnet | default('')] + ([strongswan_subnet6] if strongswan_subnet6 | default('') else []) }}"
+
 # §doc bw.k8s-settings — Kubernetes options
 # Learn: roles/bunkerweb/README.md#kubernetes
 # Kubernetes (container_platform: kubernetes) — BunkerWeb in the cluster, from
