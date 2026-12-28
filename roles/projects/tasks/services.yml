@@ -236,6 +236,14 @@
     - bunkerweb_project_files_changed | default(false) | bool
     - "'bunkerweb' not in (_projects_started.results | default([]) | selectattr('changed') | map(attribute='item.name') | list)"
 
+# Applied now, or read by the WAF as this run started it (waf.yml says why
+# it is recorded).
+- name: Forget the WAF's applied change
+  ansible.builtin.file:
+    path: "{{ projects_waf_pending_file }}"
+    state: absent
+  when: bunkerweb_active | bool
+
 # §doc projects.waf-detection-only — A site that only logs, warned about
 # MODSECURITY_SEC_RULE_ENGINE: DetectionOnly makes ModSecurity log what it
 # would block, without blocking it: the way to find every false positive of

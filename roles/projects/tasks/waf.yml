@@ -54,3 +54,38 @@
         # (and DNS). On rootless Docker this also maps the host's loopback
         # into the account's daemon, which is how the WAF reaches them.
         host_loopback: "{{ (bunkerweb_sites + bunkerweb_sign_in_upstreams) | map(attribute='upstream_port') | map('int') | list }}"
+
+# §doc projects.waf-pending — A WAF change not yet applied is retried
+# The WAF's new settings are written here, and applied only once the
+# projects run (services.yml, "Apply changed WAF settings"). A run that
+# stops in between (another project's failure, a lost connection) would
+# leave them unapplied, and the next run would see no change: a site kept
+# its old certificate or rules with nothing saying so. So the change is
+# recorded on the host until it is applied, as for configuration files
+# (configs.yml).
+- name: Find a WAF change an earlier run did not apply
+  ansible.builtin.stat:
+    path: "{{ projects_waf_pending_file }}"
+  register: _projects_waf_pending
+
+- name: Create the directory of the record
+  ansible.builtin.file:
+    path: "{{ projects_waf_pending_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: bunkerweb_project_files_changed | bool
+
+- name: Record the WAF's change until it is applied
+  ansible.builtin.copy:
+    dest: "{{ projects_waf_pending_file }}"
+    content: ""
+    owner: root
+    group: root
+    mode: "0600"
+  when: bunkerweb_project_files_changed | bool
+
+- name: Note whether the WAF has settings to apply
+  ansible.builtin.set_fact:
+    bunkerweb_project_files_changed: "{{ bunkerweb_project_files_changed | bool or _projects_waf_pending.stat.exists }}"

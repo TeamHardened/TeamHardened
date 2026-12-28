@@ -135,6 +135,8 @@ projects_kept_dir: /var/lib/projects/kept-data
 # The services whose changed configuration files are not yet applied
 # (tasks/configs.yml): one empty file each, <project>@<service>.
 projects_configs_pending_dir: /var/lib/projects/configs-pending
+# Present while a changed WAF setting waits to be applied (waf.yml).
+projects_waf_pending_file: /var/lib/projects/waf-pending
 projects_log_file: /var/log/project-updates.log
 
 # Shared accounts
