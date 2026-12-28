@@ -287,7 +287,10 @@
       - _configs | map(attribute='files', default={}) | select('equalto', {}) | list | length == 0
       - _paths | reject('match', '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,100}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,100}){0,5}$') | list | length == 0
       - _files | reject('mapping') | list | length == 0
-      - _files | map('list') | flatten | difference(['content', 'src', 'check']) | length == 0
+      - _files | map('list') | flatten | difference(['content', 'src', 'check', 'check_in']) | length == 0
+      - _files | selectattr('check_in', 'defined') | rejectattr('check', 'defined') | list | length == 0
+      - _files | selectattr('check_in', 'defined') | map(attribute='check_in') | map('string')
+        | reject('match', '^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$') | list | length == 0
       - _files | selectattr('content', 'defined') | selectattr('src', 'defined') | list | length == 0
       - _files | rejectattr('content', 'defined') | rejectattr('src', 'defined') | list | length == 0
       - _files | selectattr('content', 'defined') | map(attribute='content') | reject('string') | list | length == 0
@@ -301,8 +304,9 @@
       projects entry '{{ item.name }}': configs is a list with one entry per
       service: {service: <name>, mount: <absolute path in the container>,
       files: {<path>: {content: <text> | src: <template in the deployment
-      directory>, check: [<command>, ..., /check/file]}}, on_change: reload
-      | restart | none}. A file's path is relative, without ".." or names
+      directory>, check: [<command>, ..., /check/file], check_in: <another
+      service, whose image runs the check>}}, on_change: reload | restart |
+      none}. A file's path is relative, without ".." or names
       starting with "." (at most 6 levels); src is relative to the
       deployment directory. Got the services
       {{ _configs | select('mapping') | map(attribute='service', default='?') | list | to_json }}.

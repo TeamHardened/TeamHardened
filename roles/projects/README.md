@@ -121,7 +121,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > Two settings narrow it further. `egress_dns: false` takes DNS away too (it can carry data out), so with no `egress_ports` the account sends nothing at all. `public_ports[].interfaces` opens a port, and its redirect, on the listed interfaces alone (a VPN's `wg0` or `tailscale0`, or a LAN interface), so it is invisible from the internet. A public port may belong to one project only, counting the WAF's and `firewall_public_ports`, and never be the SSH port: both are refused.
 >
-> A service that needs a whole span of ports, such as a phone system sending each call's audio on a port of its own, lists a range (`port: "10000:10999"`, `proto: udp`) in `public_ports`, `peer_ports` or `egress_ports`, and publishes it with Compose's own notation (`"10000-10999:10000-10999/udp"`). Every port in a range counts: a range that overlaps another project's port, or contains the SSH port, is refused like a single port ([the checks](tasks/validate.yml#L658 "§doc projects.public-ports-check"), [how ranges are compared](../common/filter_plugins/ports.py#L2 "§doc common.port-ranges")). Keep a range as small as the service is configured to use: each port in it is open to whoever may reach it.
+> A service that needs a whole span of ports, such as a phone system sending each call's audio on a port of its own, lists a range (`port: "10000:10999"`, `proto: udp`) in `public_ports`, `peer_ports` or `egress_ports`, and publishes it with Compose's own notation (`"10000-10999:10000-10999/udp"`). Every port in a range counts: a range that overlaps another project's port, or contains the SSH port, is refused like a single port ([the checks](tasks/validate.yml#L662 "§doc projects.public-ports-check"), [how ranges are compared](../common/filter_plugins/ports.py#L2 "§doc common.port-ranges")). Keep a range as small as the service is configured to use: each port in it is open to whoever may reach it.
 >
 > **Configurable:** `projects[].egress_ports`, `egress_dns`, `public_ports` (and their `interfaces`), `peer_ports`, `projects_low_port_offset`. **In the code:** [no port claimed twice](tasks/validate.yml#L52 "§doc projects.port-claims"), [the firewall data](tasks/firewall.yml#L2 "§doc projects.firewall"), [the rules](../firewall/tasks/owner_rules.yml#L2 "§doc firewall.owner-rules"), [no low ports in Compose files](tasks/inspect.yml#L227 "§doc projects.no-low-ports").
 
@@ -152,7 +152,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > The [honeypot guide](../../samples/honeypot/README.md) runs Cowrie and OpenCanary this way. `exposed_to_attackers: true` makes every run warn while such a project shares the host with others. `crowdsec: cowrie` (or `opencanary`) has CrowdSec read the account's journal lines and ban on the first event ([crowdsec](../crowdsec/README.md)). `log_alerts: {mode, source_field}` has a small helper, run every minute, read the project's JSON events (by its account's UID, so no other account can fake them) and raise alerts through `host-alert`: `immediate`, one per new source address, at most once a day each; `digest`, one summary a day; `report`, one per line in which the project reports something itself (a JSON object with `summary`, and optionally `severity` and `detail`), as the Headscale sample's watch does when someone gains access.
 >
-> **Configurable:** `projects[].exposed_to_attackers`, `crowdsec`, `log_alerts`. **In the code:** [the placement warning](tasks/inspect.yml#L469 "§doc projects.exposed"), [the alert helper](files/project-log-alerts.py#L3 "§doc projects.log-alerts").
+> **Configurable:** `projects[].exposed_to_attackers`, `crowdsec`, `log_alerts`. **In the code:** [the placement warning](tasks/inspect.yml#L484 "§doc projects.exposed"), [the alert helper](files/project-log-alerts.py#L3 "§doc projects.log-alerts").
 
 </details>
 
@@ -196,7 +196,7 @@ Because each project's traffic leaves the server as that project's account, the 
 >
 > Every applied change alerts the security list and the project's admins with the settings before and after, as a warning when it lowers the site's protection (a rule removal, `DetectionOnly`, the antibot challenge, bans or rate limits off). `project-help` shows each site's settings by source; `sudo waf-log <project>` shows what the WAF blocked, by which rule.
 >
-> **Configurable:** the labels in the project's Compose files; `projects[].waf.settings` (inventory) and `bunkerweb_settings` (the deployment's settings.yml), the paranoia directive in either. **In the code:** [the labels and their checks](files/projectctl.py#L970 "§doc projects.waf-labels"), [applying them](files/projectctl.py#L1560 "§doc projects.waf-apply"), [BunkerWeb's own services ignored](files/projectctl.py#L343 "§doc projects.ignored-services"), [the DetectionOnly warning](tasks/services.yml#L239 "§doc projects.waf-detection-only").
+> **Configurable:** the labels in the project's Compose files; `projects[].waf.settings` (inventory) and `bunkerweb_settings` (the deployment's settings.yml), the paranoia directive in either. **In the code:** [the labels and their checks](files/projectctl.py#L970 "§doc projects.waf-labels"), [applying them](files/projectctl.py#L1560 "§doc projects.waf-apply"), [BunkerWeb's own services ignored](files/projectctl.py#L343 "§doc projects.ignored-services"), [the DetectionOnly warning](tasks/services.yml#L247 "§doc projects.waf-detection-only").
 
 </details>
 
@@ -425,11 +425,11 @@ projects:
         on_change: reload               # reload (SIGHUP), restart (the default) or none
 ```
 
-The host writes them to a directory of the account's home that only root can change, and mounts it read-only where the Compose file mounts its own files, so the same Compose file still runs elsewhere with the repository's. Each file with a `check` is checked before it replaces the one the service reads: the command runs in the service's own verified image, as the project's account, with no network and no capabilities, on the new file mounted at `/check/file` ([the check](files/projectctl.py#L2381 "§doc projects.config-check")). A file that fails never reaches the service, and the run stops with the checker's message, so a typo in a rule file cannot take Prometheus down. A file that passes is renamed into place, so the service never reads half of one; the service is then reloaded or restarted ([applied](tasks/services.yml#L190 "§doc projects.configs-apply")). A run that stops before that (a failed restart, a lost connection) leaves the change recorded on the host, and the next run applies it ([retried](tasks/configs.yml#L171 "§doc projects.configs-pending")).
+The host writes them to a directory of the account's home that only root can change, and mounts it read-only where the Compose file mounts its own files, so the same Compose file still runs elsewhere with the repository's. Each file with a `check` is checked before it replaces the one the service reads: the command runs in the service's own verified image (or, with `check_in: <service>`, in another service's of the project: a server image with no shell or writable path cannot check its own file), as the project's account, with no network and no capabilities, on the new file mounted at `/check/file` ([the check](files/projectctl.py#L2381 "§doc projects.config-check")). A file that fails never reaches the service, and the run stops with the checker's message, so a typo in a rule file cannot take Prometheus down. A file that passes is renamed into place, so the service never reads half of one; the service is then reloaded or restarted ([applied](tasks/services.yml#L190 "§doc projects.configs-apply")). A run that stops before that (a failed restart, a lost connection) leaves the change recorded on the host, and the next run applies it ([retried](tasks/configs.yml#L172 "§doc projects.configs-pending")).
 
 A whole directory is mounted, not single files: a file renamed into a mounted directory shows at once, while a single-file mount (what Compose's own `configs:` are, outside Swarm) keeps showing the old file until the container is recreated. Keep passwords out of these files: the playbook prints an entry, its files' text included, when a check on it fails, so give the service its passwords as [secrets from the vault](#secrets-from-the-vault).
 
-**In the code:** [what is checked](tasks/validate.yml#L268 "§doc projects.configs-check"), [the files written](tasks/configs.yml#L2 "§doc projects.configs"), [each checked, then put in place](tasks/configs.yml#L85 "§doc projects.configs-write").
+**In the code:** [what is checked](tasks/validate.yml#L268 "§doc projects.configs-check"), [the files written](tasks/configs.yml#L2 "§doc projects.configs"), [each checked, then put in place](tasks/configs.yml#L86 "§doc projects.configs-write").
 
 ### Links between projects
 
@@ -464,7 +464,7 @@ The dashboard's services still reach it as `http://metrics:9090`, which now reso
 
 The project linked to must run on a Podman host (`container_platform: podman`, the default); a project on a Docker host may link to it. A rootless Docker daemon binds its ports inside a network namespace of its own, where the host's VPN address doesn't exist, and passes traffic from outside to that namespace's own address, never to a publication on loopback. A Docker project could only be offered to another host by publishing it on every address, so the playbook refuses the link.
 
-Without a shared VPN the playbook refuses the link: the services' passwords, and everything else they send, would cross the internet in plain text ([the check](tasks/validate.yml#L377 "§doc projects.remote-links-check")). Both hosts must be in the same run when they use Tailscale, whose address is read from the host. The provider's VPN address may not exist yet when the project starts at boot, so a host that provides such a link lets ports be bound on an address it doesn't have yet (`net.ipv4.ip_nonlocal_bind`, [why](tasks/firewall.yml#L149 "§doc projects.vpn-bind")); the port answers once the VPN is up, and never listens on a public address.
+Without a shared VPN the playbook refuses the link: the services' passwords, and everything else they send, would cross the internet in plain text ([the check](tasks/validate.yml#L381 "§doc projects.remote-links-check")). Both hosts must be in the same run when they use Tailscale, whose address is read from the host. The provider's VPN address may not exist yet when the project starts at boot, so a host that provides such a link lets ports be bound on an address it doesn't have yet (`net.ipv4.ip_nonlocal_bind`, [why](tasks/firewall.yml#L149 "§doc projects.vpn-bind")); the port answers once the VPN is up, and never listens on a public address.
 
 ### Admin ports through an SSH tunnel
 
@@ -500,7 +500,7 @@ projects:
           ID_SERIAL: "RAK_Wireless_RAK4631_0123456789ABCDEF"
 ```
 
-`udevadm info /dev/ttyACM0` (or a name from `ls /dev/serial/by-id/`) lists a device's properties. `ID_SERIAL` (vendor, model and serial number) usually names one device; add `ID_USB_INTERFACE_NUM` when one device shows up as two serial ports. Quote every value, since YAML reads an unquoted `0525` as a number ([the checks](tasks/validate.yml#L444 "§doc projects.devices-check")). `subsystem` (default `tty`, a serial port) says what kind of device it is, such as `hidraw`. A Compose file may ask for the device itself (`devices: ["/dev/ttyUSB0:/dev/ttyRNODE"]`), so that it runs elsewhere too; on this host, the entry's device takes its place at that path.
+`udevadm info /dev/ttyACM0` (or a name from `ls /dev/serial/by-id/`) lists a device's properties. `ID_SERIAL` (vendor, model and serial number) usually names one device; add `ID_USB_INTERFACE_NUM` when one device shows up as two serial ports. Quote every value, since YAML reads an unquoted `0525` as a number ([the checks](tasks/validate.yml#L448 "§doc projects.devices-check")). `subsystem` (default `tty`, a serial port) says what kind of device it is, such as `hidraw`. A Compose file may ask for the device itself (`devices: ["/dev/ttyUSB0:/dev/ttyRNODE"]`), so that it runs elsewhere too; on this host, the entry's device takes its place at that path.
 
 What the host does with it ([the code](tasks/devices.yml#L2 "§doc projects.devices")):
 
@@ -548,7 +548,7 @@ To take a project off for a while and keep its data, set `keep_data_on_removal: 
 projects_purge_kept_data: [chat]
 ```
 
-Kept data belongs to its engine: a project added back after `container_platform` changed is refused, since it would start on empty volumes ([the check](tasks/validate.yml#L551 "§doc projects.keep-data-check")).
+Kept data belongs to its engine: a project added back after `container_platform` changed is refused, since it would start on empty volumes ([the check](tasks/validate.yml#L555 "§doc projects.keep-data-check")).
 
 ### Changing a host's engine
 

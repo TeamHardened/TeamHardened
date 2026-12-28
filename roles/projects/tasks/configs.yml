@@ -15,7 +15,7 @@
 #
 # A file with a check is checked before it replaces the live one (Ansible's
 # validate: runs `projectctl check` on the new copy, in the service's
-# verified image, with no network). A file that fails never reaches the
+# verified image, or in check_in's, with no network). A file that fails never reaches the
 # running service, and the run stops there. A file that passes is renamed
 # over the old one, so the service never reads half a file, and the mounted
 # directory shows it at once. The service is then reloaded or restarted
@@ -38,7 +38,8 @@
                                             ~ projects_configs_subdir ~ '/' ~ c.service ~ '/' ~ path,
                                     'content': f.content | default(none),
                                     'src': f.src | default(none),
-                                    'check': f.check | default([])}) -%}
+                                    'check': f.check | default([]),
+                                    'check_in': f.check_in | default(c.service)}) -%}
           {%- endfor -%}
         {%- endfor -%}
       {%- endfor -%}
@@ -93,7 +94,7 @@
     validate: "{{ _check if item.check | length > 0 else omit }}"
   vars:
     _check: >-
-      {{ ([projects_helper, 'check', item.project, item.service, '%s', '--'] + item.check)
+      {{ ([projects_helper, 'check', item.project, item.check_in, '%s', '--'] + item.check)
          | map('quote') | join(' ') }}
   loop: "{{ _projects_config_files | rejectattr('content', 'none') | list }}"
   loop_control:
@@ -110,7 +111,7 @@
     validate: "{{ _check if item.check | length > 0 else omit }}"
   vars:
     _check: >-
-      {{ ([projects_helper, 'check', item.project, item.service, '%s', '--'] + item.check)
+      {{ ([projects_helper, 'check', item.project, item.check_in, '%s', '--'] + item.check)
          | map('quote') | join(' ') }}
   loop: "{{ _projects_config_files | rejectattr('src', 'none') | list }}"
   loop_control:

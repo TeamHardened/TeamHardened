@@ -450,6 +450,21 @@
   loop_control:
     label: "{{ item.0.name }}: {{ item.1.service }}"
 
+- name: Require each configuration check to run in a service of its project
+  ansible.builtin.assert:
+    that: _in | difference(item.services) | length == 0
+    fail_msg: >-
+      Project '{{ item.name }}' checks its configuration in '{{ _in | difference(item.services) | join(', ') }}',
+      which its Compose files do not have ({{ item.services | join(', ') }}).
+    quiet: true
+  vars:
+    _in: >-
+      {{ item.configs | map(attribute='files') | map('dict2items') | flatten
+         | map(attribute='value') | selectattr('check_in', 'defined') | map(attribute='check_in') | list }}
+  loop: "{{ projects_running | selectattr('configs') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
 - name: Warn when a redirected public port has no matching published port
   ansible.builtin.debug:
     msg: >-

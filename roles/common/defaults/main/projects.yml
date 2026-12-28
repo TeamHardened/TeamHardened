@@ -162,6 +162,8 @@ projects: []
 #         app.yml:                     # the host")
 #           content: "{{ app_config }}"            # or src: a template in the deployment directory
 #           check: [app, check-config, /check/file]   # run in the service's own image
+#           # check_in: tools                # or in another service's (a server image with
+#                                      # no shell or writable path)
 #       on_change: reload              # reload (SIGHUP) | restart (default) | none
 #   connects_to:                       # projects whose 127.0.0.1 ports this one reaches: on this
 #                                      # host, or with host: <inventory host> on another one,
