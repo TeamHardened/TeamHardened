@@ -1894,14 +1894,53 @@ def health_budget(name, svc):
                + (value("Retries") + 1) * (value("Interval") + value("Timeout")))
 
 
+# A service without a health check counts as up once the same container has
+# run for this long without a restart. Its restart policy restarts a program
+# that exits at once in place, and between restarts the engine reports it
+# "running": one look at it would pass a service that never starts.
+STEADY_SECONDS = 10
+# More restarts than this while it is waited for, and the service is failing:
+# a program that waits for its database may exit and be restarted once or
+# twice, one that cannot start is restarted every second (with or without a
+# health check, which then never reaches a verdict).
+MAX_RESTARTS = 3
+
+
+def container_run(name, svc):
+    """(restart count, start time) of the service's container, or None: the
+    same pair twice means it ran without a restart in between."""
+    ids = compose(name, "ps", "--all", "--quiet", svc, check=False).stdout.split()
+    if not ids:
+        return None
+    out = engine(project(name)["account"], "inspect", "--format",
+                 "{{.RestartCount}} {{.State.StartedAt}}", ids[0], check=False)
+    parts = out.stdout.strip().split(" ", 1)
+    if len(parts) != 2 or not parts[0].isdigit():
+        return None
+    return int(parts[0]), parts[1]
+
+
 def wait_healthy(name, svc, timeout):
-    """True once healthy (HEALTHCHECK) or running (none); False otherwise.
-    Waits `timeout` seconds, or longer when the health check needs it."""
+    """True once healthy (with a health check), or running steadily (without
+    one); False otherwise. Waits `timeout` seconds, or longer when the health
+    check needs it.
+
+    A service with a health check must report "healthy": while its container
+    restarts, the engine can report it "running" with no health at all (Podman,
+    between two restarts of a program that exits at once), which is no verdict."""
     start = time.monotonic()
     deadline = start + timeout
-    budget_known = False
+    has_check = None
+    steady = None   # (container_run, since) while running without a health check
+    first = None    # the restart count when first seen
     while True:
         st = service_status(name, svc)
+        run = container_run(name, svc)
+        if run is not None:
+            first = run[0] if first is None else first
+            if run[0] - first > MAX_RESTARTS:
+                log("    %s keeps restarting (%d restarts while waited for)" % (svc, run[0] - first))
+                return False
         if st:
             state, health, code = st
             if health == "healthy":
@@ -1909,18 +1948,23 @@ def wait_healthy(name, svc, timeout):
             if health == "unhealthy":
                 log("    %s is UNHEALTHY" % svc)
                 return False
-            if not health and state == "running":
-                return True
             if state in ("exited", "dead"):
                 log("    %s exited (code %s)" % (svc, code))
                 return False
-            if health and not budget_known:
-                budget_known = True
+            if has_check is None and (health or state == "running"):
                 budget = health_budget(name, svc)
+                has_check = budget > 0
                 if budget > timeout:
                     deadline = start + budget
                     log("    waiting up to %ds for %s's health check (start_period, interval,"
                         " timeout, retries)" % (budget, svc))
+            if has_check is False and state == "running":
+                if steady is None or steady[0] != run:
+                    if steady is not None:
+                        log("    %s restarted" % svc)
+                    steady = (run, time.monotonic())
+                elif time.monotonic() - steady[1] >= STEADY_SECONDS:
+                    return True
         if time.monotonic() >= deadline:
             log("    TIMEOUT: %s not healthy within %ds" % (svc, int(deadline - start)))
             return False

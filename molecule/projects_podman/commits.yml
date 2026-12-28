@@ -644,6 +644,50 @@
   delay: 5
   changed_when: false
 
+# ---- 13b. a service that exits at once, restarted by its policy -------------
+# The engine restarts it in place, and between two restarts reports it
+# "running" without a health status: the update must still wait for its
+# health check, time out and roll back (projectctl's wait_healthy).
+- name: Make web exit at once under a restart policy, and update
+  ansible.builtin.shell: |
+    sed -i 's|command: \["httpd", "-f", "-p", "8080", "-h", "/www"\]|command: ["sh", "-c", "exit 1"]\n    restart: unless-stopped|' /srv/webtest/docker-compose.yml
+    grep -q 'exit 1' /srv/webtest/docker-compose.yml
+    set -- "web: exits at once"
+    {{ _commit }}
+    /usr/local/sbin/projectctl update webtest
+  register: c13b_out
+  changed_when: true
+
+- name: Look at the project after the crashing commit
+  ansible.builtin.shell: "{{ _look }}"
+  register: c13b
+  changed_when: false
+
+- name: Assert the crashing commit was rolled back and held
+  ansible.builtin.assert:
+    that:
+      - "'updated and healthy' not in c13b_out.stdout"
+      - "'ROLLBACK of web' in c13b_out.stdout"
+      - "'rollback of web succeeded' in c13b_out.stdout"
+      - _c.state.held_commit == _c.origin
+      - "'8080' in _c.web_cmd"
+      - _c.served == 'webtest-ok'
+    fail_msg: "{{ c13b_out.stdout }} || {{ c13b.stdout }}"
+  vars:
+    _c: "{{ c13b.stdout | from_json }}"
+
+- name: Revert the crashing commit, and update
+  ansible.builtin.shell: |
+    {{ _revert }}
+    /usr/local/sbin/projectctl update webtest
+  register: c13b_revert
+  changed_when: true
+
+- name: Assert the revert cleared the hold
+  ansible.builtin.assert:
+    that: "'HOLD cleared for commit' in c13b_revert.stdout"
+    fail_msg: "{{ c13b_revert.stdout }}"
+
 # ---- 14. the locked Compose files ------------------------------------------
 - name: Define the look at the locked files
   ansible.builtin.set_fact:
