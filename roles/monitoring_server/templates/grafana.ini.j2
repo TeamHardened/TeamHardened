@@ -1,0 +1,68 @@
+; {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
+; Grafana's settings beyond the Compose file's: its address, and signing in
+; through the deployment's identity provider (monitoring_grafana_sign_in,
+; roles/common/defaults/main/monitoring.yml). Values that are secret are
+; read from files ($__file{}), never written here.
+{% set _si = monitoring_grafana_sign_in | default({}) if monitoring_server_place == inventory_hostname else {} %}
+{% set _url = monitoring_grafana_url | default('', true) or 'http://localhost:3000' %}
+
+[server]
+; The address people type. Links, and the address the provider sends
+; people back to after they sign in (<root_url>/login/generic_oauth), are
+; built from it.
+root_url = {{ _url }}
+{% if _si %}
+{%   set _issuer = _si.issuer | regex_replace('/+$', '') %}
+{%   set _path = _issuer | urlsplit('path') %}
+{%   set _kc = _path ~ '/protocol/openid-connect' %}
+{%   set _inside = 'http://' ~ _si.project ~ ':' ~ (_si.port | int) %}
+{%   set _admin = _si.admin_groups | default(['grafana-admins']) %}
+{%   set _editor = _si.editor_groups | default(['grafana-editors']) %}
+{%   set _viewer = _si.viewer_groups | default(['staff']) %}
+
+{# §doc mon.grafana-oidc — Grafana's sign-in through the identity provider #}
+[auth.generic_oauth]
+enabled = true
+name = {{ _si.name | default('Single sign-on') }}
+client_id = {{ _si.client_id | default('grafana') }}
+; Shared with the provider, from the vault, mounted as a secret.
+client_secret = $__file{/run/secrets/sso_client_secret}
+scopes = openid email profile
+; The browser goes to the provider's public sign-in page; Grafana itself
+; fetches the result from the provider through its link on loopback, so
+; its account still sends nothing out, and an outage of the internet does
+; not stop a sign-in through a provider on this network.
+auth_url = {{ _si.auth_url | default(_issuer ~ '/protocol/openid-connect/auth') }}
+token_url = {{ _inside }}{{ _si.token_path | default(_kc ~ '/token') }}
+; PKCE: a stolen authorisation code is useless without the secret only
+; this browser session held.
+use_pkce = true
+use_refresh_token = true
+; Who someone is, from the ID token, which Grafana got straight from the
+; provider over the link (never from the browser).
+email_attribute_path = email
+login_attribute_path = preferred_username
+name_attribute_path = name
+groups_attribute_path = groups
+; A role from the person's groups at every sign-in, so a change at the
+; provider takes effect at their next sign-in; strict: someone in none of
+; the groups is refused, rather than let in as a Viewer by default.
+role_attribute_path = {% for r, gs in [('Admin', _admin), ('Editor', _editor), ('Viewer', _viewer)] if gs %}{% if not loop.first %} || {% endif %}({% for g in gs %}{% if not loop.first %} || {% endif %}contains(groups[*], '{{ g }}'){% endfor %}) && '{{ r }}'{% endfor %}
+
+role_attribute_strict = true
+; Grafana's own server-wide admin stays with the local admin account.
+allow_assign_grafana_admin = false
+skip_org_role_sync = false
+; Accounts come from the provider: any person it lets sign in with one of
+; the groups gets one, so no one is added by hand in Grafana.
+allow_sign_up = true
+auto_login = false
+; Signing out of Grafana signs out at the provider too.
+signout_redirect_url = {{ _si.logout_url | default(_issuer ~ '/protocol/openid-connect/logout') }}?client_id={{ _si.client_id | default('grafana') }}&post_logout_redirect_uri={{ (_url ~ '/login') | urlencode | replace('/', '%2F') }}
+
+[auth]
+; The login form, and so the local admin account, stays: the way in while
+; the provider is down. Its password is long and from the vault.
+disable_login_form = false
+oauth_allow_insecure_email_lookup = false
+{% endif %}

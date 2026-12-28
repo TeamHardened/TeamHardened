@@ -125,6 +125,55 @@ monitoring_outside_sites: []
 # Learn: roles/monitoring_server/README.md#more-databases-for-grafana
 monitoring_grafana_postgres_sources: []
 
+# §doc mon.grafana-url-setting — Where people open Grafana
+# Grafana's own address, as people type it: its WAF site
+# (https://grafana.example.org) or, through an SSH tunnel to its admin
+# port, http://localhost:3000. Grafana builds its links and the address a
+# sign-in provider sends people back to from it. Empty: Grafana's default,
+# http://localhost:3000.
+# Learn: roles/monitoring_server/README.md#signing-in-to-grafana-with-your-single-sign-on
+monitoring_grafana_url: ""
+
+# A WAF site for Grafana (on the host that runs it): a projects entry's
+# waf: section (roles/common/defaults/main/projects.yml), without
+# upstream_port, which is Grafana's 3000. Such as, for your VPN's users
+# only: {server_names: [grafana.example.org], networks: [tailscale]}.
+# {} = no site; admins reach Grafana through an SSH tunnel.
+monitoring_grafana_waf: {}
+
+# §doc mon.grafana-sign-in-setting — Grafana's single sign-on
+# Signing in to Grafana with your identity provider (OpenID Connect), such
+# as the Keycloak sample, instead of a password per person in Grafana. {} =
+# off; Grafana's own accounts only. Its keys:
+#   issuer:        the provider's issuer, as browsers reach it, such as
+#                  https://sso.example.org/realms/staff (Keycloak:
+#                  https://<SSO_URL>/realms/<SSO_REALM>)
+#   project:       the projects entry that runs the provider; Grafana
+#                  reaches it through a link, on loopback, never over the
+#                  internet (its account sends nothing out)
+#   host:          the inventory host that runs it; leave it out for
+#                  Grafana's own. Another host is reached over the VPN
+#                  both share, and must run Podman
+#   port:          its loopback port (Keycloak sample: 8180)
+#   client_id:     Grafana's ID at the provider (default grafana)
+#   secret_var:    the vault variable with the secret Grafana and the
+#                  provider share (default vault_sso_client_grafana)
+#   admin_groups:  groups whose members get Grafana's Admin role
+#                  (default [grafana-admins])
+#   editor_groups: Editor (default [grafana-editors])
+#   viewer_groups: Viewer (default [staff]). Someone in none of the three
+#                  is refused.
+#   name:          the button's text (default "Single sign-on")
+#   auth_url, token_path, logout_url: the provider's addresses, for one
+#                  that is not Keycloak (whose they are by default):
+#                  auth_url and logout_url as browsers reach them,
+#                  token_path on its loopback port (/application/o/token/
+#                  for authentik)
+# Grafana's admin account and its password stay as the way in while the
+# provider is down (vault_monitoring_grafana_admin_password).
+# Learn: roles/monitoring_server/README.md#signing-in-to-grafana-with-your-single-sign-on
+monitoring_grafana_sign_in: {}
+
 # §doc mon.heartbeat-setting — The heartbeat to an outside check
 # Alerting can't report its own failure: a dead monitoring host, a stopped
 # Alertmanager or a stuck mail queue all look like silence. With this on,

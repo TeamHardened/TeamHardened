@@ -196,6 +196,87 @@
     label: "{{ item.name }}"
   no_log: true
 
+# §doc mon.grafana-sign-in-check — Grafana's address and sign-in, checked
+# On the host that runs Grafana. The values go into grafana.ini as they
+# are, so each is kept to what its place in that file can hold.
+- name: Validate Grafana's address, WAF site and sign-in
+  ansible.builtin.assert:
+    that:
+      - monitoring_grafana_url is string
+      - monitoring_grafana_url == '' or monitoring_grafana_url is match('^https?://[A-Za-z0-9.:\[\]-]+(/[A-Za-z0-9._~/-]*)?$')
+      - monitoring_grafana_waf is mapping
+      - "'upstream_port' not in monitoring_grafana_waf"
+      - monitoring_grafana_sign_in is mapping
+      - monitoring_grafana_sign_in.keys() | difference(['issuer', 'project', 'host', 'port', 'client_id', 'secret_var',
+                                                         'admin_groups', 'editor_groups', 'viewer_groups', 'name',
+                                                         'auth_url', 'token_path', 'logout_url']) | length == 0
+    fail_msg: >-
+      monitoring_grafana_url is Grafana's address as people type it
+      (https://grafana.example.org, or http://localhost:3000 through an SSH
+      tunnel); monitoring_grafana_waf a waf: section without upstream_port
+      (Grafana's is 3000); monitoring_grafana_sign_in {} or {issuer,
+      project, host, port, client_id, secret_var, admin_groups,
+      editor_groups, viewer_groups, name, auth_url, token_path, logout_url}
+      (roles/common/defaults/main/monitoring.yml). Got
+      {{ monitoring_grafana_url | to_json }}, {{ monitoring_grafana_waf | to_json }},
+      {{ monitoring_grafana_sign_in | to_json }}.
+    quiet: true
+  when: "'grafana' in monitoring_services"
+
+- name: Validate Grafana's sign-in provider
+  ansible.builtin.assert:
+    that:
+      - _si.issuer | default('') is string and _si.issuer | default('') is match(_url_re)
+      - _si.auth_url | default('https://x') is match(_url_re)
+      - _si.logout_url | default('https://x') is match(_url_re)
+      - _si.token_path | default('/') is string and _si.token_path | default('/') is match('^/[A-Za-z0-9._~/-]*$')
+      - _si.project | default('') is string and _si.project | default('') is match('^[a-z][a-z0-9-]{0,22}$')
+      - _si.project | default('') is not match('^monitoring-')
+      - _si.host | default(inventory_hostname, true) in groups['all']
+      - _si.port | default('') | string is match('^[0-9]{1,5}$') and 1024 <= _si.port | int <= 65535
+      - _si.port | int not in [3000, 9090, 9093] + monitoring_grafana_postgres | map(attribute='port') | list
+      - _si.client_id | default('grafana') is string and _si.client_id | default('grafana') is match('^[A-Za-z0-9_.-]{1,64}$')
+      - _si.secret_var | default('vault_sso_client_grafana') is match('^[A-Za-z_][A-Za-z0-9_]*$')
+      - _si.name | default('x') is string and _si.name | default('x') is match('^[^\n;#]{1,40}$')
+      - _groups | reject('string') | list | length == 0
+      - _groups | reject('match', '^[A-Za-z0-9_.-]{1,64}$') | list | length == 0
+      - _groups | length > 0
+    fail_msg: >-
+      monitoring_grafana_sign_in needs issuer (the provider's issuer as
+      browsers reach it, https://sso.example.org/realms/staff), project (the
+      projects entry that runs the provider, not a monitoring- one), port
+      (its loopback port, 1024 to 65535, other than Grafana's links'
+      3000, 9090, 9093 and the databases'), and host (an inventory host)
+      if it runs elsewhere; client_id and each group letters, digits and
+      _ . -, the groups lists of names with at least one group in all;
+      auth_url and logout_url http(s) addresses, token_path a path.
+      Got {{ _si | to_json }}.
+    quiet: true
+  vars:
+    _si: "{{ monitoring_grafana_sign_in }}"
+    _url_re: '^https?://[A-Za-z0-9.:\[\]-]+(/[A-Za-z0-9._~/%-]*)?$'
+    _groups: >-
+      {{ [_si.admin_groups | default(['grafana-admins']), _si.editor_groups | default(['grafana-editors']),
+          _si.viewer_groups | default(['staff'])] | map('list') | flatten }}
+  when: "'grafana' in monitoring_services and monitoring_grafana_sign_in is mapping and monitoring_grafana_sign_in | length > 0"
+
+- name: Require the secret Grafana shares with its sign-in provider
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.vars', _var, default='') | string | length >= 16
+      - "'REPLACE' not in lookup('ansible.builtin.vars', _var, default='') | string"
+    fail_msg: >-
+      Grafana's sign-in needs the secret it shares with the provider in
+      {{ _var }} (secrets.yml, at least 16 characters; openssl rand -hex 32),
+      the same variable the provider's projects entry gives its client
+      {{ monitoring_grafana_sign_in.client_id | default('grafana') }}. Add it with:
+      ansible-vault edit {{ inventory_dir }}/group_vars/all/secrets.yml .
+    quiet: true
+  vars:
+    _var: "{{ monitoring_grafana_sign_in.secret_var | default('vault_sso_client_grafana') }}"
+  when: "'grafana' in monitoring_services and monitoring_grafana_sign_in is mapping and monitoring_grafana_sign_in | length > 0"
+  no_log: true
+
 # A Grafana at an outside site gets its files in a bundle, which carries no
 # database passwords: those stay on provisioned hosts.
 - name: Require Grafana on a provisioned host for its PostgreSQL databases

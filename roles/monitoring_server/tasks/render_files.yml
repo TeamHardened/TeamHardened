@@ -44,6 +44,7 @@
         {{ {} if 'grafana' not in _render_services else
            {'datasources/monitoring.yml': {'content': lookup('ansible.builtin.template', 'grafana-datasources.yml.j2',
                                                              template_vars=_render_vars)},
+            'grafana.ini': {'content': lookup('ansible.builtin.template', 'grafana.ini.j2', template_vars=_render_vars)},
             'dashboards/monitoring.yml': {'content': lookup('ansible.builtin.file', _sample ~ '/grafana/config/dashboards/monitoring.yml')},
             'dashboards/node-overview.json': {'content': lookup('ansible.builtin.file',
                                                                 _sample ~ '/grafana/config/dashboards/node-overview.json')}} }}

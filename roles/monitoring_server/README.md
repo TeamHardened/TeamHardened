@@ -25,7 +25,7 @@ On the monitoring server, Prometheus, Alertmanager and Grafana run as three root
 
 ### Three projects, written for you
 
-The three are the [monitoring samples](../../samples/monitoring/README.md), run as the projects `monitoring-prometheus`, `monitoring-alertmanager` and `monitoring-grafana`. You don't list them in `projects`: [the common role derives them](../common/vars/main.yml#L161 "§doc mon.projects") on the monitoring server, and the projects role runs them like any other, with the same isolation, updates, backups and checks. This role adds what only it knows: the scrape targets from the exporters' records, Prometheus' and Alertmanager's configuration, and the alert bridge. Their names, and the alert bridge's port, are [kept for it](../projects/tasks/validate.yml#L133 "§doc projects.reserved").
+The three are the [monitoring samples](../../samples/monitoring/README.md), run as the projects `monitoring-prometheus`, `monitoring-alertmanager` and `monitoring-grafana`. You don't list them in `projects`: [the common role derives them](../common/vars/main.yml#L168 "§doc mon.projects") on the monitoring server, and the projects role runs them like any other, with the same isolation, updates, backups and checks. This role adds what only it knows: the scrape targets from the exporters' records, Prometheus' and Alertmanager's configuration, and the alert bridge. Their names, and the alert bridge's port, are [kept for it](../projects/tasks/validate.yml#L133 "§doc projects.reserved").
 
 ### One host or several
 
@@ -51,9 +51,30 @@ monitoring_grafana_postgres_sources:
     password_var: vault_timescaledb_reader_password
 ```
 
-The database stays an ordinary project, in the host's `projects`, and the run does the rest: it [links Grafana to it](../common/vars/main.yml#L126 "§doc mon.postgres") as one project links to another (over the VPN when it runs on another host, which must run Podman), mounts the password into Grafana from the vault as a secret, and [adds a data source](templates/grafana-datasources.yml.j2#L46 "§doc mon.postgres-sources") that can't be changed in the web interface. A database removed from the list leaves Grafana too.
+The database stays an ordinary project, in the host's `projects`, and the run does the rest: it [links Grafana to it](../common/vars/main.yml#L133 "§doc mon.postgres") as one project links to another (over the VPN when it runs on another host, which must run Podman), mounts the password into Grafana from the vault as a secret, and [adds a data source](templates/grafana-datasources.yml.j2#L46 "§doc mon.postgres-sources") that can't be changed in the web interface. A database removed from the list leaves Grafana too.
 
 The role must only read. Grafana runs whatever SQL a dashboard holds, so with a role that may write, anyone who may edit a dashboard could change or delete the measurements. The sample's `reader` is read-only, and each of its queries ends after 60 seconds.
+
+### Signing in to Grafana with your single sign-on
+
+Grafana's admin account is one password for everyone who uses it, and Grafana can't tell them apart. With an identity provider, such as the Keycloak sample ([samples/README.md](../../samples/README.md)), each person signs in as themselves, with their own password and one-time code or through your Google or Microsoft accounts, and their groups there decide their role in Grafana. You give the provider in [`monitoring_grafana_sign_in`](../common/defaults/main/monitoring.yml#L144 "§doc mon.grafana-sign-in-setting"), and Grafana's address in [`monitoring_grafana_url`](../common/defaults/main/monitoring.yml#L128 "§doc mon.grafana-url-setting"), with its own WAF site in `monitoring_grafana_waf` if people should reach it without a tunnel:
+
+```yaml
+monitoring_grafana_url: https://grafana.example.org
+monitoring_grafana_waf: {server_names: [grafana.example.org], networks: [tailscale]}
+monitoring_grafana_sign_in:
+  issuer: https://sso.example.org/realms/staff
+  project: sso                       # the Keycloak sample's projects entry
+  port: 8180
+```
+
+and in the vault `vault_sso_client_grafana`, the secret the provider's entry gives its `grafana` client too. The run [writes Grafana's sign-in](templates/grafana.ini.j2#L23 "§doc mon.grafana-oidc") into `grafana.ini`:
+
+- **Who gets which role:** `grafana-admins` Admin, `grafana-editors` Editor, `staff` Viewer, by default, at every sign-in, so a change of groups at the provider counts at the person's next sign-in. Someone in none of them is refused, rather than let in as a Viewer.
+- **The browser only carries a code.** The person signs in on the provider's page; Grafana then fetches who they are from the provider itself, through a link to its loopback port, as it reaches Prometheus. Grafana's account still sends nothing out, so a sign-in through a provider on your network works while the internet is down. PKCE ties the code to the browser that asked for it.
+- **The admin account stays**, with its password from the vault: the way in while the provider is down or misconfigured. Keep that password for that day.
+
+The [checks](tasks/validate.yml#L199 "§doc mon.grafana-sign-in-check") refuse a sign-in without its secret, or with groups or addresses that would not fit in Grafana's file.
 
 ### The heartbeat
 
@@ -61,7 +82,7 @@ Alerting can't report its own failure: a dead monitoring host, a stopped Alertma
 
 The proof is the `Watchdog` alert, which every Prometheus fires all the time. Alertmanager passes it to the alert bridge every few minutes, and the bridge notes the time. Beside the bridge, `monitoring-heartbeat.timer` pings the check service only when every Prometheus' Watchdog arrived in the last 10 minutes and the mail queue holds nothing stuck for over an hour. One ping therefore covers Prometheus, its rules, Alertmanager, the bridge, the mail queue and the VPN between them. The ping is a bare request: the service learns when your pings arrive, and nothing about your hosts.
 
-The check service must not depend on anything it watches: not on a monitored host, and its notices must not go through your mail relay. [Healthchecks.io 🡽](https://healthchecks.io/) (open source, with a free tier) is one choice, or run one yourself at another provider. Create a check with a **period of 5 minutes and a grace time of 10**, and give the playbook its ping URL: the first run asks for it, and it's kept in the vault as `vault_monitoring_heartbeat_url`, since anyone holding it could send pings that hide an outage. [`monitoring_heartbeat_enabled: false`](../common/defaults/main/monitoring.yml#L128 "§doc mon.heartbeat-setting") turns it off, and every run then warns.
+The check service must not depend on anything it watches: not on a monitored host, and its notices must not go through your mail relay. [Healthchecks.io 🡽](https://healthchecks.io/) (open source, with a free tier) is one choice, or run one yourself at another provider. Create a check with a **period of 5 minutes and a grace time of 10**, and give the playbook its ping URL: the first run asks for it, and it's kept in the vault as `vault_monitoring_heartbeat_url`, since anyone holding it could send pings that hide an outage. [`monitoring_heartbeat_enabled: false`](../common/defaults/main/monitoring.yml#L177 "§doc mon.heartbeat-setting") turns it off, and every run then warns.
 
 ### A target worth protecting
 
@@ -77,7 +98,7 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 
 | Threat | Mitigation in the code |
 |---|---|
-| A bug in Prometheus, Alertmanager or Grafana taking the host | [each service a rootless project in its own account](../common/vars/main.yml#L161 "§doc mon.projects"), read-only and without capabilities ([the samples](../../samples/monitoring/README.md#what-is-hardened-and-why)) |
+| A bug in Prometheus, Alertmanager or Grafana taking the host | [each service a rootless project in its own account](../common/vars/main.yml#L168 "§doc mon.projects"), read-only and without capabilities ([the samples](../../samples/monitoring/README.md#what-is-hardened-and-why)) |
 | A tampered image | images pinned by digest in the samples' Compose files and `ci/image-digests.lock` |
 | Web interfaces reached by another local account, or alerts silenced | `127.0.0.1` only, guarded per account by the firewall, and [a password on every request](tasks/password.yml#L15 "§doc mon.secrets") |
 | A compromised service moving sideways or exfiltrating | links to the other two only; no egress and no DNS but Prometheus' to the exporters |
@@ -107,7 +128,7 @@ Alertmanager hands each notification to the **alert bridge**, a small sandboxed 
 >
 > Each project clones the monitoring sample's repository and runs its service's own Compose file. The host stays on the release this playbook pins, because the role writes the configuration from the playbook's copy of that release (`samples/monitoring`, which the control node needs checked out). To run a fork, set `monitoring_server_repo` to its URL and `monitoring_server_repo_branch` to the branch or tag to follow; its files must still fit the role's configuration.
 >
-> **In the code:** [the entries](../common/vars/main.yml#L161 "§doc mon.projects"), [the repository](../common/defaults/main/monitoring.yml#L66 "§doc mon.repo-setting"), [the configuration](tasks/render.yml#L13 "§doc mon.validated").
+> **In the code:** [the entries](../common/vars/main.yml#L168 "§doc mon.projects"), [the repository](../common/defaults/main/monitoring.yml#L66 "§doc mon.repo-setting"), [the configuration](tasks/render.yml#L13 "§doc mon.validated").
 
 </details>
 
@@ -321,9 +342,9 @@ The images are pinned in the [samples](../../samples/monitoring/README.md)' Comp
 
 ## Where it lives in the code
 
-- **Settings you change:** [on or off](../common/defaults/main/monitoring.yml#L6 "§doc mon.enable-setting"); [which host runs which service](../common/defaults/main/monitoring.yml#L54 "§doc mon.services-setting"); [outside sites](../common/defaults/main/monitoring.yml#L79 "§doc mon.sites-setting"); [Grafana's databases](../common/defaults/main/monitoring.yml#L102 "§doc mon.postgres-setting"); [the heartbeat](../common/defaults/main/monitoring.yml#L128 "§doc mon.heartbeat-setting"); [retention, timing and alert thresholds](defaults/main.yml#L10 "§doc mon.settings") and [the exporter's](../monitoring_exporter/defaults/main.yml#L10 "§doc mexp.settings"); `vault_monitoring_grafana_admin_password` and `vault_monitoring_heartbeat_url` (`secrets.yml`).
-- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc mon.overview") · [where it runs](../common/vars/main.yml#L45 "§doc mon.active") · [which host runs which service](../common/vars/main.yml#L52 "§doc mon.placement") · [the three projects](../common/vars/main.yml#L161 "§doc mon.projects") · [prerequisites](tasks/validate.yml#L9 "§doc mon.validate") · [the placement checked](tasks/validate.yml#L71 "§doc mon.placement-check") · [Grafana's databases](../common/vars/main.yml#L126 "§doc mon.postgres"), [checked](tasks/validate.yml#L128 "§doc mon.postgres-check") · [targets](tasks/targets.yml#L35 "§doc mon.targets") · [the shared password](tasks/password.yml#L15 "§doc mon.secrets") · [checked configuration](tasks/render.yml#L13 "§doc mon.validated") · [the bridge](tasks/bridge.yml#L36 "§doc mon.bridge") · [the heartbeat](tasks/heartbeat.yml#L14 "§doc mon.heartbeat") · [Grafana's admin password](tasks/grafana_admin.yml#L17 "§doc mon.grafana-admin") · [removal](tasks/main.yml#L71 "§doc mon.disable")
-- **Templates:** [Alertmanager's routing](templates/alertmanager.yml.j2#L22 "§doc mon.routing") · [Grafana's PostgreSQL sources](templates/grafana-datasources.yml.j2#L46 "§doc mon.postgres-sources") · [host rules](templates/rules/node.yml.j2#L20 "§doc mon.rules-node") · [stack rules](templates/rules/stack.yml.j2#L16 "§doc mon.rules-stack") · [the bridge socket](templates/monitoring-alert-bridge.socket.j2#L27 "§doc mon.bridge-socket") · [its sandbox](templates/monitoring-alert-bridge@.service.j2#L18 "§doc mon.bridge-sandbox") · [Watchdog's route](templates/alertmanager.yml.j2#L34 "§doc mon.routing-watchdog") · [the heartbeat's two steps](templates/monitoring-heartbeat.service.j2#L16 "§doc mon.heartbeat-unit")
+- **Settings you change:** [on or off](../common/defaults/main/monitoring.yml#L6 "§doc mon.enable-setting"); [which host runs which service](../common/defaults/main/monitoring.yml#L54 "§doc mon.services-setting"); [outside sites](../common/defaults/main/monitoring.yml#L79 "§doc mon.sites-setting"); [Grafana's databases](../common/defaults/main/monitoring.yml#L102 "§doc mon.postgres-setting"); [Grafana\'s sign-in](../common/defaults/main/monitoring.yml#L144 "§doc mon.grafana-sign-in-setting") and [address](../common/defaults/main/monitoring.yml#L128 "§doc mon.grafana-url-setting"); [the heartbeat](../common/defaults/main/monitoring.yml#L177 "§doc mon.heartbeat-setting"); [retention, timing and alert thresholds](defaults/main.yml#L10 "§doc mon.settings") and [the exporter's](../monitoring_exporter/defaults/main.yml#L10 "§doc mexp.settings"); `vault_monitoring_grafana_admin_password` and `vault_monitoring_heartbeat_url` (`secrets.yml`).
+- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc mon.overview") · [where it runs](../common/vars/main.yml#L45 "§doc mon.active") · [which host runs which service](../common/vars/main.yml#L52 "§doc mon.placement") · [the three projects](../common/vars/main.yml#L168 "§doc mon.projects") · [prerequisites](tasks/validate.yml#L9 "§doc mon.validate") · [the placement checked](tasks/validate.yml#L71 "§doc mon.placement-check") · [Grafana's databases](../common/vars/main.yml#L133 "§doc mon.postgres"), [checked](tasks/validate.yml#L128 "§doc mon.postgres-check") · [Grafana\'s sign-in, checked](tasks/validate.yml#L199 "§doc mon.grafana-sign-in-check") · [targets](tasks/targets.yml#L35 "§doc mon.targets") · [the shared password](tasks/password.yml#L15 "§doc mon.secrets") · [checked configuration](tasks/render.yml#L13 "§doc mon.validated") · [the bridge](tasks/bridge.yml#L36 "§doc mon.bridge") · [the heartbeat](tasks/heartbeat.yml#L14 "§doc mon.heartbeat") · [Grafana's admin password](tasks/grafana_admin.yml#L17 "§doc mon.grafana-admin") · [removal](tasks/main.yml#L71 "§doc mon.disable")
+- **Templates:** [Alertmanager's routing](templates/alertmanager.yml.j2#L22 "§doc mon.routing") · [Grafana's PostgreSQL sources](templates/grafana-datasources.yml.j2#L46 "§doc mon.postgres-sources") · [Grafana\'s sign-in](templates/grafana.ini.j2#L23 "§doc mon.grafana-oidc") · [host rules](templates/rules/node.yml.j2#L20 "§doc mon.rules-node") · [stack rules](templates/rules/stack.yml.j2#L16 "§doc mon.rules-stack") · [the bridge socket](templates/monitoring-alert-bridge.socket.j2#L27 "§doc mon.bridge-socket") · [its sandbox](templates/monitoring-alert-bridge@.service.j2#L18 "§doc mon.bridge-sandbox") · [Watchdog's route](templates/alertmanager.yml.j2#L34 "§doc mon.routing-watchdog") · [the heartbeat's two steps](templates/monitoring-heartbeat.service.j2#L16 "§doc mon.heartbeat-unit")
 - **Tests:** the [monitoring_server scenario](../../molecule/README.md#moleculemonitoring_server--prometheus-alertmanager-grafana-and-the-alert-bridge) runs Prometheus and Alertmanager on one Debian host and Grafana on another, on Podman (egress filtering on), linked over a stand-in VPN, and a Rocky host in TLS mode. It checks the hardened containers, that each host runs only its own services, scraping, who reaches each port, Grafana's password following the vault, the alert path to email and chat, the refused placements, and removal. A real VPN tunnel and a real mail relay are not covered.
 
 ## Trade-offs

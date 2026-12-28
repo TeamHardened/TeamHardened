@@ -120,6 +120,13 @@ monitoring_links: >-
                               'to_host': s.host | default(h, true), 'project': s.project,
                               'port': s.port | default(5432) | int}) -%}
     {%- endfor -%}
+    {#- The sign-in provider (monitoring_grafana_sign_in), on the same terms. -#}
+    {%- set si = hostvars[h].monitoring_grafana_sign_in | default({}) if h in groups['all'] else {} -%}
+    {%- if si is mapping and si.project is defined -%}
+      {%- set _ = out.append({'host': h, 'consumer': 'monitoring-grafana',
+                              'to_host': si.host | default(h, true), 'project': si.project,
+                              'port': si.port | default(0) | int}) -%}
+    {%- endif -%}
   {%- endfor -%}
   {{ out }}
 
@@ -180,11 +187,16 @@ monitoring_server_connects_to: >-
 #   - Removed with their data kept; monitoring_server_data_purge_enabled
 #     deletes it.
 monitoring_server_projects: >-
-  {{ monitoring_server_project_entries
-     | selectattr('name', 'in', monitoring_services | map('regex_replace', '^', 'monitoring-') | list)
-     | list
-     if (monitoring_server_active | bool) and container_platform in ['podman', 'docker']
-     else [] }}
+  {%- set out = [] -%}
+  {%- if (monitoring_server_active | bool) and container_platform in ['podman', 'docker'] -%}
+    {%- for e in monitoring_server_project_entries
+          if e.name in monitoring_services | map('regex_replace', '^', 'monitoring-') | list -%}
+      {#- Grafana's WAF site (monitoring_grafana_waf), on Grafana's port. -#}
+      {%- set _ = out.append(e | combine({'waf': monitoring_grafana_waf | combine({'upstream_port': 3000})})
+                             if e.name == 'monitoring-grafana' and monitoring_grafana_waf else e) -%}
+    {%- endfor -%}
+  {%- endif -%}
+  {{ out }}
 
 # The three entries (YAML, each value one expression, so lists and mappings
 # stay lists and mappings). Read only through monitoring_server_projects.
@@ -230,14 +242,20 @@ monitoring_server_project_entries:
     repo: "{{ monitoring_server_repo }}"
     branch: "{{ monitoring_server_repo_branch | default('', true) or samples_pinned.monitoring }}"
     compose_file: grafana/docker-compose.yml
-    # Each PostgreSQL database's password (monitoring_grafana_postgres),
-    # mounted into the grafana service, whose Compose file does not name it.
+    # Each PostgreSQL database's password (monitoring_grafana_postgres), and
+    # the secret Grafana shares with its sign-in provider
+    # (monitoring_grafana_sign_in), mounted into the grafana service, whose
+    # Compose file does not name them.
     secrets: >-
       {%- set out = [{'name': 'admin_password', 'var': 'vault_monitoring_grafana_admin_password'},
                      {'name': 'web_password', 'var': 'monitoring_server_web_password'}] -%}
       {%- for s in monitoring_grafana_postgres -%}
         {%- set _ = out.append({'name': s.secret, 'var': s.password_var | default(''), 'services': ['grafana']}) -%}
       {%- endfor -%}
+      {%- if monitoring_grafana_sign_in -%}
+        {%- set _ = out.append({'name': 'sso_client_secret', 'services': ['grafana'],
+                                'var': monitoring_grafana_sign_in.secret_var | default('vault_sso_client_grafana')}) -%}
+      {%- endif -%}
       {{ out }}
     configs:
       - service: grafana
