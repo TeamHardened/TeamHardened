@@ -15,6 +15,7 @@
             waf: "{{ {'server_names': ['vpn.molecule.test'], 'upstream_port': 20006} | combine(case.waf) }}"
         bunkerweb_settings: "{{ {'AUTO_LETS_ENCRYPT': case.le | default('no')} }}"
         bunkerweb_interfaces: "{{ case.interfaces | default([]) }}"
+        bunkerweb_sign_in: "{{ case.sign_in | default({}) }}"
         bunkerweb_dns_provider: "{{ case.provider | default('') }}"
         vault_bunkerweb_dns_credentials: "{{ case.credentials | default({}) }}"
         tailscale_enabled: false

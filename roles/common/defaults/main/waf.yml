@@ -171,6 +171,14 @@ bunkerweb_interfaces: []
 # certificate for any name in the zone.
 bunkerweb_dns_provider: ""
 
+# §doc bw.sign-in — A sign-in in front of pages that have none
+# Learn: roles/bunkerweb/README.md#a-sign-in-for-pages-that-have-none
+# The sign-on proxy the WAF asks "who is this?" for each request to a site
+# with waf.sign_in: an oauth2-proxy on this host's loopback, such as the
+# Keycloak sample's (its signon.yml): {project: <its projects entry>,
+# port: <its loopback port>}. {} = none.
+bunkerweb_sign_in: {}
+
 # §doc bw.database-settings — The database choice
 # Learn: roles/bunkerweb/README.md#the-database
 # BunkerWeb's settings database.

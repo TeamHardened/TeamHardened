@@ -1390,17 +1390,31 @@
         waf: {}
         interfaces: [nosuch0]
         check: Require each of bunkerweb_interfaces to exist on this host
-      # Accepted: a VPN-only site with its DNS challenge, and one public
-      # site that VPN users reach too.
+      - { name: "a sign-in as a string", waf: { sign_in: "yes" }, check: site }
+      - { name: "a sign-in with an unknown key", waf: { sign_in: { group: [staff] } }, check: site }
+      - { name: "a sign-in group with a space", waf: { sign_in: { groups: [a b] } }, check: site }
+      - { name: "a path under the proxy's own", waf: { sign_in: true, paths: [/oauth2/x] }, check: site }
+      - { name: "a setting the sign-in owns", waf: { sign_in: true, settings: { REVERSE_PROXY_HEADERS: "X-User x" } }, check: site }
+      - { name: "a sign-in without the proxy", waf: { sign_in: true }, check: signon }
+      - name: "a sign-in on the site's own port"
+        waf: { sign_in: true }
+        sign_in: { project: vpnsite, port: 20006 }
+        check: signon
+      # Accepted: a VPN-only site with its DNS challenge, one public
+      # site that VPN users reach too, and one behind the sign-on proxy.
       - name: "a VPN-only site with the DNS challenge"
         waf: { networks: [wireguard], paths: [/dashboard/, /api], websockets: true }
         le: "yes"
         provider: cloudflare
         credentials: { dns_cloudflare_api_token: molecule-token }
       - { name: "a site for the internet and the VPN", waf: { networks: [wireguard, public] } }
+      - name: "a site with a sign-in for one group"
+        waf: { networks: [wireguard], sign_in: { groups: [staff] } }
+        sign_in: { project: vpnsite, port: 4180 }
     _waf_checks:
       site: Validate each WAF site
       need: Require what each site's networks and certificate need
+      signon: Require the sign-on proxy for the sites with a sign-in
   tasks:
     - name: Start the list of refusals
       ansible.builtin.set_fact:

@@ -32,6 +32,12 @@
                                 'networks': p.waf.networks | default(['public']),
                                 'paths': p.waf.paths | default([]),
                                 'websockets': p.waf.websockets | default(false),
+                                'sign_in': true if p.waf.sign_in | default(false) is mapping
+                                           else p.waf.sign_in | default(false),
+                                'sign_in_keys': p.waf.sign_in.keys() | list
+                                                if p.waf.sign_in | default(false) is mapping else [],
+                                'sign_in_groups': (p.waf.sign_in.groups | default([]))
+                                                  if p.waf.sign_in | default(false) is mapping else [],
                                 'certificate': p.waf.certificate
                                                | default('http' if 'public' in p.waf.networks | default(['public']) else 'dns'),
                                 'lets_encrypt': (p.waf.settings | default({})).AUTO_LETS_ENCRYPT
@@ -70,6 +76,11 @@
       - item.paths | map('string') | reject('match', '^/[A-Za-z0-9._~/-]*$') | list | length == 0
       - item.paths | unique | length == item.paths | length
       - item.certificate in ['http', 'dns']
+      - item.sign_in is boolean
+      - item.sign_in_keys | difference(['groups']) | length == 0
+      - item.sign_in_groups is sequence and item.sign_in_groups is not string
+      - item.sign_in_groups | map('string') | reject('match', '^[A-Za-z0-9_.-]{1,64}$') | list | length == 0
+      - item.paths | select('match', '^/oauth2(/|$)') | list | length == 0
       # What networks, paths, websockets and certificate set, and secrets
       - item.given.keys() | select('match', _owned) | list | length == 0
       - item.paranoia_problem == ''
@@ -82,7 +93,8 @@
       BunkerWeb setting names (A-Z, 0-9, _) with single-line values;
       networks a list of public, tailscale, wireguard and strongswan;
       paths a list of distinct paths, each starting with / (letters, digits
-      and . _ ~ / -); websockets true or false; certificate http or dns.
+      and . _ ~ / -), none under /oauth2 (the sign-in's); websockets true or
+      false; certificate http or dns; sign_in true, false or {groups: [<group>]}.
       {% if item.given.keys() | select('match', _owned) | list %}settings may not set
       {{ item.given.keys() | select('match', _owned) | join(', ') }}: networks, paths,
       websockets and certificate set them, and DNS credentials come from
@@ -92,7 +104,10 @@
       Got: {{ item | combine({'settings': item.settings.keys() | list}) | to_json }}
     quiet: true
   vars:
-    _owned: '^(REVERSE_PROXY_(HOST|URL|WS)(_[0-9]+)?|LETS_ENCRYPT_(CHALLENGE|DNS_PROVIDER|DNS_CREDENTIAL_.*)|CUSTOM_CONF_SERVER_HTTP_networks)$'
+    # The settings networks, paths, websockets, certificate and sign_in
+    # write (a site with a sign-in: its headers too), and secrets.
+    _owned: >-
+      ^(REVERSE_PROXY_(HOST|URL|WS|AUTH_REQUEST|AUTH_REQUEST_SIGNIN_URL|AUTH_REQUEST_SET{{ '|HEADERS' if item.sign_in else '' }})(_[0-9]+)?|LETS_ENCRYPT_(CHALLENGE|DNS_PROVIDER|DNS_CREDENTIAL_.*)|CUSTOM_CONF_SERVER_HTTP_networks)$
   loop: "{{ bunkerweb_sites }}"
   loop_control:
     label: "{{ item.project }}"
@@ -209,3 +224,33 @@
       {%- else -%}{{ vpn }}
       {%- endif -%}
     bunkerweb_waf_public: "{{ bunkerweb_sites | selectattr('networks', 'contains', 'public') | list | length > 0 }}"
+
+# §doc bw.sign-in-checks — What a site with a sign-in needs
+# The sign-on proxy must be a project on this host, on a loopback port of
+# its own: the WAF's account may reach it, as it reaches the upstreams.
+- name: Require the sign-on proxy for the sites with a sign-in
+  ansible.builtin.assert:
+    that:
+      - bunkerweb_sign_in is mapping
+      - bunkerweb_sign_in.project | default('') in host_projects | map(attribute='name') | list
+      - bunkerweb_sign_in.port | default(0) | int >= 1024
+      - bunkerweb_sign_in.port | default(0) | int <= 65535
+      - bunkerweb_sign_in.port | default(0) | int not in bunkerweb_sites | map(attribute='upstream_port') | list
+      - bunkerweb_sign_in.port | default(0) | int not in [bunkerweb_http_port, bunkerweb_https_port]
+    fail_msg: >-
+      {{ bunkerweb_sites | selectattr('sign_in') | map(attribute='project') | join(', ') }}
+      ask for a sign-in (waf.sign_in), which needs bunkerweb_sign_in:
+      {project: <the projects entry of the sign-on proxy on this host, such
+      as the Keycloak sample's>, port: <its loopback port, 1024-65535, no
+      site's upstream_port>}. Now: {{ bunkerweb_sign_in | to_json }}
+      (roles/bunkerweb/README.md#a-sign-in-for-pages-that-have-none).
+    quiet: true
+  when: bunkerweb_sites | selectattr('sign_in') | list | length > 0
+
+- name: Note the sign-on proxy as an upstream of the WAF
+  ansible.builtin.set_fact:
+    # The WAF's account may connect to it on loopback, and only the
+    # proxy's own account and root besides (the projects role's guard).
+    bunkerweb_sign_in_upstreams: >-
+      {{ [{'project': bunkerweb_sign_in.project, 'upstream_port': bunkerweb_sign_in.port | int}]
+         if bunkerweb_sites | selectattr('sign_in') | list | length > 0 else [] }}

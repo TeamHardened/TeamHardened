@@ -218,6 +218,8 @@ projects: []
 #     paths: []                        # Compose: only these paths of the service, such as
 #                                      # [/dashboard/] (each a prefix); [] = all of it
 #     websockets: false                # Compose: true lets WebSocket connections through
+#     sign_in: false                   # Compose: true, or {groups: [staff]}, lets only people
+#                                      # signed in through bunkerweb_sign_in's proxy reach it
 #                                      # See roles/bunkerweb/README.md#sites-for-vpn-users-only
 #
 # §doc projects.wordpress-sample — The WordPress sample, ready to copy

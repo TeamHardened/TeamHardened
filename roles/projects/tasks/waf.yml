@@ -49,8 +49,8 @@
              + ([{'port': bunkerweb_database_port | int, 'proto': 'tcp', 'dest': bunkerweb_database_address,
                   'comment': 'WAF: external database ' ~ bunkerweb_database_tls_name}]
                 if bunkerweb_database == 'external' else []) }}
-        waf_upstreams: "{{ bunkerweb_sites }}"
+        waf_upstreams: "{{ bunkerweb_sites + bunkerweb_sign_in_upstreams }}"
         # The only loopback ports the WAF's account may reach: its upstreams
         # (and DNS). On rootless Docker this also maps the host's loopback
         # into the account's daemon, which is how the WAF reaches them.
-        host_loopback: "{{ bunkerweb_sites | map(attribute='upstream_port') | map('int') | list }}"
+        host_loopback: "{{ (bunkerweb_sites + bunkerweb_sign_in_upstreams) | map(attribute='upstream_port') | map('int') | list }}"
