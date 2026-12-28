@@ -86,16 +86,19 @@
     _dupes: "{{ _claims | port_conflicts }}"
 
 # log_alerts (log_alerts.yml): `mode` immediate or digest, and the JSON field
-# that holds an event's source address.
+# that holds an event's source address; or `mode` report, whose events carry
+# their own summary, so it needs no field.
 - name: Validate log alert settings
   ansible.builtin.assert:
     that:
-      - item.log_alerts.mode | default('') in ['immediate', 'digest']
-      - item.log_alerts.source_field | default('') is match('^[A-Za-z0-9_]{1,64}$')
+      - item.log_alerts.mode | default('') in ['immediate', 'digest', 'report']
+      - >-
+        item.log_alerts.mode == 'report'
+        or item.log_alerts.source_field | default('') is match('^[A-Za-z0-9_]{1,64}$')
     fail_msg: >-
-      projects '{{ item.name }}' log_alerts needs mode (immediate or digest) and
-      source_field (the JSON field with the source address, e.g. src_ip).
-      Got: {{ item.log_alerts }}
+      projects '{{ item.name }}' log_alerts needs mode (immediate, digest or
+      report); immediate and digest also need source_field (the JSON field with
+      the source address, e.g. src_ip). Got: {{ item.log_alerts }}
     quiet: true
   loop: "{{ host_projects | selectattr('log_alerts', 'defined') | list }}"
   loop_control:

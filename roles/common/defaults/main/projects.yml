@@ -83,7 +83,9 @@
 #                      journal lines and bans the addresses (crowdsec role)
 #   log_alerts       — {mode: immediate | digest, source_field: <JSON field
 #                      with the source address>}: alerts from its JSON events,
-#                      at once per new address, or a daily digest
+#                      at once per new address, or a daily digest; or
+#                      {mode: report}: one alert per JSON line with a
+#                      "summary" (and optional severity, detail)
 #
 # The firewall fields are optional. Omit or leave empty for services that
 # need no new firewall rules (e.g. services reached exclusively via SSH

@@ -25,7 +25,7 @@ On the monitoring server, Prometheus, Alertmanager and Grafana run as three root
 
 ### Three projects, written for you
 
-The three are the [monitoring samples](../../samples/monitoring/README.md), run as the projects `monitoring-prometheus`, `monitoring-alertmanager` and `monitoring-grafana`. You don't list them in `projects`: [the common role derives them](../common/vars/main.yml#L168 "§doc mon.projects") on the monitoring server, and the projects role runs them like any other, with the same isolation, updates, backups and checks. This role adds what only it knows: the scrape targets from the exporters' records, Prometheus' and Alertmanager's configuration, and the alert bridge. Their names, and the alert bridge's port, are [kept for it](../projects/tasks/validate.yml#L133 "§doc projects.reserved").
+The three are the [monitoring samples](../../samples/monitoring/README.md), run as the projects `monitoring-prometheus`, `monitoring-alertmanager` and `monitoring-grafana`. You don't list them in `projects`: [the common role derives them](../common/vars/main.yml#L168 "§doc mon.projects") on the monitoring server, and the projects role runs them like any other, with the same isolation, updates, backups and checks. This role adds what only it knows: the scrape targets from the exporters' records, Prometheus' and Alertmanager's configuration, and the alert bridge. Their names, and the alert bridge's port, are [kept for it](../projects/tasks/validate.yml#L136 "§doc projects.reserved").
 
 ### One host or several
 

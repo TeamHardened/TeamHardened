@@ -14,6 +14,13 @@ event from that address.
   mode: immediate   one alert per run for addresses not alerted on in the
                     last 24 hours: a tripwire, where any touch matters
   mode: digest      one summary a day: a public honeypot, touched all day
+  mode: report      one alert per line the project writes as its own report:
+                    a JSON object with "summary" (the alert's subject) and,
+                    if given, "severity" (one of host-alert's: info, notice,
+                    warning, err, crit) and "detail"; such as the Headscale
+                    sample's watch, on a change to who may reach what. At
+                    most MAX_REPORTS a run; the rest in one alert that says
+                    how many
 
 Every alert goes through host-alert (the one alert path). The email carries
 the summary; the report with the events is kept root-only.
@@ -31,6 +38,8 @@ STATE_DIR = "/var/lib/project-log-alerts"
 QUIET = 24 * 3600  # an address alerted on is not repeated for a day (immediate)
 DIGEST = 24 * 3600  # one digest a day
 MAX_LINES = 20  # addresses listed in a report
+MAX_REPORTS = 10  # report-mode alerts a run: a project cannot flood the mailbox
+SEVERITIES = ("info", "notice", "warning", "err", "crit")  # host-alert's
 
 
 def load(path, default):
@@ -48,8 +57,8 @@ def save(path, data):
     os.replace(tmp, path)
 
 
-def events(uid, cursor_file, field):
-    """(address, short description) of each new event of the account.
+def json_lines(uid, cursor_file):
+    """Each new journal line of the account that is a JSON object.
 
     --all: without it, JSON output replaces a message over 4 KB with null,
     so an attacker who tried a very long user name raised no alert."""
@@ -66,12 +75,19 @@ def events(uid, cursor_file, field):
         if isinstance(msg, list):  # journald hands text with control characters over as bytes
             msg = bytes(msg).decode("utf-8", "replace")
         if not isinstance(msg, str) or not msg.startswith("{"):
-            continue  # not one of the honeypot's JSON events
+            continue  # not one of the project's JSON events
         try:
             event = json.loads(msg)
         except ValueError:
             continue
-        src = event.get(field) if isinstance(event, dict) else None
+        if isinstance(event, dict):
+            yield event
+
+
+def events(uid, cursor_file, field):
+    """(address, short description) of each new event of the account."""
+    for event in json_lines(uid, cursor_file):
+        src = event.get(field)
         if not src or not isinstance(src, str):
             continue
         kind = event.get("eventid") or event.get("logtype") or "event"
@@ -92,16 +108,41 @@ def summary(sources):
             for src, v in top]
 
 
+def printable(text, limit):
+    """A project's own text, without control characters, for a subject."""
+    return "".join(c if c.isprintable() else " " for c in str(text))[:limit]
+
+
+def run_reports(name, uid):
+    """mode: report — each report line is an alert, up to MAX_REPORTS."""
+    reports = [e for e in json_lines(uid, os.path.join(STATE_DIR, name + ".cursor"))
+               if isinstance(e.get("summary"), str) and e["summary"].strip()]
+    for e in reports[:MAX_REPORTS]:
+        severity = e.get("severity") if e.get("severity") in SEVERITIES else "warning"
+        detail = json.dumps(e.get("detail"), indent=2, sort_keys=True, default=str)[:4000]
+        alert(name, severity, printable(name + ": " + e["summary"], 120),
+              ["Project %s reported:" % name, "", "  " + printable(e["summary"], 300), "",
+               printable(detail, 4000) if e.get("detail") is not None else "(no detail)",
+               "", "Its log: sudo project-logs %s" % name])
+    if len(reports) > MAX_REPORTS:
+        alert(name, "warning", "%s: %d more reports" % (name, len(reports) - MAX_REPORTS),
+              ["Project %s reported %d more changes in one minute than are sent one by one." % (name, len(reports) - MAX_REPORTS),
+               "", "Every one: sudo project-logs %s" % name])
+
+
 def run_project(name, project, now):
     cfg = project.get("log_alerts") or {}
     mode = cfg.get("mode")
     field = cfg.get("source_field")
-    if mode not in ("immediate", "digest") or not field:
+    if mode not in ("immediate", "digest", "report") or (mode != "report" and not field):
         return
     try:
         uid = pwd.getpwnam(project["account"]).pw_uid
     except KeyError:
         return  # the account is not created yet
+    if mode == "report":
+        run_reports(name, uid)
+        return
     state_path = os.path.join(STATE_DIR, name + ".json")
     state = load(state_path, {})
     seen = {}
