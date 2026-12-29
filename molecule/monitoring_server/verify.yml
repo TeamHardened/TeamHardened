@@ -283,13 +283,16 @@
     # The site's Alertmanager sends this Prometheus' Watchdog to the bridge's
     # /heartbeat over the stand-in VPN; the heartbeat pings the webhook sink.
 
-    - name: Wait for the bridge to record this Prometheus' Watchdog
+    # And Grafana's (monitoring_grafana_files has alert rules): the heartbeat
+    # waits for both.
+    - name: Wait for the bridge to record this Prometheus' Watchdog, and Grafana's
       ansible.builtin.stat:
-        path: /var/lib/monitoring-alert-bridge/watchdog/monserver-debian13
+        path: "/var/lib/monitoring-alert-bridge/watchdog/{{ item }}"
       register: watchdog
       until: watchdog.stat.exists
       retries: 30
       delay: 5
+      loop: [monserver-debian13, grafana-mongrafana-debian13]
 
     - name: Read the alert lines and the egress rules
       ansible.builtin.shell: |
@@ -326,6 +329,14 @@
         echo "pings: $(cat {{ sink }}/heartbeat.log 2>/dev/null | wc -l)"
         journalctl -u monitoring-heartbeat --since "$since" --no-pager | grep 'No heartbeat this time' || true
         touch /var/lib/monitoring-alert-bridge/watchdog/monserver-debian13
+        # Only Grafana silent: no ping either.
+        sleep 1
+        since=$(date '+%Y-%m-%d %H:%M:%S')
+        touch -d '-20 minutes' /var/lib/monitoring-alert-bridge/watchdog/grafana-mongrafana-debian13
+        systemctl start monitoring-heartbeat.service
+        echo "grafana-stale-pings: $(cat {{ sink }}/heartbeat.log 2>/dev/null | wc -l)"
+        journalctl -u monitoring-heartbeat --since "$since" --no-pager | grep 'No heartbeat this time' || true
+        touch /var/lib/monitoring-alert-bridge/watchdog/grafana-mongrafana-debian13
       register: hb_stale
       changed_when: true
 
@@ -358,6 +369,8 @@
           - (hb_fresh.content | default('') | b64decode) == 'GET\n'
           - "'pings: 0' in hb_stale.stdout"
           - "'last Watchdog from Prometheus monserver-debian13' in hb_stale.stdout"
+          - "'grafana-stale-pings: 0' in hb_stale.stdout"
+          - "'last Watchdog from Grafana on mongrafana-debian13' in hb_stale.stdout"
           - "'mail deferred' in hb_deferred.stdout and 'TESTQ' in hb_deferred.stdout"
           - "'rc: 1' in hb_deferred.stdout"
         fail_msg: "{{ hb_side.stdout }} / {{ hb_fresh.content | default('') | b64decode }} / {{ hb_stale.stdout }} / {{ hb_deferred.stdout }}"
@@ -626,6 +639,58 @@
         user: admin
         password: "{{ grafana_password }}"
         force_basic_auth: true
+
+    # monitoring_grafana_files (grafana-files/): the deployment's dashboard
+    # in a folder of its own, and its alert rule, with Grafana's Watchdog,
+    # firing at the deployment's Alertmanager (the outside site's), where
+    # Grafana sends its alerts alone.
+    - name: Read the deployment's dashboard, and where Grafana sends alerts
+      ansible.builtin.uri:
+        url: "{{ grafana }}{{ item }}"
+        user: admin
+        password: "{{ grafana_password }}"
+        force_basic_auth: true
+        return_content: true
+      loop:
+        - /api/dashboards/uid/molecule-plant
+        - /api/v1/ngalert/admin_config
+      register: own_files
+
+    - name: Assert the dashboard's folder and Grafana's Alertmanager choice
+      ansible.builtin.assert:
+        that:
+          - own_files.results[0].json.dashboard.title == 'Plant (test)'
+          - own_files.results[0].json.meta.folderTitle == 'This deployment'
+          - own_files.results[0].json.meta.provisioned
+          - own_files.results[1].json.alertmanagersChoice == 'external'
+        fail_msg: "{{ own_files.results | map(attribute='json') | list | to_json }}"
+
+    - name: Wait for Grafana's alerts at Alertmanager
+      ansible.builtin.uri:
+        url: "{{ grafana }}/api/alertmanager/monitoring-alertmanager/api/v2/alerts"
+        user: admin
+        password: "{{ grafana_password }}"
+        force_basic_auth: true
+        return_content: true
+      register: am_alerts
+      vars:
+        _names: "{{ am_alerts.json | default([]) | map(attribute='labels') | selectattr('grafana_folder', 'defined') | map(attribute='alertname') | list }}"
+      until:
+        - "'PlantTest' in _names"
+        - "'Watchdog' in _names"
+      retries: 30
+      delay: 10
+
+    - name: Assert Grafana's Watchdog carries the name the heartbeat waits for
+      ansible.builtin.assert:
+        that:
+          - _wd | length == 1
+          - _wd[0].monitoring_server == 'grafana-mongrafana-debian13'
+          - _wd[0].severity == 'none'
+      vars:
+        _wd: >-
+          {{ am_alerts.json | map(attribute='labels') | selectattr('grafana_folder', 'defined')
+             | selectattr('alertname', 'equalto', 'Watchdog') | list }}
 
     # Only Grafana's account may reach the ports it links to on the other
     # host. Here egress filtering would refuse another account too, so the

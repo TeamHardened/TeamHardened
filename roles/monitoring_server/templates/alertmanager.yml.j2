@@ -44,6 +44,19 @@ route:
       group_wait: 10s
       group_interval: 1m
       repeat_interval: 4m
+{# §doc mon.routing-grafana — Grafana's alerts, grouped by name #}
+    # Grafana's alerts (rules on a database's measurements: every alert
+    # Grafana sends has its grafana_folder label) are about a plant or a
+    # process, not a host: grouped by name alone, since their instance
+    # label means nothing. By severity under it, as below.
+    - receiver: alert-bridge
+      matchers: ['grafana_folder=~".+"']
+      group_by: [alertname]
+      routes:
+        - receiver: alert-bridge
+          matchers: ['severity="critical"']
+          group_wait: 10s
+          repeat_interval: {{ monitoring_alertmanager_critical_repeat_interval }}
     - receiver: alert-bridge
       matchers: ['severity="critical"']
       group_wait: 10s

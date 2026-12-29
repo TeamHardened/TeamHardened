@@ -125,6 +125,19 @@ monitoring_outside_sites: []
 # Learn: roles/monitoring_server/README.md#more-databases-for-grafana
 monitoring_grafana_postgres_sources: []
 
+# §doc mon.grafana-files-setting — Dashboards and alert rules of your own
+# A folder in the deployment (relative to it, such as grafana, or an
+# absolute path) whose
+# dashboards/*.json become Grafana dashboards, in a folder of their own
+# (monitoring_grafana_files_folder), and whose alerting/*.yml are
+# Grafana's alert provisioning files (rules, contact points, policies). On
+# the host that runs Grafana, read-only like the role's own: a change is a
+# commit in the deployment, checked before it replaces the live file, and
+# Grafana restarts with it. "" = none.
+# Learn: roles/monitoring_server/README.md#dashboards-and-alert-rules-of-your-own
+monitoring_grafana_files: ""
+monitoring_grafana_files_folder: This deployment
+
 # §doc mon.grafana-url-setting — Where people open Grafana
 # Grafana's own address, as people type it: its WAF site
 # (https://grafana.example.org) or, through an SSH tunnel to its admin

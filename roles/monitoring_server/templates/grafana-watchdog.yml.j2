@@ -1,0 +1,34 @@
+# {{ ansible_managed | default('Managed by Ansible') }} (role: monitoring_server)
+{# §doc mon.grafana-watchdog — Grafana's Watchdog #}
+# Grafana's Watchdog: an alert rule that always fires, as Prometheus' does
+# (watchdog.yml in the monitoring sample). Grafana sends it to Alertmanager
+# with the deployment's own alerts, and Alertmanager routes it to the
+# heartbeat. While the heartbeat hears it, Grafana evaluates its rules and
+# its alerts arrive; when it stops, so do the pings, and the outside check
+# reports it. Its expression needs no data source: the number 1, which
+# counts as firing.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: watchdog
+    folder: {{ monitoring_grafana_files_folder | to_json }}
+    interval: 1m
+    rules:
+      - uid: monitoring-grafana-watchdog
+        title: Watchdog
+        condition: A
+        data:
+          - refId: A
+            datasourceUid: __expr__
+            model:
+              refId: A
+              type: math
+              expression: "1"
+        noDataState: Alerting
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: none
+          monitoring_server: {{ ('grafana-' ~ monitoring_server_place) | to_json }}
+        annotations:
+          summary: "Grafana's alerting works: this alert always fires"

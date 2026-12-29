@@ -1,6 +1,7 @@
 ---
 # =============================================================================
-# tasks/grafana_admin.yml — Grafana's admin password follows the vault
+# tasks/grafana_admin.yml — Grafana's admin password follows the vault, and
+# its alerts go to Alertmanager alone
 #
 # Included at the end of the projects role (roles/projects/tasks/main.yml),
 # once the monitoring-grafana project runs.
@@ -48,3 +49,39 @@
   when:
     - not ansible_check_mode
     - _monitoring_server_grafana_login.status == 401
+
+# §doc mon.grafana-alertmanager — Grafana's alerts to Alertmanager alone
+# Grafana's own alert rules (monitoring_grafana_files) go to the
+# deployment's Alertmanager, which receives them (its data source:
+# handleGrafanaManagedAlerts), and from there along the one path every alert
+# takes. By default Grafana also hands them to its built-in Alertmanager,
+# whose contact points would need Grafana to send mail itself, which its
+# account may not. Only Grafana's API sets this choice, so it is read on
+# every run (404 until a choice is made) and set unless it is external.
+- name: Read where Grafana sends its alerts
+  ansible.builtin.uri:
+    url: http://127.0.0.1:3000/api/v1/ngalert/admin_config
+    user: "{{ monitoring_server_grafana_admin_user }}"
+    password: "{{ vault_monitoring_grafana_admin_password }}"
+    force_basic_auth: true
+    status_code: [200, 404]
+  register: _monitoring_server_grafana_am
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Send Grafana's alerts to Alertmanager alone
+  ansible.builtin.uri:
+    url: http://127.0.0.1:3000/api/v1/ngalert/admin_config
+    method: POST
+    user: "{{ monitoring_server_grafana_admin_user }}"
+    password: "{{ vault_monitoring_grafana_admin_password }}"
+    force_basic_auth: true
+    body_format: json
+    body: {alertmanagersChoice: external}
+    status_code: [201, 200]
+  no_log: true
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    # 404: no choice was ever made, which means Grafana's default (all).
+    - (_monitoring_server_grafana_am.json | default({})).alertmanagersChoice | default('') != 'external'

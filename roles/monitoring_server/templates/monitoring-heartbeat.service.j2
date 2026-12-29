@@ -22,7 +22,7 @@ Type=oneshot
 ExecCondition=!/usr/bin/python3 -I {{ monitoring_server_heartbeat_script }} check \
   --watchdog-dir {{ monitoring_server_bridge_state_dir }}/watchdog \
   --max-age {{ monitoring_server_heartbeat_max_age }} \
-  --max-deferred {{ monitoring_server_heartbeat_max_deferred }}{% for p in monitoring_placement.prometheus %} \
+  --max-deferred {{ monitoring_server_heartbeat_max_deferred }}{% for p in monitoring_placement.prometheus + monitoring_grafana_watchdogs %} \
   --prometheus {{ p }}{% endfor %}
 
 # The ping: an account of its own, no privileges, the URL as a credential

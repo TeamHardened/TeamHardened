@@ -40,14 +40,16 @@ def check(args):
     problems = []
     for name in args.prometheus:
         path = os.path.join(args.watchdog_dir, name)
+        # A Grafana's Watchdog rule is named grafana-<host> (its alerting).
+        who = ('Grafana on ' + name[len('grafana-'):]) if name.startswith('grafana-') else ('Prometheus ' + name)
         try:
             age = now - os.stat(path).st_mtime
         except FileNotFoundError:
-            problems.append('no Watchdog from Prometheus %s yet' % name)
+            problems.append('no Watchdog from %s yet' % who)
             continue
         if age > args.max_age:
-            problems.append('last Watchdog from Prometheus %s %d s ago (limit %d s)'
-                            % (name, age, args.max_age))
+            problems.append('last Watchdog from %s %d s ago (limit %d s)'
+                            % (who, age, args.max_age))
     if not args.prometheus:
         problems.append('no Prometheus to hear from (--prometheus)')
 

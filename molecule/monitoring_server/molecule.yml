@@ -186,6 +186,8 @@ provisioner:
             database: metrics
             user: reader
             password_var: vault_timescaledb_reader_password
+        # The deployment's own dashboard and alert rule (grafana-files/).
+        monitoring_grafana_files: "${MOLECULE_SCENARIO_DIRECTORY}/grafana-files"
       monsite-debian13:
         ansible_python_interpreter: /usr/bin/python3
       monhost-rockylinux10:

@@ -47,7 +47,43 @@
             'grafana.ini': {'content': lookup('ansible.builtin.template', 'grafana.ini.j2', template_vars=_render_vars)},
             'dashboards/monitoring.yml': {'content': lookup('ansible.builtin.file', _sample ~ '/grafana/config/dashboards/monitoring.yml')},
             'dashboards/node-overview.json': {'content': lookup('ansible.builtin.file',
-                                                                _sample ~ '/grafana/config/dashboards/node-overview.json')}} }}
+                                                                _sample ~ '/grafana/config/dashboards/node-overview.json')}}
+           | combine(_own if _render_vars.monitoring_server_place == inventory_hostname else {}) }}
   vars:
     _sample: "{{ role_path }}/../../samples/monitoring"
+    # §doc mon.grafana-files — The deployment's own dashboards and alert rules
+    # monitoring_grafana_files (validate.yml checks them first): each
+    # dashboard in dashboards-own/, which a provider of its own loads into
+    # its own folder (the role's provider reads dashboards/, so neither
+    # loads the other's), and each alerting file in alerting/, where
+    # Grafana reads alert provisioning files.
+    _own_dir: >-
+      {{ monitoring_grafana_files if monitoring_grafana_files is match('/')
+         else inventory_dir ~ '/' ~ monitoring_grafana_files }}
+    _own_dashboards: "{{ query('ansible.builtin.fileglob', _own_dir ~ '/dashboards/*.json') | sort if monitoring_grafana_files else [] }}"
+    _own_alerting: "{{ query('ansible.builtin.fileglob', _own_dir ~ '/alerting/*.yml') | sort if monitoring_grafana_files else [] }}"
+    _own: >-
+      {%- set out = {} -%}
+      {%- if _own_dashboards -%}
+        {%- set _ = out.update({'dashboards/deployment.yml': {'content': {
+              'apiVersion': 1,
+              'providers': [{'name': 'deployment', 'folder': monitoring_grafana_files_folder, 'type': 'file',
+                             'disableDeletion': true, 'allowUiUpdates': false, 'updateIntervalSeconds': 300,
+                             'options': {'path': '/etc/grafana/provisioning/dashboards-own'}}]} | to_nice_yaml(indent=2)}}) -%}
+      {%- endif -%}
+      {%- for f in _own_dashboards -%}
+        {%- set _ = out.update({'dashboards-own/' ~ (f | basename): {'content': lookup('ansible.builtin.file', f)}}) -%}
+      {%- endfor -%}
+      {%- for f in _own_alerting -%}
+        {%- set _ = out.update({'alerting/' ~ (f | basename): {'content': lookup('ansible.builtin.file', f)}}) -%}
+      {%- endfor -%}
+      {#- With alert rules of the deployment, Grafana's Watchdog too, which
+          the heartbeat waits for (monitoring_grafana_watchdogs). A name no
+          file of the deployment can have (theirs begin with a letter or
+          digit). -#}
+      {%- if _own_alerting -%}
+        {%- set _ = out.update({'alerting/_watchdog.yml': {'content': lookup('ansible.builtin.template',
+              'grafana-watchdog.yml.j2', template_vars=_render_vars)}}) -%}
+      {%- endif -%}
+      {{ out }}
     _web_config: "{{ lookup('ansible.builtin.template', 'web-config.yml.j2', template_vars=_render_vars) }}"

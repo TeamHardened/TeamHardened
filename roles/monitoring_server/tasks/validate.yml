@@ -196,6 +196,106 @@
     label: "{{ item.name }}"
   no_log: true
 
+# §doc mon.grafana-files-check — The deployment's dashboards and alert rules, checked
+# A file Grafana cannot provision stops it from starting, and a dashboard
+# whose uid another one has replaces it without a word, so each file is
+# checked here, on the controller, before any reaches the host: dashboards
+# as JSON objects with a uid and a title, each uid once; alerting files as
+# Grafana's provisioning files (apiVersion 1, only the sections Grafana
+# knows), each group of rules with a name, folder, interval and rules.
+- name: Require the folder of Grafana's own dashboards and alert rules
+  ansible.builtin.assert:
+    that:
+      - monitoring_grafana_files is string
+      - not monitoring_grafana_files or _dir is directory
+      - monitoring_grafana_files_folder is string and monitoring_grafana_files_folder | length > 0
+      - monitoring_grafana_files_folder != 'Monitoring'
+      - _files | reject('match', '^[A-Za-z0-9][A-Za-z0-9._-]*[.](json|yml)$') | list | length == 0
+    fail_msg: >-
+      monitoring_grafana_files is a folder in the deployment
+      ({{ inventory_dir }}), such as grafana, holding dashboards/*.json and
+      alerting/*.yml, whose names are letters, digits, '.', '_' and '-';
+      and monitoring_grafana_files_folder the Grafana folder for its
+      dashboards, other than the role's own, Monitoring. Got
+      {{ monitoring_grafana_files | to_json }} ({{ _files | join(', ') }}),
+      folder {{ monitoring_grafana_files_folder | to_json }}.
+    quiet: true
+  vars:
+    _dir: >-
+      {{ monitoring_grafana_files if monitoring_grafana_files is string and monitoring_grafana_files is match('/')
+         else inventory_dir ~ '/' ~ monitoring_grafana_files | string }}
+    _files: >-
+      {{ (query('ansible.builtin.fileglob', _dir ~ '/dashboards/*.json')
+          + query('ansible.builtin.fileglob', _dir ~ '/alerting/*.yml'))
+         | map('basename') | list if monitoring_grafana_files is string and monitoring_grafana_files else [] }}
+  when: "'grafana' in monitoring_services"
+
+- name: Validate the deployment's Grafana dashboards
+  ansible.builtin.assert:
+    that:
+      - _d is mapping
+      - _d.uid | default('') is string and _d.uid | default('') is match('^[A-Za-z0-9_-]{1,40}$')
+      - _d.title | default('') is string and _d.title | default('') | length > 0
+      - _d.uid not in _role_uids
+      - _uids | select('equalto', _d.uid) | list | length == 1
+    fail_msg: >-
+      Grafana dashboard {{ item | basename }} (monitoring_grafana_files) must be
+      a dashboard's JSON (Grafana: Share → Export, without "Export for
+      sharing externally") with a title and a uid of up to 40 letters,
+      digits, '_' or '-', different from every other dashboard's
+      ({{ (_role_uids + _uids) | join(', ') }}). A shared uid would let one
+      replace the other.
+    quiet: true
+  loop: "{{ _dashboards }}"
+  loop_control:
+    label: "{{ item | basename }}"
+  vars:
+    _dir: >-
+      {{ monitoring_grafana_files if monitoring_grafana_files is string and monitoring_grafana_files is match('/')
+         else inventory_dir ~ '/' ~ monitoring_grafana_files | string }}
+    _dashboards: "{{ query('ansible.builtin.fileglob', _dir ~ '/dashboards/*.json') | sort }}"
+    _d: "{{ lookup('ansible.builtin.file', item) | from_json }}"
+    _uids: >-
+      {%- set out = [] -%}
+      {%- for f in _dashboards -%}
+        {%- set d = lookup('ansible.builtin.file', f) | from_json -%}
+        {%- set _ = out.append(d.uid | default('') if d is mapping else '') -%}
+      {%- endfor -%}
+      {{ out }}
+    _role_uids: ["{{ (lookup('ansible.builtin.file', role_path ~ '/../../samples/monitoring/grafana/config/dashboards/node-overview.json') | from_json).uid }}"]
+  when: "'grafana' in monitoring_services and monitoring_grafana_files | length > 0"
+
+- name: Validate the deployment's Grafana alert provisioning files
+  ansible.builtin.assert:
+    that:
+      - _a is mapping
+      - _a.apiVersion | default(0) | int == 1
+      - _a.keys() | difference(['apiVersion', 'groups', 'deleteRules', 'contactPoints', 'deleteContactPoints',
+                                'policies', 'resetPolicies', 'templates', 'deleteTemplates',
+                                'muteTimes', 'deleteMuteTimes']) | length == 0
+      - _a.groups | default([]) is sequence
+      - _a.groups | default([]) | reject('mapping') | list | length == 0
+      - _a.groups | default([]) | rejectattr('name', 'defined') | list | length == 0
+      - _a.groups | default([]) | rejectattr('folder', 'defined') | list | length == 0
+      - _a.groups | default([]) | rejectattr('interval', 'defined') | list | length == 0
+      - _a.groups | default([]) | rejectattr('rules', 'defined') | list | length == 0
+    fail_msg: >-
+      Grafana alerting file {{ item | basename }} (monitoring_grafana_files)
+      must be a Grafana alert provisioning file (Grafana: Alerting → Alert
+      rules → Export, as YAML): apiVersion 1, only the sections groups,
+      contactPoints, policies, templates, muteTimes and their delete or
+      reset forms, and each group with name, folder, interval and rules.
+    quiet: true
+  loop: "{{ query('ansible.builtin.fileglob', _dir ~ '/alerting/*.yml') | sort }}"
+  loop_control:
+    label: "{{ item | basename }}"
+  vars:
+    _dir: >-
+      {{ monitoring_grafana_files if monitoring_grafana_files is string and monitoring_grafana_files is match('/')
+         else inventory_dir ~ '/' ~ monitoring_grafana_files | string }}
+    _a: "{{ lookup('ansible.builtin.file', item) | from_yaml }}"
+  when: "'grafana' in monitoring_services and monitoring_grafana_files | length > 0"
+
 # §doc mon.grafana-sign-in-check — Grafana's address and sign-in, checked
 # On the host that runs Grafana. The values go into grafana.ini as they
 # are, so each is kept to what its place in that file can hold.

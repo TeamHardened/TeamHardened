@@ -72,6 +72,22 @@ monitoring_placement: >-
   {%- endif -%}
   {{ out }}
 
+# The Grafanas whose alerting the heartbeat covers too (derived; do not set
+# it): each provisioned Grafana with alert rules of the deployment
+# (monitoring_grafana_files' alerting/*.yml), named grafana-<host>. Their
+# always-firing Watchdog rule (the monitoring_server role) must reach the
+# alert bridge, as each Prometheus' Watchdog must.
+monitoring_grafana_watchdogs: >-
+  {%- set out = [] -%}
+  {%- for h in monitoring_placement.grafana if h in groups['all']
+        and hostvars[h].monitoring_grafana_files | default('') is string
+        and hostvars[h].monitoring_grafana_files | default('')
+        and query('ansible.builtin.fileglob', (hostvars[h].monitoring_grafana_files if hostvars[h].monitoring_grafana_files is match('/')
+                  else inventory_dir ~ '/' ~ hostvars[h].monitoring_grafana_files) ~ '/alerting/*.yml') -%}
+    {%- set _ = out.append('grafana-' ~ h) -%}
+  {%- endfor -%}
+  {{ out }}
+
 # The outside sites by name (derived; do not set it), and the host that
 # writes their bundles: the first [monitoring_server] host.
 monitoring_sites_by_name: >-

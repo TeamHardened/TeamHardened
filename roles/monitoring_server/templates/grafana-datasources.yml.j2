@@ -30,6 +30,11 @@ datasources:
   # Shows Alertmanager's alerts and lets admins create silences from
   # Grafana (Alerting → Silences, choose this Alertmanager). Alertmanager
   # has no web interface of its own for the admins but its admin port.
+  # It also receives Grafana's own alerts (rules on a database's
+  # measurements, monitoring_grafana_files), so they take the one path
+  # every alert takes: Alertmanager, the alert bridge, host-alert. Grafana
+  # sends them there alone, never to its built-in Alertmanager, which has
+  # no way to send mail from here (tasks/grafana_admin.yml).
   - name: Alertmanager
     uid: monitoring-alertmanager
     type: alertmanager
@@ -40,7 +45,7 @@ datasources:
     basicAuthUser: {{ monitoring_server_web_user }}
     jsonData:
       implementation: prometheus
-      handleGrafanaManagedAlerts: false
+      handleGrafanaManagedAlerts: true
     secureJsonData:
       basicAuthPassword: $__file{/run/secrets/web_password}
 {# §doc mon.postgres-sources — Grafana's PostgreSQL data sources #}

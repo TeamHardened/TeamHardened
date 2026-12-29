@@ -1,0 +1,26 @@
+# A rule of the deployment's own, as Grafana exports one: it always fires,
+# so verify.yml finds it at Alertmanager (and through the bridge).
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: plant
+    folder: Plant
+    interval: 1m
+    rules:
+      - uid: molecule-plant-test
+        title: PlantTest
+        condition: A
+        data:
+          - refId: A
+            datasourceUid: __expr__
+            model:
+              refId: A
+              type: math
+              expression: "2 > 1"
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: "A Grafana rule of the deployment fired (test)"

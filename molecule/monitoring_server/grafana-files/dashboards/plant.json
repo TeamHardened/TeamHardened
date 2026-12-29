@@ -1,0 +1,13 @@
+{
+  "uid": "molecule-plant",
+  "title": "Plant (test)",
+  "schemaVersion": 39,
+  "panels": [
+    {
+      "type": "text",
+      "title": "A dashboard of the deployment's own",
+      "gridPos": {"h": 4, "w": 12, "x": 0, "y": 0},
+      "options": {"mode": "markdown", "content": "Provisioned from monitoring_grafana_files."}
+    }
+  ]
+}
