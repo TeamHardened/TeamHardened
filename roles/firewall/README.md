@@ -39,7 +39,7 @@ A compromised server usually calls out: to fetch more tools, to report to its op
 
 Every cloud answers one address from inside a server, `http://169.254.169.254/`: the *metadata service*, which tells the server its name, its network and the user data it was created with, and on some clouds hands out keys to the account that owns it. It asks for no password, because only the server can reach it. A web application on the server can too. When an attacker finds one that fetches an address they choose (*server-side request forgery*, SSRF), this is the first address they try.
 
-So containers never reach it, even when they may call out to anywhere: [each project account's rules](templates/ufw-owner-rules.j2#L151 "§doc firewall.metadata") refuse it, and so do the [root Docker daemon's](../docker/templates/ufw-docker-after.rules.j2#L48 "§doc docker.metadata"). Root still reaches it, for cloud-init. A project that needs it names the address in its `egress_ports`; the [list of addresses](../common/defaults/main/firewall.yml#L111 "§doc firewall.metadata-setting") is a setting.
+So containers never reach it, even when they may call out to anywhere: [each project account's rules](templates/ufw-owner-rules.j2#L160 "§doc firewall.metadata") refuse it, and so do the [root Docker daemon's](../docker/templates/ufw-docker-after.rules.j2#L48 "§doc docker.metadata"). Root still reaches it, for cloud-init. A project that needs it names the address in its `egress_ports`; the [list of addresses](../common/defaults/main/firewall.yml#L111 "§doc firewall.metadata-setting") is a setting.
 
 ### Rules that follow the configuration
 
@@ -60,7 +60,7 @@ Every rule this playbook creates is marked `[managed]` in its comment. At the en
 | A peer-only service reachable from the internet | [peer rules](tasks/cross_host_rules.yml#L2 "§doc firewall.cross-host-gen") name each peer's address |
 | A port that must never open | [explicit DENY rules](tasks/main.yml#L789 "§doc firewall.blocked") |
 | A compromised server calling out | [egress filtering](tasks/egress.yml#L49 "§doc firewall.egress"), with [rules per enabled feature](tasks/egress.yml#L150 "§doc firewall.egress-auto") |
-| A web application tricked into reading the provider's metadata service (SSRF) | [refused to every project account](templates/ufw-owner-rules.j2#L151 "§doc firewall.metadata") and [container](../docker/templates/ufw-docker-after.rules.j2#L48 "§doc docker.metadata"), whatever else they may reach |
+| A web application tricked into reading the provider's metadata service (SSRF) | [refused to every project account](templates/ufw-owner-rules.j2#L160 "§doc firewall.metadata") and [container](../docker/templates/ufw-docker-after.rules.j2#L48 "§doc docker.metadata"), whatever else they may reach |
 | A mail relay rule open to the whole internet | [the provider's published ranges](filter_plugins/smtp_egress.py#L2 "§doc firewall.smtp-ranges"), or [its DNS answers, refreshed daily](tasks/smtp_resolved.yml#L2 "§doc firewall.smtp-resolved") |
 | A second firewall manager undoing UFW's rules | [firewalld masked](tasks/main.yml#L872 "§doc firewall.firewalld") |
 | UFW undoing the kernel's network hardening (its own settings turn SYN cookies off) | [kernel settings left to the base role](tasks/main.yml#L223 "§doc firewall.sysctl") |
@@ -176,7 +176,7 @@ The measures are applied in the order listed. Expand each to read what it does a
 >
 > With a `dns_provider`, every container asks the host's resolver, which sends the lookups on over TLS ([dns role](../dns/README.md#on-your-runtime)). The firewall makes that the only way: a container asking any other DNS server, an image's own or the provider's in plain text, gets no answer, and the refusal is logged and alerted, always, whatever `firewall_egress_enabled` says. A project account may send DNS only to the host, over loopback. Root Docker's containers and Kubernetes pods arrive on container interfaces ([`dns_container_interfaces`](../common/defaults/main/dns.yml#L58 "§doc dns.container-settings")): a block in `before.rules` accepts their DNS to the host's address, and an nftables table of its own, `container_dns_guard`, refuses DNS they would forward anywhere else. Its own table because Docker and the Kubernetes network plugins accept container traffic in their own rules before UFW's; this one runs first ([the guard](templates/container-dns-guard.nft.j2#L4 "§doc firewall.container-dns-guard")).
 >
-> **In the code:** [the tasks](tasks/container_dns.yml#L2 "§doc firewall.container-dns"), [the per-account rule](templates/ufw-owner-rules.j2#L143 "§doc firewall.container-dns-accounts").
+> **In the code:** [the tasks](tasks/container_dns.yml#L2 "§doc firewall.container-dns"), [the per-account rule](templates/ufw-owner-rules.j2#L152 "§doc firewall.container-dns-accounts").
 
 </details>
 

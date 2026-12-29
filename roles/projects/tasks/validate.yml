@@ -67,7 +67,11 @@
   vars:
     _claims: >-
       {%- set out = [] -%}
-      {%- set waf = [{'name': 'bunkerweb (the WAF)', 'public_ports': [{'port': 80}, {'port': 443}, {'port': 443, 'proto': 'udp'}]}]
+      {#- The WAF's extra HTTPS ports too, but not its own port (8443), which
+          is claimed already as 443's redirect target. -#}
+      {%- set waf = [{'name': 'bunkerweb (the WAF)', 'public_ports': [{'port': 80}, {'port': 443}, {'port': 443, 'proto': 'udp'}]
+                        + bunkerweb_extra_https_ports | map('int') | reject('equalto', 443 + projects_low_port_offset | int)
+                          | map('community.general.dict_kv', 'port') | list}]
                     if bunkerweb_active | bool else [] -%}
       {%- for p in host_projects + waf -%}
         {%- for pp in p.public_ports | default([]) -%}

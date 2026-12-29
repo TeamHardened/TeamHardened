@@ -31,7 +31,9 @@
 *nat
 :{{ p }}-redirect - [0:0]
 :{{ p }}-redirect-local - [0:0]
-{% for r in firewall_owner_rules_redirects %}
+{# A port that is its own target (the WAF's own HTTPS port, listed as an
+   extra HTTPS port) needs no redirect: it is accepted as it is (below). #}
+{% for r in firewall_owner_rules_redirects if r.port | int != r.target | int %}
 {%   for i in (r.interfaces | default([]) or ['']) %}
 -A {{ p }}-redirect{{ (' -i ' ~ i) if i else '' }} -p {{ r.proto }} --dport {{ r.port }} -m addrtype --dst-type LOCAL -j REDIRECT --to-ports {{ r.target }}
 {%   endfor %}
@@ -58,9 +60,16 @@ COMMIT
 # A port limited to some interfaces (public_ports[].interfaces: a VPN or a
 # LAN) is redirected and accepted there only: from anywhere else it is
 # neither, so UFW's default deny drops it.
+# A public port that is its own target (the WAF's own HTTPS port, listed as
+# one of bunkerweb_extra_https_ports) is accepted as it is: no redirect
+# changes it, so conntrack marks no DNAT.
 {% for r in firewall_owner_rules_redirects %}
 {%   for i in (r.interfaces | default([]) or ['']) %}
+{%     if r.port | int == r.target | int %}
+-A {{ p }}-input{{ (' -i ' ~ i) if i else '' }} -p {{ r.proto }} --dport {{ r.port }} -j ACCEPT
+{%     else %}
 -A {{ p }}-input{{ (' -i ' ~ i) if i else '' }} -p {{ r.proto }} --dport {{ r.target }} -m conntrack --ctstate DNAT --ctorigdstport {{ r.port }} -j ACCEPT
+{%     endif %}
 {%   endfor %}
 {% endfor %}
 

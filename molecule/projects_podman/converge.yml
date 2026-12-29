@@ -99,6 +99,9 @@
           interface: wg0
           sources: ["{{ hostvars[groups['all'] | reject('equalto', inventory_hostname) | first].ansible_facts.default_ipv4.address }}/32"]
       bunkerweb_interfaces: [eth0]
+      # HTTPS on two more ports: 9443 redirected to the WAF's own port, as
+      # 443 is, and 8443, the WAF's own, accepted as it is.
+      bunkerweb_extra_https_ports: [8443, 9443]
       firewall_public_ports:
         - { port: "22", proto: tcp, comment: "SSH" }
         - { port: "4443", proto: tcp, comment: "test: egress target (allowed for webtest)" }

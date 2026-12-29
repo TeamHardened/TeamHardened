@@ -157,6 +157,17 @@ bunkerweb_settings:
 # added. The run refuses a name the host does not have.
 bunkerweb_interfaces: []
 
+# §doc bw.extra-https-ports — More ports for HTTPS
+# Learn: roles/bunkerweb/README.md#another-port-for-https
+# Ports, besides 443, on which the WAF also serves HTTPS (TCP), on the same
+# interfaces as 443 (Compose hosts). For a site whose address carries
+# another port, such as https://vpn.example.org:8443 where the site's one
+# public 443 belongs to another server: the router forwards that port to
+# this host, and devices on site, which reach the host itself, dial it at
+# that port too. Each is redirected to the WAF's own port, as 443 is; the
+# WAF's own port (8443) is accepted as it is. [] = 443 alone.
+bunkerweb_extra_https_ports: []
+
 # §doc bw.dns-challenge — Certificates for names the internet cannot reach
 # Learn: roles/bunkerweb/README.md#a-certificate-without-a-public-web-port
 # Let's Encrypt's HTTP challenge fetches a file from the site over the

@@ -37,13 +37,17 @@
         # is public, the internet reaches these ports even when they are
         # limited to some interfaces, so the accounts may too, on the host's
         # own addresses (firewall.yml: a site calling itself).
-        public_ports:
-          - { port: 80, proto: tcp, comment: "WAF: HTTP (Let's Encrypt, redirect to HTTPS)",
-              interfaces: "{{ bunkerweb_waf_interfaces }}", internet: "{{ bunkerweb_waf_public }}" }
-          - { port: 443, proto: tcp, comment: "WAF: HTTPS",
-              interfaces: "{{ bunkerweb_waf_interfaces }}", internet: "{{ bunkerweb_waf_public }}" }
-          - { port: 443, proto: udp, comment: "WAF: HTTP/3",
-              interfaces: "{{ bunkerweb_waf_interfaces }}", internet: "{{ bunkerweb_waf_public }}" }
+        # 80 and 443 (TCP, and UDP for HTTP/3), and the HTTPS ports in
+        # bunkerweb_extra_https_ports, each sent to the WAF's own port
+        # (target) as 443 is.
+        public_ports: >-
+          {%- set w = {'interfaces': bunkerweb_waf_interfaces, 'internet': bunkerweb_waf_public} -%}
+          {{ [{'port': 80, 'proto': 'tcp', 'comment': "WAF: HTTP (Let's Encrypt, redirect to HTTPS)"} | combine(w),
+              {'port': 443, 'proto': 'tcp', 'comment': 'WAF: HTTPS'} | combine(w),
+              {'port': 443, 'proto': 'udp', 'comment': 'WAF: HTTP/3'} | combine(w)]
+             + bunkerweb_extra_https_ports | map('int') | map('community.general.dict_kv', 'port')
+               | map('combine', {'proto': 'tcp', 'target': bunkerweb_https_port | int,
+                                 'comment': 'WAF: HTTPS'} | combine(w)) | list }}
         egress_ports: >-
           {{ [{'port': 443, 'proto': 'tcp', 'dest': 'any', 'comment': "WAF: Let's Encrypt, rule and blocklist updates"}]
              + ([{'port': bunkerweb_database_port | int, 'proto': 'tcp', 'dest': bunkerweb_database_address,

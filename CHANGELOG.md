@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-29
+
+- **New: HTTPS on another port as well as 443.** `bunkerweb_extra_https_ports: [8443]` lets the WAF answer HTTPS on those ports too, on the same interfaces as 443, for a site whose address carries a port (`https://vpn.example.org:8443`) because the site's one public 443 belongs to another server. Devices on site reach the host itself at that port, which until now the firewall refused. See [Another port for HTTPS](roles/bunkerweb/README.md#another-port-for-https).
+
 ## 2026-12-27
 
 - **New: a website for your VPN's users only.** `networks: [tailscale]` (or `wireguard`, `strongswan`) on a project's `waf:` section serves the site to those VPNs' addresses alone, and everyone else gets 403; when no site on the host is public, the WAF's ports 80 and 443 open on the VPNs' interfaces only. People without an SSH account can then use a dashboard or an internal page from their phone or laptop, over the VPN. Its certificate comes by Let's Encrypt's DNS challenge (`bunkerweb_dns_provider` and `vault_bunkerweb_dns_credentials`), since nothing from the internet can reach it. `paths` hands the WAF only some paths of an application (a dashboard, not the editor beside it), and `websockets: true` lets a page's live updates through. See [Sites for VPN users only](roles/bunkerweb/README.md#sites-for-vpn-users-only).

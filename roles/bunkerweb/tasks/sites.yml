@@ -209,6 +209,26 @@
       (ip -br link).
     quiet: true
 
+# Ports from 1024 up: below that, ports are redirected to port + 8000, which
+# would be the WAF's own only by chance. Never the WAF's HTTP port, whose
+# visitors would get plain HTTP, nor the SSH port.
+- name: Validate bunkerweb_extra_https_ports
+  ansible.builtin.assert:
+    that:
+      - bunkerweb_extra_https_ports is sequence and bunkerweb_extra_https_ports is not string
+      - bunkerweb_extra_https_ports | map('string') | select('match', '^[0-9]+$') | list | length == bunkerweb_extra_https_ports | length
+      - bunkerweb_extra_https_ports | map('int') | select('lt', 1024) | list | length == 0
+      - bunkerweb_extra_https_ports | map('int') | select('gt', 65535) | list | length == 0
+      - bunkerweb_extra_https_ports | map('int') | unique | list | length == bunkerweb_extra_https_ports | length
+      - bunkerweb_http_port | int not in bunkerweb_extra_https_ports | map('int') | list
+      - ssh_port | int not in bunkerweb_extra_https_ports | map('int') | list
+    fail_msg: >-
+      bunkerweb_extra_https_ports must be a list of distinct port numbers from
+      1024 to 65535, such as [8443], and neither the WAF's HTTP port
+      ({{ bunkerweb_http_port }}) nor the SSH port ({{ ssh_port }}). It has
+      {{ bunkerweb_extra_https_ports }}.
+    quiet: true
+
 # §doc bw.waf-interfaces — The interfaces the WAF's ports open on
 - name: Choose the interfaces the WAF's ports are open on
   ansible.builtin.set_fact:

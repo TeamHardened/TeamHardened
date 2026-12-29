@@ -48,9 +48,12 @@
       {%- for p in projects_running -%}
         {#- A single port below 1024 only: a range lies at 1024 or above
             (validate.yml) and is published as it is. -#}
-        {%- for pp in p.public_ports if not (pp.port | is_port_range) and pp.port | int < 1024 -%}
+        {#- Or a port with a target of its own: the WAF's extra HTTPS ports
+            (waf.yml), sent to its HTTPS port. -#}
+        {%- for pp in p.public_ports
+              if pp.target is defined or (not (pp.port | is_port_range) and pp.port | int < 1024) -%}
           {%- set _ = out.append({'port': pp.port | int, 'proto': pp.proto | default('tcp'),
-                                  'target': pp.port | int + projects_low_port_offset | int,
+                                  'target': pp.target | default(pp.port | int + projects_low_port_offset | int) | int,
                                   'interfaces': pp.interfaces | default([])}) -%}
         {%- endfor -%}
       {%- endfor -%}
