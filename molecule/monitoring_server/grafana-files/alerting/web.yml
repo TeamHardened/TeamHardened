@@ -3,12 +3,12 @@
 apiVersion: 1
 groups:
   - orgId: 1
-    name: plant
-    folder: Plant
+    name: website
+    folder: Website
     interval: 1m
     rules:
-      - uid: molecule-plant-test
-        title: PlantTest
+      - uid: molecule-web-test
+        title: WebTest
         condition: A
         data:
           - refId: A

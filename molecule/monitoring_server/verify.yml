@@ -652,14 +652,14 @@
         force_basic_auth: true
         return_content: true
       loop:
-        - /api/dashboards/uid/molecule-plant
+        - /api/dashboards/uid/molecule-web
         - /api/v1/ngalert/admin_config
       register: own_files
 
     - name: Assert the dashboard's folder and Grafana's Alertmanager choice
       ansible.builtin.assert:
         that:
-          - own_files.results[0].json.dashboard.title == 'Plant (test)'
+          - own_files.results[0].json.dashboard.title == 'Website (test)'
           - own_files.results[0].json.meta.folderTitle == 'This deployment'
           - own_files.results[0].json.meta.provisioned
           - own_files.results[1].json.alertmanagersChoice == 'external'
@@ -676,7 +676,7 @@
       vars:
         _names: "{{ am_alerts.json | default([]) | map(attribute='labels') | selectattr('grafana_folder', 'defined') | map(attribute='alertname') | list }}"
       until:
-        - "'PlantTest' in _names"
+        - "'WebTest' in _names"
         - "'Watchdog' in _names"
       retries: 30
       delay: 10

@@ -46,8 +46,8 @@ route:
       repeat_interval: 4m
 {# §doc mon.routing-grafana — Grafana's alerts, grouped by name #}
     # Grafana's alerts (rules on a database's measurements: every alert
-    # Grafana sends has its grafana_folder label) are about a plant or a
-    # process, not a host: grouped by name alone, since their instance
+    # Grafana sends has its grafana_folder label) are about a room, a
+    # website or a shop's sales, not a host: grouped by name alone, since their instance
     # label means nothing. By severity under it, as below.
     - receiver: alert-bridge
       matchers: ['grafana_folder=~".+"']

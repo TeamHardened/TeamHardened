@@ -1,6 +1,6 @@
 {
-  "uid": "molecule-plant",
-  "title": "Plant (test)",
+  "uid": "molecule-web",
+  "title": "Website (test)",
   "schemaVersion": 39,
   "panels": [
     {

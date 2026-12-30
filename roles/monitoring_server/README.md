@@ -57,12 +57,12 @@ The role must only read. Grafana runs whatever SQL a dashboard holds, so with a 
 
 ### Dashboards and alert rules of your own
 
-Dashboards made by hand in Grafana's web interface drift from what you keep, and alert rules on a database's measurements (a tank's level, a line stopped) have no file to live in. Keep both in the deployment instead, in a folder named by [`monitoring_grafana_files`](../common/defaults/main/monitoring.yml#L128 "§doc mon.grafana-files-setting"):
+Dashboards made by hand in Grafana's web interface drift from what you keep, and alert rules on a database's measurements (a room too warm, a website slow, fewer orders than usual) have no file to live in. Keep both in the deployment instead, in a folder named by [`monitoring_grafana_files`](../common/defaults/main/monitoring.yml#L128 "§doc mon.grafana-files-setting"):
 
 ```text
 inventories/<name>/grafana/
-├── dashboards/plant.json      # Grafana: Share → Export, without "Export for sharing externally"
-└── alerting/plant.yml         # Grafana: Alerting → Alert rules → Export, as YAML
+├── dashboards/sales.json      # Grafana: Share → Export, without "Export for sharing externally"
+└── alerting/home.yml          # Grafana: Alerting → Alert rules → Export, as YAML
 ```
 
 The run [checks each file](tasks/validate.yml#L199 "§doc mon.grafana-files-check") before it reaches the host: a file Grafana can't provision would stop it from starting, and a dashboard with another one's `uid` would replace it without a word. The dashboards appear read-only in their own folder (`monitoring_grafana_files_folder`), like the role's own, so a change is a commit in the deployment. A dashboard removed from the folder leaves Grafana; an alert rule removed from its file stays in Grafana until a `deleteRules` entry names it, which is how Grafana's provisioning works.
