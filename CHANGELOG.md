@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2026-12-30
+
+- **New in the TimescaleDB sample (v1.1.0): readings every second or two, and notable moments.** `data.readings` takes values measured every second or two (a room's temperature, a server's response time, a link's traffic, a shop's orders, a meter's power), and keeps them as 1-minute, 15-minute and hourly summaries after the raw values expire; `data.chart()` draws any time range from the table that fits it, for Grafana. Rules you add in `data.event_rules` find notable moments (a link down, a busiest hour, a silent sensor) and keep the raw values around each for good. A host running the sample gets it at its next update when its entry follows the sample's default branch; nothing changes until a flow writes into `data.readings`. See the sample's [README 🡽](https://codefloe.com/TeamHardened/timescaledb#readings-every-second-or-two).
+
 ## 2026-12-29
 
 - **New: HTTPS on another port as well as 443.** `bunkerweb_extra_https_ports: [8443]` lets the WAF answer HTTPS on those ports too, on the same interfaces as 443, for a site whose address carries a port (`https://vpn.example.org:8443`) because the site's one public 443 belongs to another server. Devices on site reach the host itself at that port, which until now the firewall refused. See [Another port for HTTPS](roles/bunkerweb/README.md#another-port-for-https).
