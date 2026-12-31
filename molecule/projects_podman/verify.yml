@@ -1484,3 +1484,39 @@
             _refused | reject('search', ": Validate each project's values for its Compose file$") | list
             == ['ordinary names: accepted']
         fail_msg: "{{ _refused }}"
+
+- name: Verify — a Compose secret whose file nothing gives is refused before the start
+  hosts: all
+  become: true
+  tasks:
+    - name: Start the list of refusals, and the stand-in checkout
+      ansible.builtin.set_fact:
+        _refused: []
+
+    - name: Make the stand-in checkout
+      ansible.builtin.file:
+        path: /srv/projects/secrettest
+        state: directory
+        mode: "0755"
+
+    - name: Run the projects role's Compose checks with each case
+      ansible.builtin.include_tasks: secret-refused.yml
+      loop:
+        - { name: "neither", secrets: [], file: false }
+        - { name: "in the entry", secrets: [token], file: false }
+        - { name: "in the checkout", secrets: [], file: true }
+      loop_control:
+        loop_var: case
+        label: "{{ case.name }}"
+
+    - name: Remove the stand-in checkout
+      ansible.builtin.file:
+        path: /srv/projects/secrettest
+        state: absent
+
+    - name: Assert only the secret without a file was refused, by its check
+      ansible.builtin.assert:
+        that: >-
+          _refused == ['neither: Require each one to be there',
+                       'in the entry: accepted', 'in the checkout: accepted']
+        fail_msg: "{{ _refused }}"

@@ -6,6 +6,7 @@ A retired setting does not need a changelog to be noticed: the role that owned i
 
 ## 2026-12-30
 
+- **New: a secret a project's Compose file reads from a file that isn't there is refused before the start.** A service's secret comes from the project's entry (`secrets`) or from a file its Compose file names; with neither, the project could not start, and the engine said only "permission denied" for the missing file, after the run had already changed the host. The run now stops first and names the secret, for every project ([the check](roles/projects/tasks/inspect.yml#L227 "§doc projects.secret-files")). A project that starts today has its files, so nothing changes for it.
 - **New in the TimescaleDB sample (v1.1.0): readings every second or two, and notable moments.** `data.readings` takes values measured every second or two (a room's temperature, a server's response time, a link's traffic, a shop's orders, a meter's power), and keeps them as 1-minute, 15-minute and hourly summaries after the raw values expire; `data.chart()` draws any time range from the table that fits it, for Grafana. Rules you add in `data.event_rules` find notable moments (a link down, a busiest hour, a silent sensor) and keep the raw values around each for good. A host running the sample gets it at its next update when its entry follows the sample's default branch; nothing changes until a flow writes into `data.readings`. See the sample's [README 🡽](https://codefloe.com/TeamHardened/timescaledb#readings-every-second-or-two).
 
 ## 2026-12-29

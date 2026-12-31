@@ -224,6 +224,58 @@
   loop_control:
     label: "{{ item.name }}"
 
+# §doc projects.secret-files — A secret's file, before the start
+# A secret a service uses comes from the entry (its secrets list, which the
+# projects override points to the account's own file) or from a file the
+# Compose file names. A file that is not there stops the start, and late:
+# the engine tries to create it in the root-owned checkout and fails with
+# "permission denied", after the run has changed the host. So each one is
+# looked for here, for every project, before anything starts.
+- name: List the secrets that come from files of the checkout
+  ansible.builtin.set_fact:
+    _projects_secret_files: >-
+      {%- set out = [] -%}
+      {%- for r in _projects_compose_models.results -%}
+        {%- set m = r.stdout | from_json -%}
+        {%- set given = (r.item.secrets | default([]) | select('string') | list)
+                        + (r.item.secrets | default([]) | select('mapping') | map(attribute='name') | list) -%}
+        {%- set used = [] -%}
+        {%- for svc in (m.services | default({})).values() -%}
+          {%- for sec in svc.secrets | default([]) -%}
+            {%- set _ = used.append(sec.source if sec is mapping else sec) -%}
+          {%- endfor -%}
+        {%- endfor -%}
+        {%- for name, sec in (m.secrets | default({})).items()
+              if name in used and name not in given and sec.file is defined -%}
+          {%- set _ = out.append({'project': r.item.name, 'secret': name, 'file': sec.file}) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Look for those files
+  ansible.builtin.stat:
+    path: "{{ item.file }}"
+    get_checksum: false
+  register: _projects_secret_file_stat
+  loop: "{{ _projects_secret_files }}"
+  loop_control:
+    label: "{{ item.project }}: {{ item.secret }}"
+
+- name: Require each one to be there
+  ansible.builtin.assert:
+    that: item.stat.exists
+    fail_msg: >-
+      projects entry '{{ item.item.project }}': its Compose file gives the
+      secret '{{ item.item.secret }}' the file {{ item.item.file }}, which
+      does not exist, so the project could not start. List the secret in the
+      entry: generated, `secrets: [{{ item.item.secret }}]`, or from the vault,
+      `secrets: [{name: {{ item.item.secret }}, var: vault_...}]` (the
+      project's README says which it needs). Or add the file to its repository.
+    quiet: true
+  loop: "{{ _projects_secret_file_stat.results }}"
+  loop_control:
+    label: "{{ item.item.project }}: {{ item.item.secret }}"
+
 # §doc projects.no-low-ports — No ports below 1024
 # An unprivileged account cannot bind ports below 1024. The firewall
 # redirects them instead (firewall.yml); the project must publish the
