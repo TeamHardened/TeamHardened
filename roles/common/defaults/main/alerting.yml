@@ -35,3 +35,40 @@ alert_disk_paths: [/, /var/lib, /var/log, /var/log/audit, /var/spool]
 # stay in /var/log/host-alerts.log and on the remote collector; one summary
 # email lists their subjects.
 alert_mail_max_per_hour: 30
+
+# §doc alert.groups-setting — Alerts for people other than the admins
+# -----------------------------------------------------------------------------
+# Alert groups: people who get the alerts of their own rules, and no others
+#
+# The admins (admin_users[].alert_level) get the host's alerts. An alert
+# rule of the deployment's own (a room too warm, a website slow, fewer
+# orders than usual: Grafana's rules in monitoring_grafana_files) may be
+# for someone else instead, such as the people who run the room. Name
+# them here, and give the rule the label notify: <name>. Its alerts then go
+# to that group's addresses and chat channels ALONE: never to the admins'
+# email or to webhook_targets. A rule without the label goes to the admins,
+# as every alert does. A label naming no group here goes to the admins too,
+# with a line saying so, so a typo cannot lose an alert.
+#
+# Each entry:
+#   name        — letters, digits and _, starting with a letter: the value
+#                 of the rules' notify label
+#   email       — the group's addresses (optional)
+#   alert_level — the lowest severity emailed: critical, error, warning,
+#                 info or all (the default)
+#   webhooks    — chat channels, as webhook_targets entries (name, url,
+#                 type, alert_level), posted to only with webhook_enabled
+#
+# Only alerts through the monitoring server's Alertmanager can name a
+# group: the host's own alerts (scans, logins, its disks) are the admins'.
+# Learn: roles/monitoring_server/README.md#alerts-for-other-people
+# -----------------------------------------------------------------------------
+alert_groups: []
+# - name: operators
+#   email: [operations@example.com]
+#   alert_level: critical                  # only critical alerts by email
+#   webhooks:
+#     - name: "Slack #operations"
+#       url: "{{ vault_webhook_url_operators }}"
+#       type: slack
+#       alert_level: warning               # warnings and worse in the channel

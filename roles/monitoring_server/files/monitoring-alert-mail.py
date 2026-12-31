@@ -8,7 +8,10 @@
 # and a body — no addresses. This script raises each one with host-alert
 # (base role), the project's single alert path: recorded in syslog, then
 # emailed to the security list (the recipients and the subject prefix come
-# from host-alert's own configuration) and forwarded off-host.
+# from host-alert's own configuration) and forwarded off-host. A job for an
+# alert group names the group, never an address ("to": "group:<name>", with
+# its worst "severity", which the group's alert_level is compared with):
+# host-alert looks up its addresses.
 # A job that cannot be raised is moved to <state>/failed/ (and logged), so a
 # broken alert path cannot make the path unit restart this in a loop.
 #
@@ -23,6 +26,8 @@ import sys
 
 MAX_JOB_BYTES = 1048576
 CONTROL = re.compile(r'[\x00-\x1f\x7f]+')
+GROUP = re.compile(r'group:[A-Za-z][A-Za-z0-9_]*')
+SEVERITIES = ('crit', 'err', 'warning', 'notice', 'info')
 
 
 def main():
@@ -45,8 +50,14 @@ def main():
                 job = json.load(fh)
             subject = CONTROL.sub(' ', str(job['subject']))[:250]
             body = str(job['body']).replace('\r', '')
+            # Anything else in "to" or "severity" is ignored: the admins,
+            # at warning, as every job without a group.
+            to = str(job.get('to', ''))
+            to = to if GROUP.fullmatch(to) else 'security'
+            severity = str(job.get('severity', ''))
+            severity = severity if to != 'security' and severity in SEVERITIES else 'warning'
             subprocess.run(['/usr/local/sbin/host-alert', '--tag', 'monitoring-alert-mail',
-                            '--severity', 'warning', '--subject', subject],
+                            '--severity', severity, '--to', to, '--subject', subject],
                            input=body.encode('utf-8'), check=True, timeout=60)
             os.unlink(path)
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:

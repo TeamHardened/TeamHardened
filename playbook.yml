@@ -1125,6 +1125,43 @@
                | selectattr('email', 'string')
                | list }}
 
+        # alert_groups (roles/common/defaults/main/alerting.yml): each name
+        # becomes a shell variable's name in /etc/host-alert.conf and a rule
+        # label's value, so only letters, digits and _ are accepted; a level
+        # or a webhook type with a typo would send the group everything or
+        # nothing, and a group that names no one would silently lose its
+        # alerts. Checked on every run, before any role writes them out.
+        - name: Validate alert_groups
+          ansible.builtin.assert:
+            that:
+              - item.name | default('') is match('^[A-Za-z][A-Za-z0-9_]{0,31}$')
+              - item.name | default('') not in ['security', 'ops']
+              - alert_groups | selectattr('name', 'defined') | selectattr('name', 'equalto', item.name | default('')) | list | length == 1
+              - (item.alert_level | default('all')) in _levels
+              - item.email | default([]) is sequence and item.email | default([]) is not string
+              - item.email | default([]) | reject('match', '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$') | list | length == 0
+              - item.webhooks | default([]) | rejectattr('type', 'defined') | list | length == 0
+              - item.webhooks | default([]) | rejectattr('url', 'defined') | list | length == 0
+              - item.webhooks | default([]) | map(attribute='type') | reject('in', ['slack', 'discord', 'mattermost', 'generic']) | list | length == 0
+              - item.webhooks | default([]) | map(attribute='alert_level', default='all') | reject('in', _levels) | list | length == 0
+              - (item.email | default([]) | length > 0) or (item.webhooks | default([]) | length > 0 and webhook_enabled | bool)
+            fail_msg: >-
+              alert_groups entry {{ item.name | default('(unnamed)') | to_json }}:
+              name must start with a letter and hold only letters, digits and _
+              (at most 32), be unique, and not be "security" or "ops";
+              alert_level, and each webhook's, one of {{ _levels | join(', ') }};
+              email a list of addresses; each webhook needs url and type
+              (slack, discord, mattermost or generic). The group needs at least
+              one address, or a webhook with webhook_enabled: true, or its
+              alerts would reach no one.
+              See roles/common/defaults/main/alerting.yml .
+            quiet: true
+          loop: "{{ alert_groups }}"
+          loop_control:
+            label: "{{ item.name | default('(unnamed)') }}"
+          vars:
+            _levels: [critical, error, warning, notice, info, all]
+
         # Validate email format for all active admins with an email address.
         - name: Validate email addresses in admin_users
           ansible.builtin.assert:

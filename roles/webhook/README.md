@@ -31,6 +31,8 @@ Attacks and admin work come in bursts: a bot gets banned in fifty jails at once,
 
 Every alert carries a severity. Each target receives the alerts at its **`alert_level`** or above: a team channel can see everything, a pager only what is critical.
 
+A monitoring alert can also be for people other than the admins: its rule names an alert group, whose own channels receive it at their `alert_level`, and the targets in `webhook_targets` don't ([Alerts for other people](../monitoring_server/README.md#alerts-for-other-people)).
+
 ### Only genuine alerts
 
 An alert in chat is believed, so a fake one is an attack in itself. Alerts raised with `host-alert` are posted only when root or a trusted service sent them: journald records the sender's UID from the kernel, so a local user's `logger` cannot post one.
@@ -41,9 +43,9 @@ An alert in chat is believed, so a fake one is an attack in itself. Alerts raise
 
 | Threat | Mitigation in the code |
 |---|---|
-| An alert noticed hours later | posted at once: [account and security-configuration changes](templates/syslog-ng-webhook-confd.conf.j2#L210 "§doc webhook.auditd"), [bans](templates/syslog-ng-webhook-confd.conf.j2#L252 "§doc webhook.fail2ban"), [host-alert alerts](templates/syslog-ng-webhook-confd.conf.j2#L262 "§doc webhook.host-alert"), [Suricata](templates/syslog-ng-webhook-confd.conf.j2#L316 "§doc webhook.suricata"), [Falco](templates/syslog-ng-webhook-confd.conf.j2#L347 "§doc webhook.falco"), [blocked egress](templates/syslog-ng-webhook-confd.conf.j2#L301 "§doc webhook.egress"), [monitoring](templates/syslog-ng-webhook-confd.conf.j2#L329 "§doc webhook.monitoring") |
-| A channel flooded until nobody reads it | [bursts grouped](templates/syslog-ng-webhook-confd.conf.j2#L65 "§doc webhook.grouping"), [root commands as one alert and a digest](templates/syslog-ng-webhook-confd.conf.j2#L136 "§doc webhook.privileged"), [a level per target](templates/syslog-ng-webhook-confd.conf.j2#L398 "§doc webhook.routing") |
-| A fake alert posted by a local user | [host-alert alerts only from root and trusted UIDs](templates/syslog-ng-webhook-confd.conf.j2#L262 "§doc webhook.host-alert"), [audit records only from the audit log](templates/syslog-ng-webhook-confd.conf.j2#L210 "§doc webhook.auditd") |
+| An alert noticed hours later | posted at once: [account and security-configuration changes](templates/syslog-ng-webhook-confd.conf.j2#L212 "§doc webhook.auditd"), [bans](templates/syslog-ng-webhook-confd.conf.j2#L254 "§doc webhook.fail2ban"), [host-alert alerts](templates/syslog-ng-webhook-confd.conf.j2#L264 "§doc webhook.host-alert"), [Suricata](templates/syslog-ng-webhook-confd.conf.j2#L318 "§doc webhook.suricata"), [Falco](templates/syslog-ng-webhook-confd.conf.j2#L349 "§doc webhook.falco"), [blocked egress](templates/syslog-ng-webhook-confd.conf.j2#L303 "§doc webhook.egress"), [monitoring](templates/syslog-ng-webhook-confd.conf.j2#L331 "§doc webhook.monitoring") |
+| A channel flooded until nobody reads it | [bursts grouped](templates/syslog-ng-webhook-confd.conf.j2#L67 "§doc webhook.grouping"), [root commands as one alert and a digest](templates/syslog-ng-webhook-confd.conf.j2#L138 "§doc webhook.privileged"), [a level per target](templates/syslog-ng-webhook-confd.conf.j2#L410 "§doc webhook.routing") |
+| A fake alert posted by a local user | [host-alert alerts only from root and trusted UIDs](templates/syslog-ng-webhook-confd.conf.j2#L264 "§doc webhook.host-alert"), [audit records only from the audit log](templates/syslog-ng-webhook-confd.conf.j2#L212 "§doc webhook.auditd") |
 | A webhook URL (a credential) read on the server | [the drop-in is root-only](tasks/main.yml#L112 "§doc webhook.dropin"); the URL lives in Vault |
 | Posts that continue after webhooks are turned off | [the drop-in deleted](tasks/main.yml#L31 "§doc webhook.disable") |
 | A configuration error that silences all logging | [syslog-ng's whole configuration checked](tasks/main.yml#L129 "§doc webhook.check") before it is reloaded |
@@ -64,7 +66,7 @@ An alert in chat is believed, so a fake one is an attack in itself. Alerts raise
 > - blocked outgoing connections (counted per window);
 > - monitoring alerts from the [alert bridge](../monitoring_server/README.md#alert-bridge), `[FIRING]` and `[RESOLVED]`.
 >
-> **In the code:** [auditd](templates/syslog-ng-webhook-confd.conf.j2#L210 "§doc webhook.auditd") · [fail2ban](templates/syslog-ng-webhook-confd.conf.j2#L252 "§doc webhook.fail2ban") · [host-alert](templates/syslog-ng-webhook-confd.conf.j2#L262 "§doc webhook.host-alert") · [egress](templates/syslog-ng-webhook-confd.conf.j2#L301 "§doc webhook.egress") · [Suricata](templates/syslog-ng-webhook-confd.conf.j2#L316 "§doc webhook.suricata") · [monitoring](templates/syslog-ng-webhook-confd.conf.j2#L329 "§doc webhook.monitoring") · [Falco](templates/syslog-ng-webhook-confd.conf.j2#L347 "§doc webhook.falco")
+> **In the code:** [auditd](templates/syslog-ng-webhook-confd.conf.j2#L212 "§doc webhook.auditd") · [fail2ban](templates/syslog-ng-webhook-confd.conf.j2#L254 "§doc webhook.fail2ban") · [host-alert](templates/syslog-ng-webhook-confd.conf.j2#L264 "§doc webhook.host-alert") · [egress](templates/syslog-ng-webhook-confd.conf.j2#L303 "§doc webhook.egress") · [Suricata](templates/syslog-ng-webhook-confd.conf.j2#L318 "§doc webhook.suricata") · [monitoring](templates/syslog-ng-webhook-confd.conf.j2#L331 "§doc webhook.monitoring") · [Falco](templates/syslog-ng-webhook-confd.conf.j2#L349 "§doc webhook.falco")
 
 </details>
 
@@ -75,7 +77,7 @@ An alert in chat is believed, so a fake one is an attack in itself. Alerts raise
 >
 > `Privileged command: alice (auid 1000) ran /usr/bin/apt as root (tty pts0). ...`, then, once the admin has run nothing as root for the grouping window: `Privileged commands digest: alice (auid 1000) ran 5 command(s) as root in this burst ... 4 program(s): /usr/bin/apt x1, /usr/bin/dpkg x2, ... Details: ausearch -k privileged-commands -ua 1000 -i`. A burst of one command sends no digest. Both have severity `notice`. The full record (arguments, working directory) stays in the audit log.
 >
-> **In the code:** [the first alert and the digest](templates/syslog-ng-webhook-confd.conf.j2#L136 "§doc webhook.privileged"), with a small pattern database (`templates/webhook-privileged-commands.pdb.j2`).
+> **In the code:** [the first alert and the digest](templates/syslog-ng-webhook-confd.conf.j2#L138 "§doc webhook.privileged"), with a small pattern database (`templates/webhook-privileged-commands.pdb.j2`).
 
 </details>
 
@@ -94,7 +96,7 @@ An alert in chat is believed, so a fake one is an attack in itself. Alerts raise
 >
 > Sources that log at one fixed level (auditd always logs `info`) get a severity per kind of alert; `host-alert`, Falco and the monitoring bridge keep the level they logged. Any other value stops the run with the allowed ones.
 >
-> **Configurable:** `alert_level` per target. **In the code:** [the severities](templates/syslog-ng-webhook-confd.conf.j2#L52 "§doc webhook.severity"), [the routing](templates/syslog-ng-webhook-confd.conf.j2#L398 "§doc webhook.routing"), [the check](tasks/main.yml#L57 "§doc webhook.validate").
+> **Configurable:** `alert_level` per target. **In the code:** [the severities](templates/syslog-ng-webhook-confd.conf.j2#L54 "§doc webhook.severity"), [the routing](templates/syslog-ng-webhook-confd.conf.j2#L410 "§doc webhook.routing"), [the check](tasks/main.yml#L57 "§doc webhook.validate").
 
 </details>
 
@@ -105,7 +107,7 @@ An alert in chat is believed, so a fake one is an attack in itself. Alerts raise
 >
 > fail2ban bans per jail (up to 20 addresses listed), blocked outgoing traffic, Suricata alerts (also sent every 100 alerts) and each admin's root commands. That also keeps Slack and Discord from rate-limiting the server during a bot surge.
 >
-> **Configurable:** `webhook_grouping_window_seconds`. **In the code:** [the grouping](templates/syslog-ng-webhook-confd.conf.j2#L65 "§doc webhook.grouping").
+> **Configurable:** `webhook_grouping_window_seconds`. **In the code:** [the grouping](templates/syslog-ng-webhook-confd.conf.j2#L67 "§doc webhook.grouping").
 
 </details>
 
@@ -116,7 +118,7 @@ An alert in chat is believed, so a fake one is an attack in itself. Alerts raise
 >
 > `slack` and `mattermost` post `{"text": ...}`, `discord` `{"content": ...}`, `generic` a flat JSON object with host, program, facility, level, message and time. Every message starts with the server's name. The drop-in is root-only (0640) because the URLs are credentials; syslog-ng's whole configuration is checked before the reload, so a mistake cannot silence logging.
 >
-> **Configurable:** `webhook_targets`, `webhook_timeout_seconds`. **In the code:** [the destinations](templates/syslog-ng-webhook-confd.conf.j2#L357 "§doc webhook.destinations"), [the drop-in](tasks/main.yml#L112 "§doc webhook.dropin"), [the check](tasks/main.yml#L129 "§doc webhook.check").
+> **Configurable:** `webhook_targets`, `webhook_timeout_seconds`. **In the code:** [the destinations](templates/syslog-ng-webhook-confd.conf.j2#L359 "§doc webhook.destinations"), [the drop-in](tasks/main.yml#L112 "§doc webhook.dropin"), [the check](tasks/main.yml#L129 "§doc webhook.check").
 
 </details>
 
@@ -199,7 +201,7 @@ The same with Podman, Docker or Kubernetes: the alerts come from the host's own 
 
 - **Settings you change:** [on or off, and the targets](../common/defaults/main/logging.yml#L25 "§doc webhook.enable-setting"); [timeout and grouping window](defaults/main.yml#L10 "§doc webhook.settings"); the URLs (`secrets.yml`).
 - **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc webhook.overview") · [turning it off](tasks/main.yml#L31 "§doc webhook.disable") · [alert_level checked](tasks/main.yml#L57 "§doc webhook.validate") · [the drop-in](tasks/main.yml#L112 "§doc webhook.dropin") · [the configuration check](tasks/main.yml#L129 "§doc webhook.check") · [SELinux](tasks/selinux.yml#L41 "§doc webhook.selinux")
-- **`templates/syslog-ng-webhook-confd.conf.j2`:** [severities](templates/syslog-ng-webhook-confd.conf.j2#L52 "§doc webhook.severity") · [grouping](templates/syslog-ng-webhook-confd.conf.j2#L65 "§doc webhook.grouping") · [root commands](templates/syslog-ng-webhook-confd.conf.j2#L136 "§doc webhook.privileged") · [auditd](templates/syslog-ng-webhook-confd.conf.j2#L210 "§doc webhook.auditd") · [fail2ban](templates/syslog-ng-webhook-confd.conf.j2#L252 "§doc webhook.fail2ban") · [host-alert](templates/syslog-ng-webhook-confd.conf.j2#L262 "§doc webhook.host-alert") · [egress](templates/syslog-ng-webhook-confd.conf.j2#L301 "§doc webhook.egress") · [Suricata](templates/syslog-ng-webhook-confd.conf.j2#L316 "§doc webhook.suricata") · [monitoring](templates/syslog-ng-webhook-confd.conf.j2#L329 "§doc webhook.monitoring") · [Falco](templates/syslog-ng-webhook-confd.conf.j2#L347 "§doc webhook.falco") · [destinations](templates/syslog-ng-webhook-confd.conf.j2#L357 "§doc webhook.destinations") · [routing](templates/syslog-ng-webhook-confd.conf.j2#L398 "§doc webhook.routing")
+- **`templates/syslog-ng-webhook-confd.conf.j2`:** [severities](templates/syslog-ng-webhook-confd.conf.j2#L54 "§doc webhook.severity") · [grouping](templates/syslog-ng-webhook-confd.conf.j2#L67 "§doc webhook.grouping") · [root commands](templates/syslog-ng-webhook-confd.conf.j2#L138 "§doc webhook.privileged") · [auditd](templates/syslog-ng-webhook-confd.conf.j2#L212 "§doc webhook.auditd") · [fail2ban](templates/syslog-ng-webhook-confd.conf.j2#L254 "§doc webhook.fail2ban") · [host-alert](templates/syslog-ng-webhook-confd.conf.j2#L264 "§doc webhook.host-alert") · [egress](templates/syslog-ng-webhook-confd.conf.j2#L303 "§doc webhook.egress") · [Suricata](templates/syslog-ng-webhook-confd.conf.j2#L318 "§doc webhook.suricata") · [monitoring](templates/syslog-ng-webhook-confd.conf.j2#L331 "§doc webhook.monitoring") · [Falco](templates/syslog-ng-webhook-confd.conf.j2#L349 "§doc webhook.falco") · [destinations](templates/syslog-ng-webhook-confd.conf.j2#L359 "§doc webhook.destinations") · [routing](templates/syslog-ng-webhook-confd.conf.j2#L410 "§doc webhook.routing")
 - **Tests:** the [webhook scenario](../../molecule/README.md#moleculewebhook--alerts-to-chat-webhooks-logging--ids--webhook-roles) raises real bans, audit records and alerts and checks what each of two targets receives, including that nothing is posted once webhooks are turned off.
 
 ## Trade-offs

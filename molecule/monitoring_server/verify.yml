@@ -385,7 +385,7 @@
       ansible.builtin.file:
         path: "{{ sink }}/{{ item }}.log"
         state: absent
-      loop: [all, warn]
+      loop: [all, warn, operators]
 
     - name: Note the journal position for the mail capture
       ansible.builtin.command: date '+%Y-%m-%d %H:%M:%S'
@@ -417,6 +417,24 @@
                     instance: molecule-info
                   annotations:
                     summary: "info-level test alert"
+                # For the alert group "operators" alone (converge.yml), and
+                # for a group no one configured, which reaches the admins.
+                - alert: MoleculeGroupAlert
+                  expr: vector(1)
+                  labels:
+                    severity: warning
+                    instance: molecule-room
+                    notify: operators
+                  annotations:
+                    summary: "room too warm"
+                - alert: MoleculeStrayGroupAlert
+                  expr: vector(1)
+                  labels:
+                    severity: warning
+                    instance: molecule-stray
+                    notify: nosuch
+                  annotations:
+                    summary: "alert for a group nobody configured"
 
     - name: Reload Prometheus
       ansible.builtin.command: /usr/local/sbin/projectctl signal monitoring-prometheus prometheus HUP
@@ -458,6 +476,45 @@
         or mail_firing.stdout is not search('To: ops@molecule.test')
         or mail_firing.stdout is not search('Auto-Submitted: auto-generated')
         or syslog_crit.stdout is not search('\[FIRING\] MoleculeTestUnitFailed on monhost-rockylinux10')
+
+    - name: Wait for the alert group's alert on its channel and by email
+      ansible.builtin.shell: |
+        grep -q '\[FIRING\] MoleculeGroupAlert on molecule-room (warning)' {{ sink }}/operators.log &&
+        journalctl -u monitoring-alert-mail --since '{{ since.stdout }}' --no-pager -o cat |
+          grep -q 'Subject: \[MOLECULE\] \[FIRING:1\] MoleculeGroupAlert on molecule-room (warning)' &&
+        journalctl -u monitoring-alert-mail --since '{{ since.stdout }}' --no-pager -o cat |
+          grep -q 'Subject: \[MOLECULE\] \[FIRING:1\] MoleculeStrayGroupAlert'
+      register: group_firing
+      until: group_firing.rc == 0
+      retries: 24
+      delay: 5
+      changed_when: false
+
+    - name: Read where the group's alerts went
+      ansible.builtin.shell: |
+        echo "== operators channel"; cat {{ sink }}/operators.log
+        echo "== admins' channels"; grep -h 'MoleculeGroupAlert\|MoleculeStrayGroupAlert' {{ sink }}/all.log {{ sink }}/warn.log || true
+        echo "== emails"
+        journalctl -u monitoring-alert-mail --since '{{ since.stdout }}' --no-pager -o cat |
+          grep -B1 -A12 '^Subject: .*Molecule\(Stray\)\?GroupAlert' || true
+      register: group_where
+      changed_when: false
+
+    - name: Assert the group's alerts reached the group alone, and the stray one the admins
+      vars:
+        channel: "{{ group_where.stdout.split('== admins')[0] }}"
+        admins: "{{ group_where.stdout.split('== admins')[1].split('== emails')[0] }}"
+        mails: "{{ group_where.stdout.split('== emails')[1] }}"
+      ansible.builtin.assert:
+        that:
+          - "channel is search('MoleculeGroupAlert')"
+          - "channel is not search('group=|MoleculeStrayGroupAlert|MoleculeTestUnitFailed')"
+          - "admins is not search('MoleculeGroupAlert')"
+          - "admins is search('MoleculeStrayGroupAlert')"
+          - "mails is search('To: operators@molecule.test\\nSubject: \\[MOLECULE\\] \\[FIRING:1\\] MoleculeGroupAlert')"
+          - "mails is search('To: ops@molecule.test\\nSubject: \\[MOLECULE\\] \\[FIRING:1\\] MoleculeStrayGroupAlert')"
+          - "mails is search('alert group .nosuch., which alert_groups does not list')"
+        fail_msg: "{{ group_where.stdout }}"
 
     - name: Assert the info alert did not reach the alert_level warning target
       ansible.builtin.command: grep -c MoleculeInfoAlert {{ sink }}/warn.log

@@ -44,6 +44,10 @@
 # /etc/host-alert.conf). Explicit addresses (project admins) must match
 # ALERT_TO_ALLOWED when --conf sets it: the collector sets it, so a
 # compromised host cannot use the collector to mail anyone it likes.
+# "group:<name>" is one of alert_groups: ALERT_TO_GROUP_<name>, and only an
+# alert at ALERT_LEVEL_GROUP_<name> or worse is mailed. A group --conf does
+# not list (a collector whose configuration lacks it) goes to "security",
+# with a line saying so, rather than nowhere.
 #
 # --max-per-hour caps the email: a script that goes wrong, or an intruder
 # trying to bury one alert under thousands, could otherwise flood the
@@ -80,6 +84,12 @@ HEADER = re.compile(r'^ALERT id=(\S+) to=(\S+)( mailed=yes)?(?: summary=(\d+))?'
 BODY = re.compile(r"^id=(\S+) \|(?: (.*))?$")
 TRAILER = re.compile(r"^ALERT-END id=(\S+) lines=(\d+)$")
 ADDRESS = re.compile(r"^[A-Za-z0-9._%+-]+(@[A-Za-z0-9.-]+)?$")
+GROUP = re.compile(r"^group:([A-Za-z][A-Za-z0-9_]*)$")
+# Syslog severities, worst first, and the alert_level each one passes.
+SEVERITY_RANK = {"emerg": 0, "alert": 1, "crit": 2, "err": 3, "warning": 4,
+                 "notice": 5, "info": 6, "debug": 7}
+LEVEL_RANK = {"critical": 2, "error": 3, "warning": 4, "notice": 5,
+              "info": 6, "all": 7}
 
 # Set from the command line in main().
 ARGS = None
@@ -134,6 +144,10 @@ class Mailer:
             return security
         if to == "ops":
             return split_addresses(conf.get("ALERT_TO_OPS", "")) or security
+        if g := GROUP.match(to):
+            # Not mailed to anyone (empty list) when the group has chat
+            # channels only; send() has already left out unknown groups.
+            return split_addresses(conf.get("ALERT_TO_GROUP_" + g.group(1), ""))
         wanted = split_addresses(to)
         allowed = split_addresses(conf.get("ALERT_TO_ALLOWED", ""))
         good = []
@@ -157,7 +171,13 @@ class Mailer:
             return True
         conf = read_conf()
         prefix = conf.get("ALERT_SUBJECT_PREFIX", "")
+        if (g := GROUP.match(to)) and g.group(1) not in conf.get("ALERT_GROUPS", "").split():
+            body = (f"This alert is for the alert group {g.group(1)}, which "
+                    f"{ARGS.conf} does not list: it went to the admins instead.\n\n" + body)
+            to = "security"
         rcpts = self.recipients(conf, to)
+        if not rcpts:
+            return True
         msg = EmailMessage()
         try:
             # EmailMessage refuses a newline in a header, so nothing in a
@@ -319,7 +339,15 @@ class Collector:
         alert["body"] = body
         self._send(key, alert)
 
+    # §doc logging.alert-groups — An alert group's level
     def _send(self, key, alert):
+        if g := GROUP.match(alert["to"]):
+            # A group gets its alert_level and worse; the rest stays in the
+            # log (and its chat channels have their own alert_level).
+            level = read_conf().get("ALERT_LEVEL_GROUP_" + g.group(1), "all")
+            if SEVERITY_RANK.get(alert["severity"], 6) > LEVEL_RANK.get(level, 7):
+                self.unsent.pop(key, None)
+                return
         if self.mailer.send(alert["to"], alert["subject"], alert["body"], key[1]):
             self.unsent.pop(key, None)
         else:

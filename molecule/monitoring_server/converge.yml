@@ -84,6 +84,15 @@
           url: "http://127.0.0.1:8081/warn"
           type: slack
           alert_level: warning
+      # A rule's notify: operators sends its alerts to this group alone
+      # (verify.yml, end to end): its address and its channel on the sink.
+      alert_groups:
+        - name: operators
+          email: [operators@molecule.test]
+          webhooks:
+            - name: operators chat
+              url: "http://127.0.0.1:8081/operators"
+              type: generic
       monitoring_enabled: true
       monitoring_outside_sites:
         - name: home-nas

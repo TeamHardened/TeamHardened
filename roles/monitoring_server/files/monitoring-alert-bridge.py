@@ -12,6 +12,13 @@
 #      according to their alert_level;
 #   2. drops ONE mail job (subject + body as JSON) into the outbox, which
 #      monitoring-alert-mail.service raises with host-alert (base role).
+# An alert whose rule has the label notify: <group>, a group named with
+# --group (alert_groups), is for that group alone: its mail job names the
+# group ("to": "group:<name>", which host-alert looks up), and its syslog
+# lines begin with "group=<name> ", which the webhook role posts to that
+# group's channels only, never to the admins'. Alertmanager groups by the
+# label, so one notification is for one group. A label naming no known
+# group is sent as if it had none, with a line saying so.
 # Alertmanager sends the always-firing Watchdog alert to POST /heartbeat
 # instead: no syslog line, no mail. The bridge records the time it last
 # heard from each Prometheus (<state>/watchdog/<name>), and only while its
@@ -24,7 +31,7 @@
 # working. The mail service has no network-facing code; it only reads the
 # outbox. The mail job carries no addresses: From/To come from host-alert's
 # own configuration (/etc/host-alert.conf), so even a compromised bridge
-# cannot send mail anywhere but the alert address.
+# cannot send mail anywhere but the alert address or an alert group's.
 #
 # Input handling (everything from the network is untrusted):
 #   - request line and headers capped at 16 KiB, body at --max-body bytes,
@@ -193,6 +200,26 @@ def line_for(a):
     return '[%s] %s%s (%s): %s' % (state, a['name'], where, a['severity'], text)
 
 
+# §doc mon.bridge-groups — An alert group's notification
+def group_of(alerts, known):
+    """The alert group of a notification: ('name', '') for a known group,
+    ('', note) for a label naming none, ('', '') without the label."""
+    name = next((a['labels'].get('notify', '') for a in alerts if a['labels'].get('notify')), '')
+    if not name:
+        return '', ''
+    if name in known:
+        return name, ''
+    return '', ('These alerts are for the alert group "%s", which alert_groups does not '
+                'list: they went to the admins instead.' % clean(name, 40))
+
+
+def worst_level(alerts):
+    """The worst syslog severity among the firing alerts (all, if none fire)."""
+    firing = [a for a in alerts if a['status'] == 'firing'] or alerts
+    return min((SYSLOG_LEVEL.get(a['severity'], 'warning') for a in firing),
+               key=['crit', 'err', 'warning', 'info'].index, default='warning')
+
+
 def mail_job(alerts, truncated):
     firing = [a for a in alerts if a['status'] == 'firing']
     resolved = [a for a in alerts if a['status'] == 'resolved']
@@ -218,6 +245,16 @@ def mail_job(alerts, truncated):
         out.append('%d further alert(s) of this group were left out by Alertmanager (max_alerts).' % truncated)
     out.append('Open Grafana (SSH tunnel, see roles/monitoring_server/README.md) for graphs and silences.')
     return {'subject': clean(subject, 250), 'body': '\n'.join(out) + '\n'}
+
+
+def group_job(job, alerts, group, note):
+    """The mail job addressed to the alert group, or with the note first."""
+    if group:
+        job['to'] = 'group:' + group
+        job['severity'] = worst_level(alerts)
+    elif note:
+        job['body'] = note + '\n\n' + job['body']
+    return job
 
 
 def queue_mail(state_dir, job):
@@ -277,7 +314,10 @@ def main():
     ap.add_argument('--state-dir', required=True)
     ap.add_argument('--prometheus', action='append', default=[],
                     help='a Prometheus whose Watchdog is recorded (its monitoring_server label)')
+    ap.add_argument('--group', action='append', default=[],
+                    help='an alert group a rule may name with its notify label (alert_groups)')
     args = ap.parse_args()
+    groups = {g for g in args.group if re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*', g)}
     # Names that are file names in watchdog/ and nothing else.
     known = {n for n in args.prometheus if n and '/' not in n and not n.startswith('.')}
 
@@ -307,17 +347,20 @@ def main():
 
         # Syslog: one line per alert, at the alert's own severity (a
         # resolved alert keeps it, so a target that got the alert also gets
-        # its resolution). Long groups are capped, the rest summed up.
+        # its resolution). Long groups are capped, the rest summed up. An
+        # alert group's lines carry its name first, for its own channels.
+        group, note = group_of(alerts, groups)
+        prefix = ('group=%s ' % group) if group else ''
         for a in alerts[:args.max_log_lines]:
-            log(SYSLOG_LEVEL.get(a['severity'], 'warning'), line_for(a), args.tag)
+            log(SYSLOG_LEVEL.get(a['severity'], 'warning'), prefix + line_for(a), args.tag)
         rest = alerts[args.max_log_lines:]
         if rest or truncated:
             worst = min((SYSLOG_LEVEL.get(a['severity'], 'warning') for a in rest),
                         key=['crit', 'err', 'warning', 'info'].index, default='warning')
-            log(worst, '... and %d more alert(s) in this notification (see the alert email)'
+            log(worst, prefix + '... and %d more alert(s) in this notification (see the alert email)'
                 % (len(rest) + truncated), args.tag)
 
-        queue_mail(args.state_dir, mail_job(alerts, truncated))
+        queue_mail(args.state_dir, group_job(mail_job(alerts, truncated), alerts, group, note))
         respond(wfile, 200, 'OK', 'accepted %d alert(s)' % len(alerts))
     except Reject as exc:
         # Refusals go to the journal (stderr), not to the alert channel:

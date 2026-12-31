@@ -16,5 +16,14 @@ ALERT_SUBJECT_PREFIX={{ alert_email_subject_prefix | default('') | quote }}
 ALERT_TO_SECURITY={{ alert_email | default('') | quote }}
 ALERT_TO_OPS={{ alert_email_ops | default('') | quote }}
 
+# The alert groups "--to group:<name>" stands for (alert_groups): each
+# group's addresses, and the lowest severity it is emailed. Only these
+# names are groups; any other goes to the security list.
+ALERT_GROUPS={{ alert_groups | default([]) | map(attribute='name') | join(' ') | quote }}
+{% for group in alert_groups | default([]) %}
+ALERT_TO_GROUP_{{ group.name }}={{ group.email | default([]) | join(', ') | quote }}
+ALERT_LEVEL_GROUP_{{ group.name }}={{ group.alert_level | default('all') | quote }}
+{% endfor %}
+
 # Longest report logged with one alert (alert_report_max_lines).
 ALERT_MAX_LINES={{ alert_report_max_lines | int }}

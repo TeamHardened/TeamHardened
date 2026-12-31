@@ -23,7 +23,8 @@ ExecStart=/usr/bin/python3 -I {{ monitoring_server_bridge_script }} \
   --max-log-lines {{ monitoring_server_bridge_max_log_lines }} \
   --tag {{ monitoring_server_bridge_tag }} \
   --state-dir {{ monitoring_server_bridge_state_dir }}{% for p in monitoring_placement.prometheus + monitoring_grafana_watchdogs %} \
-  --prometheus {{ p }}{% endfor %}
+  --prometheus {{ p }}{% endfor %}{% for g in alert_groups | default([]) %} \
+  --group {{ g.name }}{% endfor %}
 
 StandardInput=socket
 StandardOutput=socket

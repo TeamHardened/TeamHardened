@@ -48,7 +48,9 @@
 # crit, warnings → warning).
 
 {% set _webhook_window = webhook_grouping_window_seconds | int %}
-{% if webhook_targets | length > 0 %}
+{# Each alert group's channels, as [group, target] pairs. #}
+{% set _webhook_group_targets = alert_groups | default([]) | subelements('webhooks', skip_missing=True) %}
+{% if (webhook_targets + _webhook_group_targets) | length > 0 %}
 {# §doc webhook.severity — Every alert's severity #}
 # =============================================================================
 # Severity rewrites
@@ -359,9 +361,9 @@ filter f_webhook_falco {
 # Destinations — one per webhook_targets entry
 # =============================================================================
 
-{% for target in webhook_targets %}
-destination d_webhook_{{ loop.index }} {
-    # Target: {{ target.name }} (type: {{ target.type }}, alert_level: {{ target.alert_level | default('all') }})
+{% macro webhook_destination(id, target, group='') %}
+destination {{ id }} {
+    # Target: {{ target.name }} (type: {{ target.type }}, alert_level: {{ target.alert_level | default('all') }}{{ (", alert group: " ~ group) if group else "" }})
     http(
         url("{{ target.url }}")
         method("POST")
@@ -390,9 +392,19 @@ destination d_webhook_{{ loop.index }} {
         timeout({{ webhook_timeout_seconds }})
         workers(1)
         batch-lines(1)
-        persist-name("webhook_{{ loop.index }}_{{ target.name | replace(' ', '_') }}")
+        persist-name("{{ id[2:] }}_{{ target.name | replace(' ', '_') }}")
     );
 };
+{% endmacro %}
+{% for target in webhook_targets %}
+{{ webhook_destination('d_webhook_' ~ loop.index, target) }}
+{% endfor %}
+{# §doc webhook.group-destinations — The alert groups' channels #}
+# The alert groups' channels (alert_groups[].webhooks): the same kinds of
+# destination, each posted only its group's monitoring alerts (routing,
+# below).
+{% for pair in _webhook_group_targets %}
+{{ webhook_destination('d_webhook_group_' ~ loop.index, pair.1, pair.0.name) }}
 {% endfor %}
 
 {# §doc webhook.routing — Each target gets its alert_level and above #}
@@ -400,7 +412,7 @@ destination d_webhook_{{ loop.index }} {
 # Routing — one log path: pick and shape events, then fan out per target
 # =============================================================================
 
-{% if webhook_targets | length > 0 %}
+{% if (webhook_targets + _webhook_group_targets) | length > 0 %}
 log {
     source(s_system);
     source(s_fail2ban);
@@ -463,7 +475,28 @@ log {
 
         # Monitoring alerts (Prometheus via the alert bridge) — immediate,
         # at the severity the bridge logged (from the alert's severity label)
-        channel { filter(f_webhook_monitoring); };
+{# §doc webhook.monitoring-groups — An alert group's alerts kept apart #}
+        # An alert group's alerts (a rule's notify label, alert_groups) come
+        # from the bridge as "group=<name> [FIRING] ...": the name goes to
+        # ${.webhook.group}, which picks the channels below, and the rest
+        # is the message. Every other event has no group: the targets of
+        # webhook_targets take those only.
+        channel {
+            filter(f_webhook_monitoring);
+            junction {
+                channel {
+                    filter { message("^group=" type(pcre)); };
+                    parser {
+                        regexp-parser(
+                            prefix(".webhook.")
+                            patterns('^group=(?<group>[A-Za-z][A-Za-z0-9_]*) (?<text>.*)$')
+                        );
+                    };
+                    rewrite { set("${.webhook.text}" value("MESSAGE")); };
+                };
+                channel { filter { not message("^group=" type(pcre)); }; };
+            };
+        };
 
         # Suricata IDS alerts — aggregated
         channel {
@@ -519,10 +552,22 @@ log {
 {% set _webhook_levels = {'critical': 'crit', 'error': 'err', 'warning': 'warning', 'notice': 'notice', 'info': 'info'} %}
 {% for target in webhook_targets %}
     log {
+        filter { "${.webhook.group}" eq "" };
 {% if (target.alert_level | default('all')) in _webhook_levels %}
         filter { level({{ _webhook_levels[target.alert_level] }}..emerg); };
 {% endif %}
         destination(d_webhook_{{ loop.index }});
+    };
+{% endfor %}
+    # An alert group's channels: its own alerts only, at the channel's
+    # alert_level, never the admins' events.
+{% for pair in _webhook_group_targets %}
+    log {
+        filter { "${.webhook.group}" eq "{{ pair.0.name }}" };
+{% if (pair.1.alert_level | default('all')) in _webhook_levels %}
+        filter { level({{ _webhook_levels[pair.1.alert_level] }}..emerg); };
+{% endif %}
+        destination(d_webhook_group_{{ loop.index }});
     };
 {% endfor %}
 
@@ -530,6 +575,6 @@ log {
 };
 
 {% else %}
-# No webhook_targets configured — no routing rules generated.
+# No webhook_targets or alert group channels — no routing rules generated.
 # Set webhook_targets in settings.yml to activate delivery.
 {% endif %}

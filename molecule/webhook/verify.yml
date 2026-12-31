@@ -71,7 +71,7 @@
       ansible.builtin.file:
         path: "{{ sink }}/{{ item }}.log"
         state: absent
-      loop: [all, warn]
+      loop: [all, warn, operators]
 
     # --- Trigger ----------------------------------------------------------------
 
@@ -121,6 +121,17 @@
         - { severity: notice, tag: boot-check, msg: "molecule: the host restarted" }
       changed_when: true
 
+    # As the monitoring server's alert bridge logs Alertmanager's alerts:
+    # one for the admins, two for the alert group "operators" (a rule's
+    # notify label), one of them below its channel's alert_level.
+    - name: Log monitoring alerts for the admins and for an alert group
+      ansible.builtin.command: "logger -t monitoring-alert -p daemon.{{ item.level }} -- '{{ item.msg }}'"
+      loop:
+        - { level: warning, msg: "[FIRING] HostDown on web1 (warning): molecule host down" }
+        - { level: warning, msg: "group=operators [FIRING] RoomTooWarm (warning): molecule room too warm" }
+        - { level: info, msg: "group=operators [FIRING] RoomNote (info): molecule room note" }
+      changed_when: true
+
     # --- Collect ----------------------------------------------------------------
 
     - name: Wait for alice's digest and the sshd ban summary
@@ -142,7 +153,7 @@
     - name: Read what each target received
       ansible.builtin.slurp:
         src: "{{ sink }}/{{ item }}.log"
-      loop: [all, warn]
+      loop: [all, warn, operators]
       register: received
 
     - name: Parse the received payloads
@@ -150,12 +161,14 @@
         all_msgs: "{{ received.results[0].content | b64decode | trim | split('\n') | map('from_json') | map(attribute='message') | list }}"
         all_levels: "{{ received.results[0].content | b64decode | trim | split('\n') | map('from_json') | items2dict(key_name='message', value_name='level') }}"
         warn_msgs: "{{ received.results[1].content | b64decode | trim | split('\n') | map('from_json') | map(attribute='text') | list }}"
+        operators_msgs: "{{ received.results[2].content | b64decode | trim | split('\n') | map('from_json') | map(attribute='message') | list }}"
 
     - name: Show what each target received
       ansible.builtin.debug:
         msg:
           all: "{{ all_msgs }}"
           warn: "{{ warn_msgs }}"
+          operators: "{{ operators_msgs }}"
 
     - name: Assert the "all" target received every alert, digested
       vars:
@@ -185,6 +198,8 @@
           - all_msgs | select('search', 'informational package notice') | list | length == 1
           - all_msgs | select('search', 'AppArmor is off') | list | length == 1
           - all_msgs | select('search', 'the host restarted') | list | length == 1
+          - all_msgs | select('search', 'molecule host down') | list | length == 1
+          - all_msgs | select('search', 'molecule room') | list | length == 0
           - all_msgs | select('search', 'report line') | list | length == 0
           - all_msgs | select('search', '^ALERT id=|ALERT-END') | list | length == 0
           - all_levels[alice_first[0]] == 'notice'
@@ -201,9 +216,21 @@
           - warn_msgs | select('search', 'Privileged command') | list | length == 0
           - warn_msgs | select('search', 'fail2ban ban\\(s\\)') | list | length == 0
           - warn_msgs | select('search', 'informational package notice') | list | length == 0
-          - warn_msgs | length == 4
+          - warn_msgs | select('search', 'molecule host down') | list | length == 1
+          - warn_msgs | select('search', 'molecule room') | list | length == 0
+          - warn_msgs | length == 5
           - warn_msgs | reject('search', '^\\[' ~ inventory_hostname ~ '\\.molecule\\.test\\] ') | list | length == 0
         fail_msg: "Unexpected alerts on the 'warn' target — see the 'Show what each target received' output."
+
+    - name: Assert the alert group's channel received its own alerts alone
+      ansible.builtin.assert:
+        that:
+          - "operators_msgs == ['[FIRING] RoomTooWarm (warning): molecule room too warm']"
+        fail_msg: >-
+          The "operators" channel must receive the group's warning (without
+          the bridge's group= prefix), not its info alert below the
+          channel's alert_level, and nothing of the admins'. Got:
+          {{ operators_msgs }}
 
     # --- Log rotation -----------------------------------------------------------
 
@@ -473,6 +500,71 @@
         rm -f /var/log/host-alerts.log.1 {{ sent }}/*.eml
       changed_when: false
 
+- name: Verify — an alert group's email
+  hosts: all
+  become: true
+  vars:
+    sent: /var/spool/postfix/molecule-sent
+    marker: "molecule-group-{{ ansible_facts.date_time.epoch }}"
+  tasks:
+    - name: Start from a fresh mailer and no sent mail
+      ansible.builtin.shell: |
+        rm -f {{ sent }}/*.eml
+        systemctl restart host-alert-mail
+      changed_when: false
+
+    # operators: alert_level critical (converge.yml). The warning, through
+    # the mailer and sent "directly", must reach no one; a group that is
+    # not configured goes to the admins with a line saying so.
+    - name: Raise alerts for the alert group, below its level, and for an unknown group
+      ansible.builtin.shell: |
+        echo 'room 3 at 41 C' | host-alert --tag monitoring-alert-mail --severity crit --to group:operators --subject '{{ marker }}-crit'
+        echo 'room 3 at 31 C' | host-alert --tag monitoring-alert-mail --severity warning --to group:operators --subject '{{ marker }}-warning'
+        echo 'room 3 at 32 C' | host-alert --tag monitoring-alert-mail --severity warning --to group:operators --direct --subject '{{ marker }}-direct'
+        echo 'room 4 at 41 C' | host-alert --tag monitoring-alert-mail --severity crit --to group:nosuch --subject '{{ marker }}-unknown'
+      changed_when: false
+
+    - name: Wait for the emails of the group's critical alert and of the unknown group
+      ansible.builtin.shell: grep -l -- '{{ marker }}-crit\|{{ marker }}-unknown' {{ sent }}/*.eml | wc -l
+      register: group_mails
+      changed_when: false
+      retries: 30
+      delay: 2
+      until: group_mails.stdout | int == 2
+
+    # Anything else would have been mailed with them.
+    - name: Wait for any further email
+      ansible.builtin.pause:
+        seconds: 10
+
+    - name: Read the emails
+      ansible.builtin.shell: |
+        for f in $(grep -l -- '{{ marker }}' {{ sent }}/*.eml); do echo "=== $f"; cat "$f"; done
+      register: group_text
+      changed_when: false
+
+    - name: Read the alert log
+      ansible.builtin.command: grep -F -- '{{ marker }}' /var/log/host-alerts.log
+      register: group_log
+      changed_when: false
+
+    - name: Assert the group got its critical alert alone, and the unknown group went to the admins
+      ansible.builtin.assert:
+        that:
+          - "group_text.stdout is search('(?m)^To: operators@molecule\\.test\\nSubject: \\[MOLECULE\\] ' ~ marker ~ '-crit$')"
+          - "group_text.stdout is not search(marker ~ '-warning')"
+          - "group_text.stdout is not search(marker ~ '-direct')"
+          - "group_text.stdout is search('(?m)^To: ops@molecule\\.test\\nSubject: \\[MOLECULE\\] ' ~ marker ~ '-unknown$')"
+          - "group_text.stdout is search('alert group nosuch, which alert_groups does not list')"
+          - "group_log.stdout is search('to=group:operators summary=\\d+ saved=yes subject=.' ~ marker ~ '-warning')"
+          - "group_log.stdout is search('to=group:operators mailed=yes summary=\\d+ saved=yes subject=.' ~ marker ~ '-direct')"
+          - "group_log.stdout is search('to=security summary=\\d+ saved=yes subject=.' ~ marker ~ '-unknown')"
+        fail_msg: >-
+          An alert group gets only its own alerts at its alert_level or worse,
+          by email to its addresses; an unknown group goes to the admins.
+          Emails: {{ group_text.stdout }}
+          Log: {{ group_log.stdout }}
+
 - name: Verify — alerts mailed directly (disk space, a failed syslog-ng)
   hosts: all
   become: true
@@ -689,7 +781,7 @@
       ansible.builtin.file:
         path: "{{ sink }}/{{ item }}.log"
         state: absent
-      loop: [all, warn]
+      loop: [all, warn, operators]
 
     - name: Raise a critical scan finding, which a webhook would post
       ansible.builtin.shell: |
