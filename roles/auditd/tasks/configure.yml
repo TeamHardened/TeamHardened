@@ -89,6 +89,36 @@
     - "'num_logs' in auditd_conf"
     - auditd_conf.num_logs | int > auditd_num_logs_fit | int
 
+# §doc auditd.history-days — How long the history really lasts
+# The history's size is set; how long it lasts depends on what the host
+# does. Once auditd has filled every file and started deleting the oldest,
+# the oldest file's date says how far back the record reaches: an intruder's
+# traces older than that are gone from this host (the remote copy, logging
+# role, keeps them). Said on every run, and a warning when it is shorter
+# than auditd_history_warn_days.
+- name: Find the audit history's files
+  ansible.builtin.find:
+    paths: /var/log/audit
+    patterns: "audit.log*"
+  register: _auditd_history_files
+
+- name: Say how far back the audit history reaches, once it is full
+  ansible.builtin.debug:
+    msg: >-
+      {{ '⚠️ ' if _days | int < auditd_history_warn_days | int else '' }}The audit
+      history is full ({{ _auditd_history_files.files | length }} files) and
+      reaches back {{ _days }} days{{ ', less than auditd_history_warn_days ('
+      ~ auditd_history_warn_days ~ ')' if _days | int < auditd_history_warn_days | int else '' }}.
+      {% if _days | int < auditd_history_warn_days | int %}To see what fills it:
+      sudo aureport --key --summary --input-logs. Then raise num_logs
+      (auditd_conf) or storage_audit_size, or switch off what you need
+      least (README.md, "What it records").{% endif %}
+  vars:
+    _days: >-
+      {{ (((ansible_facts.date_time.epoch | int) - (_auditd_history_files.files | map(attribute='mtime') | min))
+          / 86400) | round(1) }}
+  when: _auditd_history_files.files | length >= auditd_conf_effective.num_logs | int
+
 # Deploy the auditd daemon configuration file.
 # Mode 0640 (owner root, group root, world-no-access) matches the default
 # permission that the auditd package sets. The file contains paths and

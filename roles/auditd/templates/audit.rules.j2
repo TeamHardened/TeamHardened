@@ -250,36 +250,40 @@
 ##
 ## -F perm=x: fire only on execution, not on reads (ls -l /usr/bin/passwd).
 ## -F auid>=1000: only for interactive users, not system daemons (auid < 1000).
+## -F auid!=unset: nor for processes that never logged in, such as a project's
+##   user manager running newuidmap at each container start: an unset login
+##   UID is 4294967295, which is >= 1000. A root daemon running one of these
+##   is still recorded, by root-commands (above).
 ## =============================================================================
 
 ## Password and account management
--a always,exit -F path=/usr/bin/passwd    -F perm=x -F auid>=1000 -k passwd-change
--a always,exit -F path=/usr/bin/chage     -F perm=x -F auid>=1000 -k user-change
--a always,exit -F path=/usr/bin/newgrp    -F perm=x -F auid>=1000 -k newgrp
--a always,exit -F path=/usr/bin/chsh      -F perm=x -F auid>=1000 -k chsh
--a always,exit -F path=/usr/bin/chfn      -F perm=x -F auid>=1000 -k chfn
+-a always,exit -F path=/usr/bin/passwd    -F perm=x -F auid>=1000 -F auid!=unset -k passwd-change
+-a always,exit -F path=/usr/bin/chage     -F perm=x -F auid>=1000 -F auid!=unset -k user-change
+-a always,exit -F path=/usr/bin/newgrp    -F perm=x -F auid>=1000 -F auid!=unset -k newgrp
+-a always,exit -F path=/usr/bin/chsh      -F perm=x -F auid>=1000 -F auid!=unset -k chsh
+-a always,exit -F path=/usr/bin/chfn      -F perm=x -F auid>=1000 -F auid!=unset -k chfn
 
 ## User and group administration
--a always,exit -F path=/usr/sbin/usermod  -F perm=x -F auid>=1000 -k usermod
--a always,exit -F path=/usr/sbin/useradd  -F perm=x -F auid>=1000 -k useradd
--a always,exit -F path=/usr/sbin/userdel  -F perm=x -F auid>=1000 -k userdel
--a always,exit -F path=/usr/sbin/groupadd -F perm=x -F auid>=1000 -k groupadd
--a always,exit -F path=/usr/sbin/groupmod -F perm=x -F auid>=1000 -k groupmod
--a always,exit -F path=/usr/sbin/groupdel -F perm=x -F auid>=1000 -k groupdel
+-a always,exit -F path=/usr/sbin/usermod  -F perm=x -F auid>=1000 -F auid!=unset -k usermod
+-a always,exit -F path=/usr/sbin/useradd  -F perm=x -F auid>=1000 -F auid!=unset -k useradd
+-a always,exit -F path=/usr/sbin/userdel  -F perm=x -F auid>=1000 -F auid!=unset -k userdel
+-a always,exit -F path=/usr/sbin/groupadd -F perm=x -F auid>=1000 -F auid!=unset -k groupadd
+-a always,exit -F path=/usr/sbin/groupmod -F perm=x -F auid>=1000 -F auid!=unset -k groupmod
+-a always,exit -F path=/usr/sbin/groupdel -F perm=x -F auid>=1000 -F auid!=unset -k groupdel
 
 ## UID/GID mapping tools (used in container privilege escalation)
 ## newuidmap and newgidmap are setuid binaries that manipulate user namespace
 ## UID/GID mappings. They are required for rootless container runtimes but can
 ## also be abused to create user namespaces with elevated mappings.
--a always,exit -F path=/usr/bin/newuidmap -F perm=x -F auid>=1000 -k uid-gid-map
--a always,exit -F path=/usr/bin/newgidmap -F perm=x -F auid>=1000 -k uid-gid-map
+-a always,exit -F path=/usr/bin/newuidmap -F perm=x -F auid>=1000 -F auid!=unset -k uid-gid-map
+-a always,exit -F path=/usr/bin/newgidmap -F perm=x -F auid>=1000 -F auid!=unset -k uid-gid-map
 
 ## Filesystem mount/unmount — mounting a filesystem (especially over /etc or
 ## /bin) is a classic technique for injecting malicious binaries or configs
--a always,exit -F path=/usr/bin/mount     -F perm=x -F auid>=1000 -k mount
--a always,exit -F path=/usr/bin/umount    -F perm=x -F auid>=1000 -k mount
--a always,exit -F path=/bin/mount         -F perm=x -F auid>=1000 -k mount
--a always,exit -F path=/bin/umount        -F perm=x -F auid>=1000 -k mount
+-a always,exit -F path=/usr/bin/mount     -F perm=x -F auid>=1000 -F auid!=unset -k mount
+-a always,exit -F path=/usr/bin/umount    -F perm=x -F auid>=1000 -F auid!=unset -k mount
+-a always,exit -F path=/bin/mount         -F perm=x -F auid>=1000 -F auid!=unset -k mount
+-a always,exit -F path=/bin/umount        -F perm=x -F auid>=1000 -F auid!=unset -k mount
 
 {# §doc auditd.rules-network — Network configuration #}
 ## =============================================================================
@@ -610,6 +614,9 @@
 ## unlink/unlinkat: delete a file
 ## rename/renameat: rename or move a file (can be used to overwrite a file
 ##   without leaving a "write" trail on the destination)
+## auid!=unset: an admin's deletions, not every daemon's and project
+##   account's (no login UID, 4294967295, which is >= 1000), which made
+##   these rules a large part of the record.
 ## =============================================================================
 
 ## Visibility only — this does not stop a privileged user or root from
@@ -617,8 +624,8 @@
 ## of them doing so. Default true: cleanup of tools and evidence is the
 ## single most common post-attack behavior these rules are meant to catch.
 {% if auditd_file_deletion_monitoring_enabled | default(true) %}
--a always,exit -F arch=b64 -F auid>=1000 -S unlink -S unlinkat -S rename -S renameat -k delete
--a always,exit -F arch=b32 -F auid>=1000 -S unlink -S unlinkat -S rename -S renameat -k delete
+-a always,exit -F arch=b64 -F auid>=1000 -F auid!=unset -S unlink -S unlinkat -S rename -S renameat -k delete
+-a always,exit -F arch=b32 -F auid>=1000 -F auid!=unset -S unlink -S unlinkat -S rename -S renameat -k delete
 
 ## Root-initiated deletions (auid=0 covers direct root sessions and su to root)
 -a always,exit -F arch=b64 -F auid=0 -S unlink -S unlinkat -S rename -S renameat -k delete-by-root
@@ -700,10 +707,16 @@
 ## RHEL's kernel refuses an exe rule for a missing program, and the ids role
 ## keeps the port check off until the running rules skip samhain.
 {% set _skip_samhain = ' -F exe!=/usr/sbin/samhain' if (_auditd_samhain.stat.exists | default(false)) else '' %}
--a always,exit -F arch=b64 -F euid=0 -S connect{{ _skip_samhain }} -k priv-network
--a always,exit -F arch=b32 -F euid=0 -S connect{{ _skip_samhain }} -k priv-network
--a always,exit -F arch=b64 -F euid=0 -S bind{{ _skip_samhain }} -k priv-network
--a always,exit -F arch=b32 -F euid=0 -S bind{{ _skip_samhain }} -k priv-network
+## Only IPv4 (2) and IPv6 (10) addresses (saddr_fam): a root process writing
+## to the journal, D-Bus or another local service connects to a Unix socket
+## all the time, and a record of each made these rules the largest part of
+## the history, which then lasted days instead of months.
+{% for fam in [2, 10] %}
+-a always,exit -F arch=b64 -F euid=0 -S connect -F saddr_fam={{ fam }}{{ _skip_samhain }} -k priv-network
+-a always,exit -F arch=b32 -F euid=0 -S connect -F saddr_fam={{ fam }}{{ _skip_samhain }} -k priv-network
+-a always,exit -F arch=b64 -F euid=0 -S bind -F saddr_fam={{ fam }}{{ _skip_samhain }} -k priv-network
+-a always,exit -F arch=b32 -F euid=0 -S bind -F saddr_fam={{ fam }}{{ _skip_samhain }} -k priv-network
+{% endfor %}
 
 {# §doc auditd.rules-crypto — Crypto tools #}
 ## =============================================================================

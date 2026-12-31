@@ -46,10 +46,19 @@ auditd_conf: {}
 # history may take by default. auditd stops writing records when that
 # filesystem is nearly full, so a total sized for a large disk would, on a
 # small one, end in a gap in the record instead of older history. The journal
-# keeps itself to 10% (systemd's own default). auto: 80 when /var/log/audit
+# keeps itself to 10% (systemd's own default). auto: 70 when /var/log/audit
 # is a file system of its own (storage_layout: volumes), where nothing else
-# needs the room; 20 when it shares the disk with everything else.
+# needs the room; 20 when it shares the disk with everything else. Not more
+# on a volume of its own: a full history stays there for good, and with
+# ext4's reserve (5%) 70% comes to about 75% used, below the monitoring
+# server's disk warning (80%) and auditd's own (space_left).
 auditd_disk_share_percent: auto
+
+# Once the history is full, every run says how many days it reaches back,
+# and warns below this many: the record of an intrusion older than that is
+# gone from the host. The rules record much more on a busy host than on an
+# idle one, so the same size lasts months on one and days on another.
+auditd_history_warn_days: 90
 
 # The playbook's own values. Change them through auditd_conf above, not here.
 auditd_conf_defaults:

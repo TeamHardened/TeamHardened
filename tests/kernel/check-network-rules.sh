@@ -13,10 +13,11 @@
 # log and filled the disk. This loads the rules, makes one small network call
 # of each kind as root from Python, and asks ausearch which were recorded:
 #
-#   recorded:     bind and connect by an ordinary program, a raw socket,
-#                 a packet socket
+#   recorded:     bind and connect by an ordinary program (IPv4, IPv6), a
+#                 raw socket, a packet socket
 #   not recorded: bind by /usr/sbin/samhain (a copy of Python here),
-#                 setsockopt, a netlink socket
+#                 setsockopt, a netlink socket, connect and bind to a Unix
+#                 socket (the journal, D-Bus: all the time, from every daemon)
 #
 # Like load-audit-rules.sh it never loads `-e 2` and clears the rules at the
 # end. Exit 0: as expected. 1: a call was (not) recorded against the rules'
@@ -77,6 +78,11 @@ probe yes "bind by an ordinary program"       "$py"   's = socket.socket(); s.bi
 probe yes "connect by an ordinary program"    "$py"   's = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("127.0.0.1", 9))'
 probe no  "bind by /usr/sbin/samhain"         "$fake" 's = socket.socket(); s.bind(("127.0.0.1", 0))'
 probe no  "connect by /usr/sbin/samhain"      "$fake" 's = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("127.0.0.1", 9))'
+probe yes "connect over IPv6"                 "$py"   's = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM); s.connect(("::1", 9))'
+probe no  "connect to a Unix socket"          "$py"   's = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+try: s.connect("/dev/log")
+except OSError: pass'
+probe no  "bind to a Unix socket"             "$py"   's = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); s.bind("\0teamhardened-audit-check")'
 probe no  "setsockopt"                        "$py"   's = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)'
 probe yes "raw socket (SOCK_RAW|SOCK_CLOEXEC)" "$py"  's = socket.socket(socket.AF_INET, socket.SOCK_RAW | socket.SOCK_CLOEXEC, socket.IPPROTO_ICMP)'
 probe yes "packet socket (AF_PACKET)"         "$py"   's = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, 0)'
