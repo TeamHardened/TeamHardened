@@ -126,14 +126,15 @@ monitoring_outside_sites: []
 monitoring_grafana_postgres_sources: []
 
 # §doc mon.grafana-files-setting — Dashboards and alert rules of your own
-# A folder in the deployment (relative to it, such as grafana, or an
-# absolute path) whose
-# dashboards/*.json become Grafana dashboards, in a folder of their own
+# A folder in the deployment (relative to it, such as .grafana, or an
+# absolute path) whose dashboards/*.json become Grafana dashboards, in a folder of their own
 # (monitoring_grafana_files_folder), and whose alerting/*.yml are
 # Grafana's alert provisioning files (rules, contact points, policies). On
 # the host that runs Grafana, read-only like the role's own: a change is a
 # commit in the deployment, checked before it replaces the live file, and
-# Grafana restarts with it. "" = none.
+# Grafana restarts with it. "" = none. Begin its name with a dot: Ansible
+# reads every other folder in the deployment as inventory, and warns about
+# each file in it on every run.
 # Learn: roles/monitoring_server/README.md#dashboards-and-alert-rules-of-your-own
 monitoring_grafana_files: ""
 monitoring_grafana_files_folder: This deployment
