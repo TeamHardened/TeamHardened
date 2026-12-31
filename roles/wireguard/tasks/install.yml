@@ -30,6 +30,13 @@
     state: present
   when: ansible_facts.os_family == 'Suse'
 
+# A dry run (--check) installs nothing, so on a host new to WireGuard there
+# is no wg-quick@ unit to start yet: those steps are skipped then.
+- name: Check whether the WireGuard tools are installed
+  ansible.builtin.stat:
+    path: /usr/bin/wg
+  register: wireguard_tools_installed
+
 # SELinux on RHEL maps /etc/wireguard to the etc_t context, which wg-quick
 # can read. Restore the context after any key file creation to ensure SELinux
 # enforcing mode does not deny access.

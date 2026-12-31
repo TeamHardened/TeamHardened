@@ -3,6 +3,8 @@
   ansible.builtin.systemd:
     name: "wg-quick@wg0"
     state: restarted
+  # Not in a dry run on a host whose tools are not installed yet (install.yml).
+  when: wireguard_tools_installed.stat.exists | default(true) or not ansible_check_mode
   # wg-quick@wg0 is a systemd template unit. Restarting tears down the existing
   # wg0 interface and recreates it from /etc/wireguard/wg0.conf. Brief packet
   # loss during restart is expected; existing TCP connections to WireGuard IPs

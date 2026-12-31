@@ -16,6 +16,7 @@
     state: started
     enabled: true
     daemon_reload: true
+  when: wireguard_tools_installed.stat.exists or not ansible_check_mode
   # enabled: true creates the systemd symlink so the tunnel comes up after
   # reboots. started brings it up immediately on this run. If wg0.conf changed
   # above, the handler (notified by the template task) restarts the service

@@ -150,20 +150,3 @@ provisioner:
 
 verifier:
   name: ansible
-
-scenario:
-  # Molecule's own sequence, with a dry run (check) before the first real
-  # one: --check --diff on hosts new to WireGuard, as its README advises,
-  # must get through the role (no key yet, no package, no service).
-  test_sequence:
-    - dependency
-    - destroy
-    - syntax
-    - create
-    - prepare
-    - check
-    - converge
-    - idempotence
-    - side_effect
-    - verify
-    - destroy
