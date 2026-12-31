@@ -54,9 +54,11 @@
 
     # Retried: a freshly booted VM's first-boot jobs (cloud-init, a package
     # refresh timer) can hold the package manager's lock for a few minutes.
+    # With the rules package where the role installs one (EL10's
+    # audit-rules: auditctl, augenrules and /etc/audit/rules.d).
     - name: Install auditctl
       ansible.builtin.package:
-        name: "{{ auditd_package }}"
+        name: "{{ [auditd_package] + ([auditd_rules_package] if auditd_rules_package is defined else []) }}"
         state: present
       register: _install
       until: _install is succeeded
@@ -74,6 +76,17 @@
         src: load-audit-rules.sh
         dest: "{{ _rules_dir }}/load-audit-rules.sh"
         mode: "0700"
+
+    # The Compose platforms' image records' watch needs its parent, which
+    # the auditd role creates before it loads the rules (configure.yml): a
+    # fresh VM has none, and the kernel refuses a watch without its parent.
+    - name: Create the folder of the project accounts' homes, as the auditd role does
+      ansible.builtin.file:
+        path: "{{ projects_accounts_home }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
 
     - name: Render and load the rules for each container_platform
       ansible.builtin.include_tasks: audit-rules-platform.yml
