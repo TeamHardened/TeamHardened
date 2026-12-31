@@ -44,6 +44,9 @@
     owner: root
     group: root
     mode: "0600"
+  # Not in a dry run on a host that has no key yet: the step above, which
+  # would make it, does nothing then, and there is no file to set.
+  when: wireguard_wg_key_stat.stat.exists or not ansible_check_mode
   # Enforce even if the key pre-existed — a previously misconfigured permission
   # would otherwise silently persist. A world-readable private key defeats all
   # WireGuard security guarantees.
@@ -66,6 +69,7 @@
     owner: root
     group: root
     mode: "0644"
+  when: wireguard_wg_key_stat.stat.exists or not ansible_check_mode
 # Public keys are not secret but root ownership prevents accidental modification.
 
 # Restore SELinux file contexts after key creation so wg-quick can read the
@@ -86,7 +90,11 @@
 # or its last part would be read as the port.)
 - name: Set wireguard_public_key and its endpoint as facts (shared across hostvars)
   ansible.builtin.set_fact:
-    wireguard_public_key: "{{ wireguard_wg_pubkey_cmd.stdout | trim }}"
+    # A dry run on a host without a key shows its peers' configurations
+    # with a stand-in, rather than stopping: the real run makes the key.
+    wireguard_public_key: >-
+      {{ wireguard_wg_pubkey_cmd.stdout | trim if wireguard_wg_pubkey_cmd.stdout is defined
+         else '(the key the next real run makes)' }}
     wireguard_public_endpoint: >-
       {{ ('[' ~ _address ~ ']') if ':' in _address else _address }}:{{ wireguard_port }}
   vars:

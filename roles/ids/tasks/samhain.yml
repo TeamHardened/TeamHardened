@@ -253,6 +253,9 @@
   register: ids_samhain_active
   changed_when: false
   failed_when: false
+  # It only asks, so also in a dry run: skipped, its answer would be empty,
+  # and the warning below would say Samhain is not running.
+  check_mode: false
 
 - name: Warn that Samhain is NOT protecting this host
   ansible.builtin.debug:
