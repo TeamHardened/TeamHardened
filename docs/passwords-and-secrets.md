@@ -16,15 +16,14 @@ A password manager removes the need for all three. It generates a long random pa
 
 ## Choosing one
 
-Any of these is a sound choice. What differs is where your encrypted data lives and how it reaches your other devices. [Tools that help](tools.md#on-your-phone) lists them with the rest of the apps.
+Each of these also keeps your SSH key, and hands it to SSH when you connect ([below](#your-ssh-key-in-the-password-manager)), so one app holds everything you use to reach a server. What differs is where your encrypted data lives and how it reaches your other devices. [Tools that help](tools.md#on-your-phone) lists them with the rest of the apps.
 
-| Manager | Open source | How it syncs | Sharing with a team |
-|---|---|---|---|
-| [Bitwarden 🡽](https://bitwarden.com/) | clients and server | its cloud, encrypted on your device before it leaves; or your own [Vaultwarden 🡽](https://github.com/dani-garcia/vaultwarden) server | an organisation with collections, each shared with the people you choose (free for two people) |
-| [KeePassXC 🡽](https://keepassxc.org/) | yes | none of its own: one `.kdbx` file that you sync yourself (below) | a separate file per group, or KeePassXC's KeeShare |
-| [Proton Pass 🡽](https://proton.me/pass) | clients; the service is **proprietary** | Proton's cloud, end-to-end encrypted | shared vaults |
-| [1Password 🡽](https://1password.com/) | **proprietary** | its cloud, end-to-end encrypted | shared vaults |
-| [pass 🡽](https://www.passwordstore.org/) | yes | a git repository of GPG-encrypted files | encrypt a folder to several people's GPG keys; for the command line only |
+| Manager | Open source | How it syncs | Sharing with a team | SSH keys |
+|---|---|---|---|---|
+| [Bitwarden 🡽](https://bitwarden.com/) | clients and server | its cloud, encrypted on your device before it leaves; or your own [Vaultwarden 🡽](https://github.com/dani-garcia/vaultwarden) server | an organisation with collections, each shared with the people you choose (free for two people) | an SSH key item; the desktop app is the agent |
+| [KeePassXC 🡽](https://keepassxc.org/) | yes | none of its own: one `.kdbx` file that you sync yourself (below) | a separate file per group, or KeePassXC's KeeShare | a key attached to an entry, loaded into your system's agent while the file is open |
+| [1Password 🡽](https://1password.com/) | **proprietary** | its cloud, end-to-end encrypted | shared vaults | an SSH key item; the desktop app is the agent |
+| [Proton Pass 🡽](https://proton.me/pass) | clients; the service is **proprietary** | Proton's cloud, end-to-end encrypted | shared vaults | an SSH key item; its command-line tool is the agent, on paid plans above Essentials |
 
 **Keeping it synced across devices.** The cloud services sync by themselves: install the app on your workstation and your phone, log in, and an entry saved on one appears on the other. A KeePass file needs a way to travel:
 
@@ -33,6 +32,59 @@ Any of these is a sound choice. What differs is where your encrypted data lives 
 - Save changes on one device at a time. If two devices change the file while apart, the sync tool keeps both as a conflict copy; KeePassXC's **Database → Merge from database** combines them. [KeePassDX 🡽](https://github.com/Kunzisoft/KeePassDX) (Android) and [KeePassium 🡽](https://keepassium.com/) (iOS) open the same file on a phone.
 
 **Back it up.** A synced copy is not a backup: a deleted entry is deleted everywhere. Export an encrypted copy now and then (Bitwarden's encrypted export, or a copy of the `.kdbx` file) to a USB stick kept offline.
+
+## Your SSH key in the password manager
+
+An SSH key kept as a file (`~/.ssh/id_ed25519`) is safe only while its passphrase is strong and nobody copies the file; many people leave the passphrase empty. Kept in the password manager instead, the key is encrypted with everything else, goes to your other devices by the same sync, and is usable only while the manager is unlocked. Bitwarden and 1Password also ask you to approve each program that wants to use it, so malware that starts `ssh` in the background is noticed.
+
+A **hardware key** is stronger still (`ssh-keygen -t ed25519-sk`): its private half never leaves the device, not even into a password manager ([Tools that help](tools.md#hardware-security-keys)). Use one where you can, and the password manager's key where you cannot (a phone, a second laptop) or as the spare.
+
+### How SSH reaches the key
+
+SSH asks an **agent** to sign for a key, and the agent never shows the key to it. On Linux and macOS, SSH finds the agent through the `SSH_AUTH_SOCK` variable, the path of a socket; on Windows, through a named pipe, `\\.\pipe\openssh-ssh-agent`. Each manager fills that role in one of two ways:
+
+| Manager | Turn it on | Linux and macOS | Windows |
+|---|---|---|---|
+| Bitwarden (desktop app) | Settings → *Enable SSH agent*; add the key as an SSH key item | `export SSH_AUTH_SOCK=~/.bitwarden-ssh-agent.sock` (the Snap and Flatpak apps keep it inside their own folders) | it answers on the OpenSSH pipe itself: first stop and disable the *OpenSSH Authentication Agent* service, which uses the same pipe |
+| 1Password (desktop app) | Settings → Developer → *Use the SSH agent* | `export SSH_AUTH_SOCK=~/.1password/agent.sock` (macOS: the path its settings show) | as Bitwarden: it takes the OpenSSH pipe, with the service disabled |
+| KeePassXC | Tools → Settings → SSH Agent → *Enable*; attach the key to an entry, and in that entry's SSH Agent tab tick *Add key to agent when database is opened/unlocked* and *Remove key from agent when database is closed/locked* | it loads the key into the agent your desktop already runs (`ssh-agent`, GNOME Keyring), the one `SSH_AUTH_SOCK` names | it loads the key into Windows' own agent: set the *OpenSSH Authentication Agent* service to start automatically, and choose OpenSSH in the setting (or Pageant, for PuTTY) |
+| Proton Pass (`pass-cli`) | store the key as an SSH key item | `pass-cli ssh-agent start` runs an agent and prints the socket to put in `SSH_AUTH_SOCK`; or `pass-cli ssh-agent load` adds the keys to the agent you already run | the same commands, in PowerShell |
+
+`ssh-add -l` lists the keys the agent offers: if yours is there, SSH can use it.
+
+### Telling Ansible which key
+
+This playbook offers each server only the key it was given (`IdentitiesOnly`, in [ansible.cfg](../ansible.cfg)), because the hosts allow three tries per connection and an agent with several keys would use them up. So save the key's **public** half in a file, and name that file where a private key file would go: SSH then asks the agent for the matching private key.
+
+```yaml
+# your deployment's hosts.yml
+all:
+  vars:
+    ansible_ssh_private_key_file: ~/.ssh/teamhardened.pub
+```
+
+For your own `ssh` to the same hosts, the same in `~/.ssh/config` : `IdentityFile ~/.ssh/teamhardened.pub` and `IdentitiesOnly yes`.
+
+**Never forward the agent** (`ssh -A`, `ForwardAgent yes`). Whoever is root on the server you forward it to can use your key, as you, for as long as you stay connected. The servers refuse it anyway ([the setting](../roles/ssh/templates/sshd_config.j2#L235 "§doc ssh.forwarding")); to reach one host through another, use `ProxyJump` instead.
+
+### From WSL, with the manager on Windows
+
+A password manager running on Windows answers on the Windows pipe, which programs inside WSL cannot open: WSL's `ssh` is Linux's, and looks for a socket. There are two ways across:
+
+- **Windows' own `ssh.exe`**, which WSL can start (`ssh.exe admin@server`, or `git config core.sshCommand ssh.exe`). It is the simplest, and 1Password documents it. But Windows' OpenSSH cannot share one connection between many sessions (`ControlMaster`), which `ansible-playbook` and `scripts/ansible-connect.py` rely on: every task would ask for a one-time code again.
+- **A relay** from a socket in WSL to the Windows pipe, so WSL's own `ssh`, and therefore Ansible, uses the manager's key. It needs `socat` in WSL (`sudo apt install socat`) and `npiperelay.exe` on the Windows side ([npiperelay 🡽](https://github.com/albertony/npiperelay), a maintained fork of the original, put on your Windows `PATH` or named by its full `/mnt/c/...` path). Add to `~/.bashrc` (or `~/.zshrc`) in WSL:
+
+```bash
+# The Windows password manager's SSH agent, relayed into WSL.
+export SSH_AUTH_SOCK="$HOME/.ssh/agent.sock"    # ~/.ssh is yours alone (0700)
+if ! pgrep -u "$USER" -f "UNIX-LISTEN:$SSH_AUTH_SOCK" >/dev/null; then
+    rm -f "$SSH_AUTH_SOCK"
+    setsid socat "UNIX-LISTEN:$SSH_AUTH_SOCK,fork" \
+        EXEC:"npiperelay.exe -ei -s //./pipe/openssh-ssh-agent",nofork >/dev/null 2>&1 &
+fi
+```
+
+Open a new WSL terminal and run `ssh-add -l`: it lists the key the manager holds on Windows, and a connection asks the manager for approval there. If it says it cannot connect, check that the manager is unlocked and its agent turned on, and that `npiperelay.exe` runs from WSL.
 
 ## Organising it
 

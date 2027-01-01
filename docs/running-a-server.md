@@ -1,6 +1,6 @@
 # Running a server: the first day, and every week after
 
-What looking after a server provisioned by this playbook involves: what to set up before the first run, how to prove it works, the routine that follows, and how to share the work with other admins. Words you may not know are in the [glossary](glossary.md).
+What looking after a server provisioned by this playbook involves: what to set up before the first run, how to prove it works, the routine that follows, and how to share the work with other admins. [Habits that keep a server safe](security-habits.md) covers the precautions around it, for you and your workstation. Words you may not know are in the [glossary](glossary.md).
 
 ## Setting it up
 
