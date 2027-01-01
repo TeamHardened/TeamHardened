@@ -162,7 +162,9 @@
       register: count_server
       changed_when: true
 
+    # Two groups of paths: the nightly snapshot's sources, and /var/log in
+    # its own snapshot (backup_logs_enabled), so one of each is kept.
     - name: Assert the server's prune left one snapshot per path
       ansible.builtin.assert:
-        that: count_server.stdout | int == 1
-        fail_msg: "{{ count_server.stdout }} snapshots after the server's prune"
+        that: count_server.stdout | int == 2
+        fail_msg: "{{ count_server.stdout }} snapshots after the server's prune; expected the nightly one and the logs'"
