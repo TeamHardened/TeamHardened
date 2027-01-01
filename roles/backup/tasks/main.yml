@@ -53,6 +53,32 @@
       dry-run would stop pruning. Got: {{ restic_forget | to_json }}
     quiet: true
 
+# Without a collector, the logs' backup is their only copy away from the
+# host: leaving it out means an intruder who deletes them on the host
+# leaves no trace anywhere. Said on every run, not refused: the choice is
+# the admin's. And /var/log named in backup_sources is left out of the
+# machine's snapshot (restic-backup.sh.j2), which the admin should know.
+- name: Warn when the logs would be kept nowhere off the host
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: backup_logs_enabled is false and no syslog collector is set
+      (syslog_remote_host), so this host's logs are kept nowhere but on the
+      host itself. Someone who breaks in can delete them and leave no trace.
+      Set syslog_remote_host (samples/syslog-collector), or
+      backup_logs_enabled: true (roles/backup/README.md#the-logs-a-snapshot-of-their-own).
+  when:
+    - not backup_logs_enabled | bool
+    - syslog_remote_host | default('') | length == 0
+
+- name: Note that /var/log in backup_sources goes in the logs' snapshot
+  ansible.builtin.debug:
+    msg: >-
+      backup_sources names /var/log, which the machine's nightly snapshot
+      leaves out: the logs have a snapshot of their own (tagged logs), made
+      {{ 'every night' if backup_logs_enabled | bool else 'only with backup_logs_enabled: true' }}.
+      Remove /var/log from backup_sources to silence this.
+  when: ('/var/log' in backup_sources) or ('/var/log/' in backup_sources)
+
 - name: Load OS-family-specific variables
   ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
 

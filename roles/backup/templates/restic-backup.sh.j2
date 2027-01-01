@@ -75,7 +75,7 @@ fi
 # passed to restic as a path that does not exist.
 shopt -s nullglob
 SOURCES=(
-{% for src in backup_sources %}
+{% for src in backup_sources | reject('equalto', '/var/log') | reject('equalto', '/var/log/') %}
     {{ src | quote }}
 {% endfor %}
 {% if backup_container_volumes_enabled | default(true) | bool and container_platform | default('docker_root') in ['podman', 'docker'] %}
@@ -106,7 +106,8 @@ log "Sources: ${SOURCES[*]}"
 
 # Tagged nightly: the projects role's updater also writes snapshots to this
 # repository (tagged pre-update, one project each), and `latest --tag
-# nightly` picks the newest full one.
+# nightly` picks the newest full one. /var/log is never in it, even when
+# backup_sources names it: the logs have a snapshot of their own (below).
 restic backup \
     --verbose \
     --tag nightly \
@@ -115,6 +116,34 @@ restic backup \
     --exclude={{ excl | quote }} \
 {% endfor %}
     "${SOURCES[@]}"
+
+{% if backup_stop_projects_enabled %}
+# The projects' data is saved: start them again now, not after the logs.
+restart_services
+STOPPED_SERVICES=()
+{% endif %}
+
+{# §doc backup.logs — The logs, a snapshot of their own #}
+{% if backup_logs_enabled | bool %}
+# The logs (/var/log, the audit history included), in a snapshot of their
+# own, tagged logs. Kept apart from the machine's snapshot so that each
+# can be handled on its own: restored (restic restore latest --tag logs),
+# copied off site without them (restic copy --tag nightly), or left out
+# altogether (backup_logs_enabled: false, when the syslog collector keeps
+# them). Logs change every day (auditd rotates its files all day long),
+# so they are often most of a night's new data on a host whose projects
+# hold little. Retention keeps them apart too: restic groups snapshots by
+# their paths.
+log "Starting the logs' backup (/var/log)"
+restic backup \
+    --verbose \
+    --tag logs \
+    --compression {{ backup_compression }} \
+{% for excl in backup_excludes %}
+    --exclude={{ excl | quote }} \
+{% endfor %}
+    /var/log
+{% endif %}
 
 log "Backup complete."
 

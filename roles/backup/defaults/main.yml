@@ -55,7 +55,20 @@ backup_restic_repo: ""
 backup_sources:
   - "{{ projects_dir }}" # Compose project files and git repos
   - /etc # System configuration
-  - /var/log # Audit and security logs
+
+# §doc backup.logs-setting — The logs' own snapshot, or none
+# /var/log (the audit history included) in a snapshot of its own each night,
+# tagged logs, apart from the machine's (tagged nightly): an off-site copy
+# can then leave the logs out (restic copy --tag nightly), and a restore of
+# the machine does not bring back old logs. false = the logs are not backed
+# up at all, for a host whose logs the syslog collector already keeps
+# (syslog_remote_host): they change every day, so they are often most of a
+# night's new data. Without a collector, the backup is then the only copy
+# of the logs away from the host, and an intruder who deletes them on the
+# host leaves no trace anywhere: the run warns.
+# /var/log in backup_sources is ignored: the logs go only in their own.
+# Learn: roles/backup/README.md#the-logs-a-snapshot-of-their-own
+backup_logs_enabled: true
 
 # -----------------------------------------------------------------------------
 # §doc backup.append-only-setting — A repository that refuses deletion

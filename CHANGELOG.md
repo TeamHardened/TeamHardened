@@ -4,6 +4,10 @@ Changes that affect a provisioned host or its configuration, newest first. **Rea
 
 A retired setting does not need a changelog to be noticed: the role that owned it stops the run, or warns on every run, with an explanation of what replaced it.
 
+## 2027-01-01
+
+- ⚠️ **Changed: the logs are backed up in a snapshot of their own, and can be left out.** `/var/log` is no longer in `backup_sources`: each night the logs go in their own snapshot, tagged `logs`, after the machine's, tagged `nightly`. So an off-site copy can leave them out (`restic copy --tag nightly`). `backup_logs_enabled: false` leaves them out of the backups altogether, for hosts whose logs the syslog collector keeps; without a collector the run warns ([backup role](roles/backup/README.md#the-logs-a-snapshot-of-their-own)). `/var/log` in a deployment's `backup_sources` is ignored, with a note. **Action:** restic applies retention to each set of paths apart, so the snapshots taken before this change (with `/var/log` in them) stop getting newer ones, and the last few are never pruned. After a week of new snapshots, remove them by hand: `restic snapshots --tag nightly --path /var/log` lists them, `restic forget --prune <ids>` removes them (with an append-only REST server, run it on the backup server with the pruner's key). And name the tag with `latest` in your own commands (`restic restore latest --tag nightly`): the logs' snapshot is now the night's last.
+
 ## 2026-12-30
 
 - **New: alerts for people other than the admins.** `alert_groups` names teams with their own addresses, chat channels and `alert_level`s, and a rule of your own (Grafana's, in `monitoring_grafana_files`) with the label `notify: <name>` sends its alerts to that team alone, never to the admins' email or `webhook_targets`. A label that names no group reaches the admins, with a line saying so ([monitoring_server role](roles/monitoring_server/README.md#alerts-for-other-people)). With `alert_email_source: collector`, update the collector to the syslog-collector sample v1.1.0 and copy the groups' lines from `/etc/host-alert.conf` into its `alert-mail.conf`; until then their emails reach the admins. Run the playbook.

@@ -53,11 +53,29 @@
         that: snaps.stdout_lines == ['3', 'True', 'True', 'True']
         fail_msg: "{{ backups.stdout_lines }} / {{ snaps.stdout_lines }}"
 
+    # The logs: a snapshot of their own each night (backup_logs_enabled, on
+    # by default), and never in the machine's.
+    - name: List the logs' snapshots and where /var/log is
+      ansible.builtin.shell: |
+        set -eu
+        {{ restic }} snapshots --json --tag logs | python3 -c 'import json,sys; s=json.load(sys.stdin); print(len(s)); print(sorted({p for x in s for p in x["paths"]}))'
+        {{ restic }} snapshots --json --tag nightly | python3 -c 'import json,sys; print(any(p.startswith("/var/log") for x in json.load(sys.stdin) for p in x["paths"]))'
+        {{ restic }} ls latest --tag logs --json | python3 -c 'import json,sys
+        paths=[json.loads(l).get("path","") for l in sys.stdin if l.strip()]
+        print(any(p.startswith("/var/log/") for p in paths), any(p.startswith("/var/log/journal/") for p in paths))'
+      register: log_snaps
+      changed_when: false
+
+    - name: Assert three logs' snapshots of /var/log alone, without the journal, and none of it in the machine's
+      ansible.builtin.assert:
+        that: log_snaps.stdout_lines == ['3', "['/var/log']", 'False', 'True False']
+        fail_msg: "{{ log_snaps.stdout_lines }}"
+
     - name: Restore the volume and compare it with the original
       ansible.builtin.shell: |
         set -eu
         rm -rf /tmp/restore
-        {{ restic }} restore latest --target /tmp/restore --include '{{ volume }}' >/dev/null
+        {{ restic }} restore latest --tag nightly --target /tmp/restore --include '{{ volume }}' >/dev/null
         cmp "{{ volume }}/table.dat" "/tmp/restore{{ volume }}/table.dat" && echo identical
       register: restored
       changed_when: false
@@ -107,6 +125,51 @@
 
 # Turning backups off removes the timers and credentials, never the
 # repository: the snapshots are still there, readable with the vault password.
+- name: Verify — backup_logs_enabled false leaves the logs out
+  hosts: all
+  become: true
+  vars:
+    restic: "RESTIC_REPOSITORY=/srv/restic-repo RESTIC_PASSWORD_FILE=/etc/restic/password restic"
+  roles:
+    - common
+  tasks:
+    - name: Count the snapshots of each kind
+      ansible.builtin.shell: |
+        for tag in nightly logs; do
+          {{ restic }} snapshots --json --tag $tag | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'
+        done
+      register: before
+      changed_when: false
+
+    - name: Run the backup role with backup_logs_enabled false
+      ansible.builtin.include_role:
+        name: backup
+      vars:
+        container_platform: "{{ 'podman' if inventory_hostname == 'backup-debian13' else 'docker' }}"
+        backup_enabled: true
+        backup_restic_repo: /srv/restic-repo
+        vault_backup_restic_password: "molecule-restic-password-0123"
+        backup_logs_enabled: false
+
+    - name: Run a backup, then count again
+      ansible.builtin.shell: |
+        set -eu
+        systemctl start restic-backup.service
+        for tag in nightly logs; do
+          {{ restic }} snapshots --json --tag $tag | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'
+        done
+        grep -c -- '--tag logs' /usr/local/sbin/restic-backup.sh || true
+      register: after
+      changed_when: true
+
+    - name: Assert one more machine snapshot and no logs' snapshot
+      ansible.builtin.assert:
+        that:
+          - after.stdout_lines[0] | int == before.stdout_lines[0] | int + 1
+          - after.stdout_lines[1] | int == before.stdout_lines[1] | int
+          - after.stdout_lines[2] == '0'
+        fail_msg: "before: {{ before.stdout_lines }}, after: {{ after.stdout_lines }}"
+
 - name: Verify — backup_enabled false stops and removes the backups
   hosts: all
   become: true
@@ -133,5 +196,7 @@
 
     - name: Assert the units and credentials are gone and the snapshots kept
       ansible.builtin.assert:
-        that: removed.stdout_lines == ['0', 'credentials removed', '2 snapshots kept']
+        # Kept by the retention policy (keep-last 2): two of the machine's and
+        # two of the logs', plus the machine's taken with the logs left out.
+        that: removed.stdout_lines == ['0', 'credentials removed', '5 snapshots kept']
         fail_msg: "{{ removed.stdout_lines }}"

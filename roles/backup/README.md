@@ -15,7 +15,7 @@ Restic backs up the server every night, projects' data included, encrypted befor
 <details>
 <summary>How a backup leaves the host</summary>
 
-What is backed up: the project files, the container volumes (Docker’s, or each Podman project’s), /etc and /var/log, plus backup_sources. restic, on the host, deduplicates and encrypts everything before it leaves, with the password in /etc/restic, root-only and also kept in the vault. The repository (S3, B2, SFTP, a REST server or a local disk) sees only ciphertext. Timers run the backup and the prune (the retention policy) daily and a check weekly. A failed backup, prune or check, or no successful backup for 36 hours, raises an alert through host-alert. The risk to know: the host’s credentials can also delete snapshots, so root on the host can wipe the history, unless the repository is append-only (a REST server, pruned on its own side). Restore from any machine with the repository address and the password from your vault.
+What is backed up: the project files, the container volumes (Docker’s, or each Podman project’s) and /etc, plus backup_sources; /var/log in a snapshot of its own, unless turned off. restic, on the host, deduplicates and encrypts everything before it leaves, with the password in /etc/restic, root-only and also kept in the vault. The repository (S3, B2, SFTP, a REST server or a local disk) sees only ciphertext. Timers run the backup and the prune (the retention policy) daily and a check weekly. A failed backup, prune or check, or no successful backup for 36 hours, raises an alert through host-alert. The risk to know: the host’s credentials can also delete snapshots, so root on the host can wipe the history, unless the repository is append-only (a REST server, pruned on its own side). Restore from any machine with the repository address and the password from your vault.
 
 </details>
 
@@ -31,6 +31,12 @@ What matters on the bad day is that the data you need is in the backup and comes
 
 Restic copies files as they are at that moment. A database written to during the copy may not restore cleanly. Either stop the projects for the backup (`backup_stop_projects_enabled`, a short outage), or have each database dump itself to a file the backup then copies.
 
+### The logs, a snapshot of their own
+
+The logs (`/var/log`, the audit history included) change every night: auditd rotates its files all day long. On a host whose projects hold little, they are often most of a night's new data. So they go in a snapshot of their own, tagged `logs`, apart from the machine's, tagged `nightly`. A copy of the backups kept off site can leave them out (`restic copy --tag nightly`), and a restore of the machine doesn't bring back old logs.
+
+If the [syslog collector](../../samples/syslog-collector/README.md) already keeps every host's logs, you can leave them out of the backups altogether ([`backup_logs_enabled: false`](defaults/main.yml#L59 "§doc backup.logs-setting")). Without a collector, though, the backup is the only copy of the logs away from the host. Someone who breaks in and deletes them there would then leave no trace anywhere, so the run warns.
+
 ### The host can delete its own history
 
 The credentials on the server that write backups can also delete them (pruning old snapshots needs that), so an intruder with root, or ransomware, can wipe the history too. A repository that refuses deletion takes that away: the host only adds, and the backup server prunes ([append-only repositories](#append-only-repositories)).
@@ -42,11 +48,11 @@ The credentials on the server that write backups can also delete them (pruning o
 | Threat | Mitigation in the code |
 |---|---|
 | Backups read at the destination | restic's [client-side encryption](#how-encryption-works); [the password, root-only](tasks/packages.yml#L46 "§doc backup.credentials") |
-| Data that was never in the backup | [container volumes backed up](templates/restic-backup.sh.j2#L65 "§doc backup.sources") with the project files, `/etc` and `/var/log` |
+| Data that was never in the backup | [container volumes backed up](templates/restic-backup.sh.j2#L65 "§doc backup.sources") with the project files and `/etc`; [the logs in their own snapshot](templates/restic-backup.sh.j2#L126 "§doc backup.logs") |
 | An inconsistent copy of a running database | [projects stopped for the backup](templates/restic-backup.sh.j2#L14 "§doc backup.stop") (optional), or dumps |
 | A failing or silently stopped backup | [failure and overdue alerts](tasks/systemd.yml#L91 "§doc backup.alerts"); [a weekly repository check](tasks/systemd.yml#L23 "§doc backup.timers") |
 | An unbounded or vanishing history | [the retention policy](templates/restic-prune.service.j2#L28 "§doc backup.retention") |
-| An intruder on the host deleting its backups | an [append-only repository](defaults/main.yml#L61 "§doc backup.append-only-setting"): [no prune from the host](tasks/systemd.yml#L123 "§doc backup.append-only"), [the backup server's own key](tasks/repository.yml#L37 "§doc backup.prune-key") prunes |
+| An intruder on the host deleting its backups | an [append-only repository](defaults/main.yml#L74 "§doc backup.append-only-setting"): [no prune from the host](tasks/systemd.yml#L123 "§doc backup.append-only"), [the backup server's own key](tasks/repository.yml#L37 "§doc backup.prune-key") prunes |
 | Credentials left on a host that no longer backs up | [removed when backups are turned off](tasks/remove.yml#L2 "§doc backup.disable"), the repository kept |
 
 ### Security measures in detail
@@ -65,11 +71,11 @@ The credentials on the server that write backups can also delete them (pruning o
 <details id="what-is-backed-up">
 <summary><strong>What is backed up</strong></summary>
 
-> **The project directory, `/etc`, `/var/log`, and the container volumes: each project account's volumes.**
+> **The project directory, `/etc` and the container volumes (each project account's volumes), and in a snapshot of their own, the logs.**
 >
 > Volumes are where projects keep their data; images are not backed up, they come back from the registry. Add paths with `backup_sources`, skip patterns with `backup_excludes` (the systemd journal is skipped). On a host with an [SSH onion service](../tor/README.md), its keys are backed up too: they are its `.onion` address, which a rebuilt host keeps only by restoring them.
 >
-> **Configurable:** `backup_sources`, `backup_excludes`, `backup_container_volumes_enabled`. **In the code:** [the sources](templates/restic-backup.sh.j2#L65 "§doc backup.sources").
+> **Configurable:** `backup_sources`, `backup_excludes`, `backup_container_volumes_enabled`, `backup_logs_enabled`. **In the code:** [the sources](templates/restic-backup.sh.j2#L65 "§doc backup.sources"), [the logs](templates/restic-backup.sh.j2#L126 "§doc backup.logs").
 
 </details>
 
@@ -204,7 +210,7 @@ sudo bash -c 'set -a; . /etc/restic/env
   restic mount /mnt/restore'                               # browse (FUSE), Ctrl-C to leave
 ```
 
-The nightly snapshots are tagged `nightly`. Before every update a project gets (a new image or commit), the projects role's updater also takes a snapshot of that project alone, tagged `pre-update` and `project-<name>`: its checkout, git data and volumes as they were just before the update. Use it when an update changed data a rollback cannot change back (a database migration): `restic snapshots --tag project-myapp`, then `restic restore <id> --target /tmp/restore`. Retention keeps them apart from the nightly ones (restic groups snapshots by their paths), under the same policy.
+The nightly snapshots are tagged `nightly`, and the logs' `logs` (`restic restore latest --tag logs --target /tmp/restore --include /var/log/audit`). Always name the tag with `latest`: the logs' snapshot is taken last. Before every update a project gets (a new image or commit), the projects role's updater also takes a snapshot of that project alone, tagged `pre-update` and `project-<name>`: its checkout, git data and volumes as they were just before the update. Use it when an update changed data a rollback cannot change back (a database migration): `restic snapshots --tag project-myapp`, then `restic restore <id> --target /tmp/restore`. Retention keeps them apart from the nightly ones (restic groups snapshots by their paths), under the same policy.
 
 From another machine, set `RESTIC_REPOSITORY` and `RESTIC_PASSWORD` (from your vault) and use the same commands. Restore a project's volume with its project stopped.
 
@@ -214,7 +220,7 @@ Restore a volume to `/tmp/restore` now and then and look at it: it is the only p
 
 ## Where it lives in the code
 
-- **Settings you change:** [the repository and the sources](defaults/main.yml#L13 "§doc backup.enable-setting"), [an append-only repository](defaults/main.yml#L61 "§doc backup.append-only-setting"), [retention (`restic_forget`), schedules, the stale-backup alert](defaults/main.yml#L82 "§doc backup.settings") (`defaults/main.yml`); on or off, exclusions, compression, volumes and stopping projects ([shared](../common/defaults/main/backup.yml), `roles/common`); the password and cloud keys (`secrets.yml`).
+- **Settings you change:** [the repository and the sources](defaults/main.yml#L13 "§doc backup.enable-setting"), [an append-only repository](defaults/main.yml#L74 "§doc backup.append-only-setting"), [retention (`restic_forget`), schedules, the stale-backup alert](defaults/main.yml#L95 "§doc backup.settings") (`defaults/main.yml`); on or off, exclusions, compression, volumes and stopping projects ([shared](../common/defaults/main/backup.yml), `roles/common`); the password and cloud keys (`secrets.yml`).
 - **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc backup.overview") · [the repository required](tasks/main.yml#L29 "§doc backup.validate") · [credentials](tasks/packages.yml#L46 "§doc backup.credentials") · [the repository created](tasks/repository.yml#L14 "§doc backup.init") · [the backup server's key](tasks/repository.yml#L37 "§doc backup.prune-key") · [no prune from the host](tasks/systemd.yml#L123 "§doc backup.append-only") · [timers](tasks/systemd.yml#L23 "§doc backup.timers") · [alerts](tasks/systemd.yml#L91 "§doc backup.alerts") · [turning it off](tasks/remove.yml#L2 "§doc backup.disable")
 - **Templates:** [the sources](templates/restic-backup.sh.j2#L65 "§doc backup.sources") · [stopping the projects](templates/restic-backup.sh.j2#L14 "§doc backup.stop") · [retention](templates/restic-prune.service.j2#L28 "§doc backup.retention")
 - **Tests:** the [backup scenario](../../molecule/README.md#moleculebackup--backups-that-restore-backup-role) backs up a Podman-style and a Docker-style volume, restores and compares it, checks, prunes, raises both alerts and turns backups off.
