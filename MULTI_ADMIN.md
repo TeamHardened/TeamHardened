@@ -204,7 +204,7 @@ Use a shared vault in a team password manager. Options:
 - **Bitwarden Organizations** — FOSS client; hosted service is proprietary SaaS
 - **Vaultwarden** — FOSS self-hosted Bitwarden-compatible server (AGPL); the official Bitwarden or any compatible client connects to it. Gives full control over where the password manager data lives. See [github.com/dani-garcia/vaultwarden 🡽](https://github.com/dani-garcia/vaultwarden).
 
-Store the vault password as a secure note, labeled clearly: `Ansible vault password — [project name]`. Access can be revoked per-user when someone leaves without changing the password, until an admin departs at which point you rekey (see below).
+Store the vault password as a secure note, labeled clearly: `Ansible vault password — [project name]`, in a collection shared with the deployment's superusers only ([Organising it](docs/passwords-and-secrets.md#organising-it) suggests a layout and the fields that record who holds each secret). Access can be revoked per-user when someone leaves without changing the password, until an admin departs at which point you rekey (see below).
 
 Do not store the vault password in any file on any machine. The `vault_password_file` option in `ansible.cfg` is commented out intentionally. A file containing the vault password on a stolen or compromised laptop exposes every secret.
 

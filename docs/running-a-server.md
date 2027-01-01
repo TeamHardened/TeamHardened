@@ -25,7 +25,7 @@ Setting up a server takes six steps, in order. One: accounts, each with two-fact
 
 [Tools that help](tools.md) suggests apps and registrars for each.
 
-**2. Your workstation** needs Ansible ([the README's prerequisites](../README.md#requirements)), a password manager for the vault password and the recovery codes, an authenticator app for the one-time codes, and an SSH key: `ssh-keygen -t ed25519`, or better, one held on a hardware key (`ssh-keygen -t ed25519-sk`), which malware on the laptop cannot copy.
+**2. Your workstation** needs Ansible ([the README's prerequisites](../README.md#requirements)), a password manager for the vault password and the recovery codes, an authenticator app for the one-time codes ([Passwords and shared secrets](passwords-and-secrets.md) helps you choose and organise them), and an SSH key: `ssh-keygen -t ed25519`, or better, one held on a hardware key (`ssh-keygen -t ed25519-sk`), which malware on the laptop cannot copy.
 
 **3. The first run** is one command, in the [quick start](../README.md#quick-start). It asks for what it needs and writes your deployment directory, which goes into the private repository.
 
@@ -72,4 +72,4 @@ Nobody shares an account or a password: each person has their own login, so ever
 
 **A developer** needs no account on the server. They push to the project's repository, and the server takes each new commit with checks, a backup first, and a rollback if the new version turns unhealthy ([projects: Updates and rollback](../roles/projects/README.md#updates-and-rollback)).
 
-Taking access away is one change: the person's `suspended` date, or their name out of `project_admins`, then a run. Their keys, groups and sudo rights go at once.
+Taking access away is one change: the person's `suspended` date, or their name out of `project_admins`, then a run. Their keys, groups and sudo rights go at once. The secrets they could read are replaced next ([When someone leaves](passwords-and-secrets.md#when-someone-leaves)).
