@@ -188,7 +188,7 @@ These commands only read; they are safe on a production server.
 
 ### Sending logs to a collector
 
-Set [`syslog_remote_host`](../common/defaults/main/logging.yml#L7 "§doc logging.remote-setting") and `syslog_remote_port`, put the collector's CA certificate in [`vault_syslog_ca_cert`](../../vault/secrets.yml.example#L135 "§doc logging.vault"), and run the playbook. For a collector that authenticates clients, also set `syslog_mtls_enabled: true` and the client certificate and key. Use ECDSA-384 or stronger certificates with short lifetimes; see [PQC_ROADMAP.md](../../PQC_ROADMAP.md) for post-quantum certificates. To stop forwarding, empty `syslog_remote_host` and run the playbook.
+Set [`syslog_remote_host`](../common/defaults/main/logging.yml#L7 "§doc logging.remote-setting") and `syslog_remote_port`, put the collector's CA certificate in [`vault_syslog_ca_cert`](../../vault/secrets.yml.example#L135 "§doc logging.vault"), and run the playbook. For a collector that authenticates clients, also set `syslog_mtls_enabled: true` and the host's own client certificate and key, in that host's vault file (`host_vars/<host>/secrets.yml`). The [syslog-collector sample](../../samples/syslog-collector/README.md) requires them: it refuses a host without a certificate, and files each host's logs under the certificate's name, so a compromised host cannot write into another's record. Use ECDSA-384 or stronger certificates with short lifetimes; see [PQC_ROADMAP.md](../../PQC_ROADMAP.md) for post-quantum certificates. To stop forwarding, empty `syslog_remote_host` and run the playbook.
 
 ### Who sends the alert email
 

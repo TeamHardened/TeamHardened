@@ -324,9 +324,17 @@ projects: []
 #   peer_ports:
 #     - { port: 6514, proto: tcp, comment: "TLS syslog (RFC 5425) from forwarding hosts" }
 #   egress_ports: []                 # log receiver — no outbound connections
+#   secrets:                         # its certificates, from the vault
+#     - { name: syslog_ca_crt, var: vault_syslog_ca_cert }
+#     - { name: syslog_server_crt, var: vault_syslog_server_cert }
+#     - { name: syslog_server_key, var: vault_syslog_server_key }
+#   env:
+#     LOG_RETENTION_DAYS: "400"      # logs older than this are deleted
 #
 # → syslog_remote_host: "100.x.x.x"   # Tailscale IP of the collector
 # → syslog_remote_port: 6514
+# → syslog_mtls_enabled: true, and each forwarding host's own
+#   vault_syslog_client_cert / _key (the collector requires them)
 #
 # ---------------------------------------------------------------------------
 # Prometheus + Grafana — not a projects entry: the

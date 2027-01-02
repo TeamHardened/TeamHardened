@@ -29,7 +29,9 @@ alert_email_source: host
 # the reasons are in roles/logging/templates/syslog-ng-remote.conf.j2 .
 
 # Mutual TLS: this host presents a client certificate to the remote server.
-# Requires vault_syslog_client_cert and vault_syslog_client_key in secrets.yml .
+# Requires vault_syslog_client_cert and vault_syslog_client_key, each host's
+# own (host_vars/<host>/secrets.yml). The syslog-collector sample (v2.0.0
+# and later) refuses a host without one.
 syslog_mtls_enabled: false
 
 # Disk queue for syslog-ng when the remote server is unreachable.
