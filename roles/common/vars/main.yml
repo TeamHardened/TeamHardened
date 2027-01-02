@@ -748,6 +748,6 @@ samples_pinned:
   rest-server-backup: v1.0.0
   sftp-backup: v1.0.0
   syslog-collector: v2.0.0
-  timescaledb: v1.1.0
+  timescaledb: v1.2.0
   wazuh-server: v1.0.1
   wordpress: v1.0.1
