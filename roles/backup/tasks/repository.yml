@@ -15,13 +15,15 @@
 # The repository's address and credentials, as the timers' units get them
 # from /etc/restic/env.
 - name: Open or create the repository
-  environment:
-    RESTIC_REPOSITORY: "{{ backup_restic_repo }}"
-    RESTIC_PASSWORD_FILE: /etc/restic/password
-    AWS_ACCESS_KEY_ID: "{{ vault_backup_aws_access_key_id | default('') }}"
-    AWS_SECRET_ACCESS_KEY: "{{ vault_backup_aws_secret_access_key | default('') }}"
-    RESTIC_REST_USERNAME: "{{ backup_rest_username }}"
-    RESTIC_REST_PASSWORD: "{{ vault_backup_rest_password | default('') }}"
+  environment: >-
+    {{ {'RESTIC_REPOSITORY': backup_restic_repo,
+        'RESTIC_PASSWORD_FILE': '/etc/restic/password',
+        'AWS_ACCESS_KEY_ID': vault_backup_aws_access_key_id | default(''),
+        'AWS_SECRET_ACCESS_KEY': vault_backup_aws_secret_access_key | default(''),
+        'RESTIC_REST_USERNAME': backup_rest_username,
+        'RESTIC_REST_PASSWORD': vault_backup_rest_password | default('')}
+       | combine({'RESTIC_CACERT': '/etc/restic/rest-ca.pem'}
+                 if vault_backup_rest_ca_cert | default('') | length > 0 else {}) }}
   block:
     - name: Check whether Restic repository is already initialised
       ansible.builtin.command: restic snapshots

@@ -28,7 +28,10 @@
       alert_email_subject_prefix: "[MOLECULE]"
       container_platform: "{{ 'podman' if inventory_hostname == 'backup-debian13' else 'docker' }}"
       backup_enabled: true
-      backup_restic_repo: "rest:http://127.0.0.1:8000/{{ inventory_hostname }}/"
+      # HTTPS with a certificate from a CA of the test's own, which restic
+      # is given (vault_backup_rest_ca_cert) and the host does not trust.
+      backup_restic_repo: "rest:https://127.0.0.1:8000/{{ inventory_hostname }}/"
+      vault_backup_rest_ca_cert: "{{ rest_ca.content | b64decode }}"
       backup_repository_append_only: true
       vault_backup_restic_password: "molecule-restic-password-0123"
       vault_backup_rest_password: "{{ rest_password }}"
@@ -62,10 +65,35 @@
         htpasswd -bBc /srv/rest/.htpasswd {{ inventory_hostname }} '{{ rest_password }}'
       changed_when: true
 
-    - name: Start the REST server, append-only, one private repository per login
+    - name: Install openssl, to make the CA
+      ansible.builtin.package:
+        name: openssl
+        state: present
+
+    - name: Make a private CA and the REST server's certificate
+      ansible.builtin.shell: |
+        set -eu
+        cd /srv/rest
+        openssl req -x509 -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+          -keyout ca.key -out ca.crt -days 2 -subj "/CN=Molecule REST CA" \
+          -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign"
+        openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+          -keyout tls.key -out tls.csr -subj "/CN=127.0.0.1"
+        printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > tls.ext
+        openssl x509 -req -days 2 -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+          -extfile tls.ext -out tls.crt
+      changed_when: true
+
+    - name: Read the CA certificate for the backup role
+      ansible.builtin.slurp:
+        src: /srv/rest/ca.crt
+      register: rest_ca
+
+    - name: Start the REST server, append-only, one private repository per login, over HTTPS
       ansible.builtin.command:
         argv: [systemd-run, --unit=rest-server-test, /usr/local/bin/rest-server,
-               --path, /srv/rest, --listen, "127.0.0.1:8000", --append-only, --private-repos]
+               --path, /srv/rest, --listen, "127.0.0.1:8000", --append-only, --private-repos,
+               --tls, --tls-cert, /srv/rest/tls.crt, --tls-key, /srv/rest/tls.key]
       changed_when: true
 
     - name: Wait for the REST server
@@ -84,6 +112,29 @@
       ansible.builtin.include_role:
         name: backup
       vars: *test_vars
+
+    # restic reached the server through the CA it was given; the host's own
+    # store still does not trust that CA (python's default context uses it).
+    - name: Connect to the REST server with the system's trust store
+      ansible.builtin.command:
+        argv: [python3, -c, "import ssl, socket; ssl.create_default_context().wrap_socket(socket.create_connection(('127.0.0.1', 8000)), server_hostname='127.0.0.1')"]
+      register: system_trust
+      changed_when: false
+      failed_when: false
+
+    - name: Read the backup's environment file
+      ansible.builtin.command: cat /etc/restic/env
+      register: restic_env
+      changed_when: false
+      no_log: true
+
+    - name: Assert only restic trusts the REST server's CA
+      ansible.builtin.assert:
+        that:
+          - system_trust.rc != 0
+          - "'CERTIFICATE_VERIFY_FAILED' in system_trust.stderr"
+          - "'RESTIC_CACERT=/etc/restic/rest-ca.pem' in restic_env.stdout"
+        fail_msg: "the system trusts the test CA: {{ system_trust.stderr }}"
 
     - name: Look at the prune units and the role's leftovers
       ansible.builtin.stat:

@@ -76,6 +76,26 @@
   # no_log prevents the passphrase appearing in Ansible output or logs
   no_log: true
 
+# §doc backup.rest-ca — A REST server with a certificate of its own
+# A REST server reached over HTTPS with a certificate from a private CA (a
+# NAS, a server on the LAN) is checked against that CA alone: restic is given
+# the file (RESTIC_CACERT), and nothing else on the host trusts it. Adding
+# the CA to the system's store instead would let it vouch for any site.
+- name: Deploy the REST server's CA certificate
+  ansible.builtin.copy:
+    content: "{{ vault_backup_rest_ca_cert }}"
+    dest: /etc/restic/rest-ca.pem
+    owner: root
+    group: root
+    mode: "0644"
+  when: vault_backup_rest_ca_cert | default('') | length > 0
+
+- name: Remove a REST server CA certificate no longer set
+  ansible.builtin.file:
+    path: /etc/restic/rest-ca.pem
+    state: absent
+  when: vault_backup_rest_ca_cert | default('') | length == 0
+
 - name: Deploy backup script
   ansible.builtin.template:
     src: restic-backup.sh.j2

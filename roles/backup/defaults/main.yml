@@ -35,6 +35,8 @@ backup_restic_repo: ""
   #
   # restic's REST server — self-hosted, append-only (samples/rest-server-backup):
   #   "rest:http://100.x.x.x:8000/{{ inventory_hostname }}/"
+  #   or "rest:https://…" to a server with a certificate from a private CA
+  #   (a NAS): its CA in vault_backup_rest_ca_cert, trusted by restic alone
   #   requires: vault_backup_rest_password (this host's login; its name is
   #   backup_rest_username below), and backup_repository_append_only: true
   #

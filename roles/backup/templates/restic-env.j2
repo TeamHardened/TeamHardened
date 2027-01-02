@@ -22,3 +22,9 @@ AWS_SECRET_ACCESS_KEY={{ vault_backup_aws_secret_access_key }}
 RESTIC_REST_USERNAME={{ backup_rest_username }}
 RESTIC_REST_PASSWORD={{ vault_backup_rest_password }}
 {% endif %}
+{% if vault_backup_rest_ca_cert | default('') | length > 0 %}
+
+# The REST server's own CA (a private certificate): restic checks the server
+# against this file, not the system's certificate store.
+RESTIC_CACERT=/etc/restic/rest-ca.pem
+{% endif %}

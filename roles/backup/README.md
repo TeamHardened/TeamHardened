@@ -35,7 +35,7 @@ Restic copies files as they are at that moment. A database written to during the
 
 The logs (`/var/log`, the audit history included) change every night: auditd rotates its files all day long. On a host whose projects hold little, they are often most of a night's new data. So they go in a snapshot of their own, tagged `logs`, apart from the machine's, tagged `nightly`. A copy of the backups kept off site can leave them out (`restic copy --tag nightly`), and a restore of the machine doesn't bring back old logs.
 
-If the [syslog collector](../../samples/syslog-collector/README.md) already keeps every host's logs, you can leave them out of the backups altogether ([`backup_logs_enabled: false`](defaults/main.yml#L59 "§doc backup.logs-setting")). Without a collector, though, the backup is the only copy of the logs away from the host. Someone who breaks in and deletes them there would then leave no trace anywhere, so the run warns.
+If the [syslog collector](../../samples/syslog-collector/README.md) already keeps every host's logs, you can leave them out of the backups altogether ([`backup_logs_enabled: false`](defaults/main.yml#L61 "§doc backup.logs-setting")). Without a collector, though, the backup is the only copy of the logs away from the host. Someone who breaks in and deletes them there would then leave no trace anywhere, so the run warns.
 
 ### The host can delete its own history
 
@@ -52,7 +52,7 @@ The credentials on the server that write backups can also delete them (pruning o
 | An inconsistent copy of a running database | [projects stopped for the backup](templates/restic-backup.sh.j2#L14 "§doc backup.stop") (optional), or dumps |
 | A failing or silently stopped backup | [failure and overdue alerts](tasks/systemd.yml#L91 "§doc backup.alerts"); [a weekly repository check](tasks/systemd.yml#L23 "§doc backup.timers") |
 | An unbounded or vanishing history | [the retention policy](templates/restic-prune.service.j2#L28 "§doc backup.retention") |
-| An intruder on the host deleting its backups | an [append-only repository](defaults/main.yml#L74 "§doc backup.append-only-setting"): [no prune from the host](tasks/systemd.yml#L123 "§doc backup.append-only"), [the backup server's own key](tasks/repository.yml#L37 "§doc backup.prune-key") prunes |
+| An intruder on the host deleting its backups | an [append-only repository](defaults/main.yml#L76 "§doc backup.append-only-setting"): [no prune from the host](tasks/systemd.yml#L123 "§doc backup.append-only"), [the backup server's own key](tasks/repository.yml#L39 "§doc backup.prune-key") prunes |
 | Credentials left on a host that no longer backs up | [removed when backups are turned off](tasks/remove.yml#L2 "§doc backup.disable"), the repository kept |
 
 ### Security measures in detail
@@ -201,6 +201,8 @@ backup_repository_append_only: true
 
 The protection moves the risk rather than removing it: the server's key opens every repository it was added to, so the backup server is now the machine to guard. Keep it for backups alone.
 
+**A REST server outside the VPN** (a NAS on the LAN) should serve HTTPS (`rest:https://…`), so its login and your data cross the network encrypted. Its certificate usually comes from a CA of your own: put that CA's certificate in `vault_backup_rest_ca_cert`, and [restic alone trusts it](tasks/packages.yml#L79 "§doc backup.rest-ca"), not the rest of the host. Adding it to the system's trust store instead would let that CA vouch for any website the host visits.
+
 ### Restoring
 
 ```bash
@@ -220,8 +222,8 @@ Restore a volume to `/tmp/restore` now and then and look at it: it is the only p
 
 ## Where it lives in the code
 
-- **Settings you change:** [the repository and the sources](defaults/main.yml#L13 "§doc backup.enable-setting"), [an append-only repository](defaults/main.yml#L74 "§doc backup.append-only-setting"), [retention (`restic_forget`), schedules, the stale-backup alert](defaults/main.yml#L95 "§doc backup.settings") (`defaults/main.yml`); on or off, exclusions, compression, volumes and stopping projects ([shared](../common/defaults/main/backup.yml), `roles/common`); the password and cloud keys (`secrets.yml`).
-- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc backup.overview") · [the repository required](tasks/main.yml#L29 "§doc backup.validate") · [credentials](tasks/packages.yml#L46 "§doc backup.credentials") · [the repository created](tasks/repository.yml#L14 "§doc backup.init") · [the backup server's key](tasks/repository.yml#L37 "§doc backup.prune-key") · [no prune from the host](tasks/systemd.yml#L123 "§doc backup.append-only") · [timers](tasks/systemd.yml#L23 "§doc backup.timers") · [alerts](tasks/systemd.yml#L91 "§doc backup.alerts") · [turning it off](tasks/remove.yml#L2 "§doc backup.disable")
+- **Settings you change:** [the repository and the sources](defaults/main.yml#L13 "§doc backup.enable-setting"), [an append-only repository](defaults/main.yml#L76 "§doc backup.append-only-setting"), [retention (`restic_forget`), schedules, the stale-backup alert](defaults/main.yml#L97 "§doc backup.settings") (`defaults/main.yml`); on or off, exclusions, compression, volumes and stopping projects ([shared](../common/defaults/main/backup.yml), `roles/common`); the password and cloud keys (`secrets.yml`).
+- **The tasks:** [what the role sets up](tasks/main.yml#L2 "§doc backup.overview") · [the repository required](tasks/main.yml#L29 "§doc backup.validate") · [credentials](tasks/packages.yml#L46 "§doc backup.credentials") · [the repository created](tasks/repository.yml#L14 "§doc backup.init") · [the backup server's key](tasks/repository.yml#L39 "§doc backup.prune-key") · [no prune from the host](tasks/systemd.yml#L123 "§doc backup.append-only") · [timers](tasks/systemd.yml#L23 "§doc backup.timers") · [alerts](tasks/systemd.yml#L91 "§doc backup.alerts") · [turning it off](tasks/remove.yml#L2 "§doc backup.disable")
 - **Templates:** [the sources](templates/restic-backup.sh.j2#L65 "§doc backup.sources") · [stopping the projects](templates/restic-backup.sh.j2#L14 "§doc backup.stop") · [retention](templates/restic-prune.service.j2#L28 "§doc backup.retention")
 - **Tests:** the [backup scenario](../../molecule/README.md#moleculebackup--backups-that-restore-backup-role) backs up a Podman-style and a Docker-style volume, restores and compares it, checks, prunes, raises both alerts and turns backups off.
 
