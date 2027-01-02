@@ -60,7 +60,7 @@ Writing to the log needs no privilege, so anyone on the server could write a lin
 | A local account faking alerts, or mailing anyone through the server | [only root's and trusted accounts' alerts count](templates/syslog-ng.conf.j2#L259 "§doc logging.trusted-alerts") |
 | Audit records crowding every other message out of the journal, or a local account faking one | [read from the audit log itself](templates/syslog-ng.conf.j2#L152 "§doc logging.source-audit"), which [SELinux hosts allow with one rule](tasks/syslog_ng.yml#L108 "§doc logging.audit-selinux") |
 | Inboxes or the provider's sending limit flooded | [an hourly cap](files/host-alert-mail.py#L7 "§doc logging.alert-mailer"), the rest listed in one summary |
-| An intruder with root stopping alerts before they are sent | [the collector sends them](../common/defaults/main/logging.yml#L22 "§doc logging.alert-source") (`alert_email_source: collector`) |
+| An intruder with root stopping alerts before they are sent | [the collector sends them](../common/defaults/main/logging.yml#L30 "§doc logging.alert-source") (`alert_email_source: collector`) |
 
 ### Security measures in detail
 
@@ -188,11 +188,11 @@ These commands only read; they are safe on a production server.
 
 ### Sending logs to a collector
 
-Set [`syslog_remote_host`](../common/defaults/main/logging.yml#L7 "§doc logging.remote-setting") and `syslog_remote_port`, put the collector's CA certificate in [`vault_syslog_ca_cert`](../../vault/secrets.yml.example#L135 "§doc logging.vault"), and run the playbook. For a collector that authenticates clients, also set `syslog_mtls_enabled: true` and the host's own client certificate and key, in that host's vault file (`host_vars/<host>/secrets.yml`). The [syslog-collector sample](../../samples/syslog-collector/README.md) requires them: it refuses a host without a certificate, and files each host's logs under the certificate's name, so a compromised host cannot write into another's record. Use ECDSA-384 or stronger certificates with short lifetimes; see [PQC_ROADMAP.md](../../PQC_ROADMAP.md) for post-quantum certificates. To stop forwarding, empty `syslog_remote_host` and run the playbook.
+Set [`syslog_remote_host`](../common/defaults/main/logging.yml#L7 "§doc logging.remote-setting") and `syslog_remote_port`, put the collector's CA certificate in [`vault_syslog_ca_cert`](../../vault/secrets.yml.example#L141 "§doc logging.vault"), and run the playbook. For a collector that authenticates clients, also set `syslog_mtls_enabled: true` and the host's own client certificate and key, in that host's vault file (`host_vars/<host>/secrets.yml`). The [syslog-collector sample](../../samples/syslog-collector/README.md) requires them: it refuses a host without a certificate, and files each host's logs under the certificate's name, so a compromised host cannot write into another's record. Use ECDSA-384 or stronger certificates with short lifetimes; see [PQC_ROADMAP.md](../../PQC_ROADMAP.md) for post-quantum certificates. To stop forwarding, empty `syslog_remote_host` and run the playbook.
 
 ### Who sends the alert email
 
-By default this server does. To let the remote collector send it instead, set up its mailer ([samples/syslog-collector/](../../samples/syslog-collector/README.md#emailing-alerts-from-the-collector)), then set [`alert_email_source: collector`](../common/defaults/main/logging.yml#L22 "§doc logging.alert-source") and run the playbook. The server keeps its alert log and still mails a full disk or a failed syslog-ng itself.
+By default this server does. To let the remote collector send it instead, set up its mailer ([samples/syslog-collector/](../../samples/syslog-collector/README.md#emailing-alerts-from-the-collector)), then set [`alert_email_source: collector`](../common/defaults/main/logging.yml#L30 "§doc logging.alert-source") and run the playbook. The server keeps its alert log and still mails a full disk or a failed syslog-ng itself.
 
 ### When something goes wrong
 
@@ -203,7 +203,7 @@ By default this server does. To let the remote collector send it instead, set up
 
 ## Where it lives in the code
 
-- **Settings you change:** [the remote collector](../common/defaults/main/logging.yml#L7 "§doc logging.remote-setting"), [rotation and the queue](defaults/main.yml#L18 "§doc logging.settings"), [the certificates](../../vault/secrets.yml.example#L135 "§doc logging.vault") (`secrets.yml`).
+- **Settings you change:** [the remote collector](../common/defaults/main/logging.yml#L7 "§doc logging.remote-setting"), [rotation and the queue](defaults/main.yml#L18 "§doc logging.settings"), [the certificates](../../vault/secrets.yml.example#L141 "§doc logging.vault") (`secrets.yml`).
 - **syslog-ng**, `templates/syslog-ng.conf.j2`: [the system log](templates/syslog-ng.conf.j2#L65 "§doc logging.source-system") · [fail2ban's ban log](templates/syslog-ng.conf.j2#L120 "§doc logging.source-fail2ban") · [the audit log](templates/syslog-ng.conf.j2#L152 "§doc logging.source-audit") · [the log files](templates/syslog-ng.conf.j2#L281 "§doc logging.files"); the remote copy, `templates/syslog-ng-remote.conf.j2`: [TLS and the disk queue](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") · [what is forwarded](templates/syslog-ng-remote.conf.j2#L102 "§doc logging.remote-filter")
 - **The tasks:** [syslog-ng replaces rsyslog](tasks/syslog_ng.yml#L18 "§doc logging.syslog-ng") · [the audit log under SELinux](tasks/syslog_ng.yml#L108 "§doc logging.audit-selinux") · [checked before a restart](tasks/main.yml#L70 "§doc logging.check") · [one stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate") · [the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate") · [logs this playbook creates](tasks/logrotate.yml#L82 "§doc logging.security-logrotate") · [remote forwarding](tasks/remote_syslog.yml#L26 "§doc logging.remote") · [egress block alerts](tasks/egress_alert.yml#L2 "§doc logging.egress-alert")
 - **Alerts**: [collected](templates/syslog-ng-host-alerts.conf.j2#L5 "§doc logging.host-alerts") · [who counts](templates/syslog-ng.conf.j2#L259 "§doc logging.trusted-alerts") · [the mailer](files/host-alert-mail.py#L7 "§doc logging.alert-mailer") · [its tasks](tasks/host_alerts.yml#L2 "§doc logging.host-alerts-tasks")

@@ -14,6 +14,14 @@
 #
 # CA certificate (and optionally client cert/key for mTLS) go in
 # secrets.yml . mTLS and the disk queue are in roles/logging/defaults/main.yml .
+#
+# How much is sent at first: syslog-ng remembers how far it has read each
+# log (/var/lib/syslog-ng/syslog-ng.persist), so turning forwarding on sends
+# only what is written from then on. A log it reads for the first time, or
+# after that file was lost (a reinstalled syslog-ng), is sent from its
+# beginning: for the audit log, the whole current file (up to max_log_file
+# in auditd_conf, 50 MiB by default, more where you raised it), so the
+# collector's disk and the link should allow for that once per host.
 # Learn: roles/logging/README.md#a-copy-the-intruder-cannot-reach
 # -----------------------------------------------------------------------------
 syslog_remote_host: "" # e.g. "syslog.example.com" — leave blank to disable
