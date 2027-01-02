@@ -1,0 +1,21 @@
+---
+# =============================================================================
+# molecule/backup/dry-run.yml — the backup role with --check, on a host that
+# has never had backups (started by prepare.yml, which says why)
+# =============================================================================
+
+- name: Dry run — the backup role on a host that never had backups
+  hosts: all
+  become: true
+  vars:
+    server_hostname: "{{ inventory_hostname }}.molecule.test"
+    alert_email_from: alerts@molecule.test
+    alert_email: ops@molecule.test
+    alert_email_ops: ""
+    alert_email_subject_prefix: "[MOLECULE]"
+    container_platform: "{{ 'podman' if inventory_hostname == 'backup-debian13' else 'docker' }}"
+    backup_enabled: true
+    backup_restic_repo: /srv/restic-repo
+    vault_backup_restic_password: "molecule-restic-password-0123"
+  roles:
+    - role: backup

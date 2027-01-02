@@ -111,14 +111,31 @@
     - restic-stale-check.timer
   notify: Reload systemd
 
+# A dry run (--check) writes none of the units above, so on a host that
+# has never had backups there is no timer to start yet: each one missing
+# from the host is skipped then, instead of failing the dry run that an
+# admin makes before the real one.
+- name: Check which backup timers are on the host
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/{{ item }}"
+  loop: "{{ _backup_timers }}"
+  register: backup_timer_files
+  when: ansible_check_mode
+  vars: &backup_timers
+    _backup_timers: "{{ ['restic-backup.timer', 'restic-check.timer', 'restic-stale-check.timer']
+                        + ([] if backup_repository_append_only | bool else ['restic-prune.timer']) }}"
+
 - name: Enable and start backup, prune, and check timers
   ansible.builtin.systemd:
     name: "{{ item }}"
     state: started
     enabled: true
     daemon_reload: true
-  loop: "{{ ['restic-backup.timer', 'restic-check.timer', 'restic-stale-check.timer']
-            + ([] if backup_repository_append_only | bool else ['restic-prune.timer']) }}"
+  loop: "{{ _backup_timers }}"
+  when: not ansible_check_mode
+        or item in (backup_timer_files.results | selectattr('stat', 'defined')
+                    | selectattr('stat.exists') | map(attribute='item'))
+  vars: *backup_timers
 
 # §doc backup.append-only — No prune from a host that cannot delete
 # An append-only repository refuses the prune's deletes, so a prune from

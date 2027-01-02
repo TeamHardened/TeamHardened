@@ -32,3 +32,44 @@
         head -c 100000 /dev/urandom | base64 > "$v/table.dat"
       args:
         creates: /srv/projects/webtest/compose.yml
+
+# A dry run first, as the docs tell every admin to make, on a host that
+# has never had backups: --check writes none of the role's files, so it
+# must not try to start the timers those files would define (field report
+# 37: "Could not find the requested service restic-backup.timer"). Only a
+# real --check sets ansible_check_mode (a task's check_mode does not), so
+# it is a run of its own, dry-run.yml, against this scenario's inventory.
+# The alert helper comes from the base role on a provisioned host:
+# installed for real first, as the converge does.
+- name: Prepare — a dry run of the backup role on a host that never had backups
+  hosts: all
+  become: true
+  tasks:
+    - name: Install the alert helper (base role)
+      ansible.builtin.include_role:
+        name: base
+        tasks_from: alerts
+      vars:
+        server_hostname: "{{ inventory_hostname }}.molecule.test"
+        alert_email_from: alerts@molecule.test
+        alert_email: ops@molecule.test
+        alert_email_ops: ""
+        alert_email_subject_prefix: "[MOLECULE]"
+
+    - name: Dry-run the backup role (--check)
+      ansible.builtin.command:
+        argv: [ansible-playbook, -i, "{{ inventory_file }}", --check, -l, "{{ inventory_hostname }}",
+               "{{ playbook_dir }}/dry-run.yml"]
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+    - name: Check that the dry run wrote no backup timer
+      ansible.builtin.stat:
+        path: /etc/systemd/system/restic-backup.timer
+      register: dry_timer
+
+    - name: Assert the dry run changed nothing on the host
+      ansible.builtin.assert:
+        that: not dry_timer.stat.exists
+        fail_msg: the dry run wrote restic-backup.timer
