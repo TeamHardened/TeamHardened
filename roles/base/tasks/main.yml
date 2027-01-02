@@ -130,6 +130,18 @@
   when: not (ansible_facts.virtualization_role | default('') == 'guest'
          and ansible_facts.virtualization_type | default('') in ['docker', 'podman', 'container', 'containerd', 'lxc'])
 
+# Before router_advertisements.yml and the dns role: both add a drop-in
+# beside every network file, the fallback this writes too. Skipped in a
+# container, which has no initramfs of its own.
+- name: Leave the network out of the initramfs
+  ansible.builtin.include_tasks:
+    file: initramfs_network.yml
+    apply:
+      tags: initramfs # lets `--tags` reach the included tasks too
+  tags: initramfs
+  when: not (ansible_facts.virtualization_role | default('') == 'guest'
+         and ansible_facts.virtualization_type | default('') in ['docker', 'podman', 'container', 'containerd', 'lxc'])
+
 # After the boot options: both write GRUB's menu. Skipped in a container.
 - name: Protect GRUB's menu with a password
   ansible.builtin.include_tasks:

@@ -1,0 +1,200 @@
+---
+# §doc base.initramfs-network — No network before the real system starts
+# =============================================================================
+# The initramfs is the small system the boot loader starts first: it finds
+# and mounts the root disk, then hands over to the real system. Ubuntu's
+# dracut builds a generic one that includes systemd-networkd and a network
+# file matching every link (zzzz-dracut-default.network), so at each boot,
+# a second after the kernel starts, every link takes a DHCP lease:
+#   - before the firewall exists (UFW starts in the real system);
+#   - whatever address the host is given later, so a DHCP server that
+#     updates DNS (Active Directory's does) points the host's name at an
+#     address it gives up seconds later, on every boot;
+#   - and on a network without DHCP, the initramfs waits for a lease.
+# With a local root disk nothing in early boot needs the network, so the
+# role leaves it out (dracut's omit_dracutmodules), as Debian's
+# initramfs-tools, Rocky and openSUSE (host-only dracut) already do.
+#
+# A lockout to avoid: the file from the initramfs stays in
+# /run/systemd/network, and on a host with no network file of its own (a
+# golden image whose installer wrote none) it is what configures the links
+# in the real system too. Taken away, such a host would boot with no
+# network. So before the initramfs loses it, every link that uses it gets
+# the same DHCP configuration from a file of its own
+# (templates/networkd-dhcp-fallback.network.j2). It matches no MAC address,
+# so VMs cloned from an image keep working.
+#
+# Kept where the host needs the network to boot: Tang (clevis) or SSH disk
+# unlock, an iSCSI, NFS, NBD or NVMe-over-TCP root, a live image fetched over
+# the network, or network options on the kernel's command line.
+#
+# Only on hosts that build the initramfs with dracut, and only while it
+# includes a network stack. Skipped in a container (main.yml). The change
+# takes effect at the next boot, which the reboot alert announces.
+# =============================================================================
+
+- name: Check whether the initramfs is built with dracut
+  ansible.builtin.stat:
+    path: /usr/bin/lsinitrd
+  register: _base_dracut
+
+- name: Leave the network out of the initramfs
+  when: _base_dracut.stat.exists
+  vars:
+    _conf: /etc/dracut.conf.d/90-no-network.conf
+    _fallback: /etc/systemd/network/90-dhcp-fallback.network
+    # dracut modules that bring the network up, or that every one of them
+    # depends on (Ubuntu's dyn-netconf would otherwise fail without them).
+    _net_modules: [net-lib, network, network-manager, network-legacy, network-wicked, systemd-networkd, dyn-netconf]
+    # Modules that use the network to boot: whoever installed one needs it.
+    _boot_net_modules: [clevis-pin-tang, crypt-ssh, sshd, iscsi, nfs, nbd, cifs, fcoe, fcoe-uefi, nvmf, livenet]
+    # Kernel options that ask the initramfs for the network.
+    _boot_net_options: >-
+      (^| )(ip|netroot|ifname|bootdev|nfsroot|rd[.]neednet|rd[.]iscsi[.][a-z_.]+|rd[.]znet)=|(^| )root=(nfs4?|iscsi|nbd|cifs|dhcp6?|live):
+    _in_image: "{{ _base_initramfs.stdout_lines | default([]) }}"
+    _boot_needs_net: >-
+      {{ (_in_image | intersect(_boot_net_modules) | length > 0)
+         or (_base_unlock_modules.files | default([]) | length > 0)
+         or (_base_cmdline.stdout | default('')) is search(_boot_net_options) }}
+    _omit: "{{ not (base_initramfs_network_enabled | bool) and not (_boot_needs_net | bool) }}"
+  block:
+    # The running kernel's image: what the host booted with, and what the
+    # next boot of this kernel uses unless it is rebuilt.
+    - name: List the dracut modules in the initramfs
+      ansible.builtin.shell: |
+        set -o pipefail
+        lsinitrd -m | sed -n '/^dracut modules:/,/^=/{/^dracut modules:/d;/^=/d;p}'
+      args:
+        executable: /bin/bash
+      register: _base_initramfs
+      changed_when: false
+      check_mode: false
+
+    - name: Read the kernel's command line
+      ansible.builtin.command: cat /proc/cmdline
+      register: _base_cmdline
+      changed_when: false
+      check_mode: false
+
+    # Installed, they are meant to unlock the disk over the network, even
+    # before the initramfs has been rebuilt with them.
+    - name: Look for dracut's network disk-unlock modules
+      ansible.builtin.find:
+        paths: [/usr/lib/dracut/modules.d]
+        patterns: ["*clevis-pin-tang", "*crypt-ssh", "[0-9][0-9]sshd"]
+        file_type: directory
+      register: _base_unlock_modules
+
+    - name: Note that this host's initramfs keeps the network
+      ansible.builtin.debug:
+        msg: >-
+          The initramfs keeps its network: this host needs it to boot (a
+          network disk unlock or root, or network options on the kernel's
+          command line), so it takes a DHCP lease or the address set there
+          before the firewall starts.
+      when:
+        - _boot_needs_net | bool
+        - _in_image | intersect(_net_modules) | length > 0
+
+    - name: Read which network file configures each link
+      ansible.builtin.command: networkctl list --json=short
+      register: _base_networkd_links
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: _omit | bool
+
+    - name: Leave the network out where systemd-networkd runs the host's links
+      when:
+        - _omit | bool
+        - _base_networkd_links.rc | default(1) == 0
+      vars:
+        # Links configured by the initramfs's file now, or by the fallback
+        # since an earlier run: both need the fallback at the next boot.
+        _on_dracut_file: >-
+          {{ (_base_networkd_links.stdout | from_json).Interfaces | default([])
+             | selectattr('NetworkFile', 'defined')
+             | map(attribute='NetworkFile') | map('basename')
+             | select('in', ['zzzz-dracut-default.network', _fallback | basename]) | list }}
+      block:
+        # Before the initramfs changes: a link left without a file would come
+        # up with no address.
+        - name: Give the links the initramfs configured a network file of their own
+          ansible.builtin.template:
+            src: networkd-dhcp-fallback.network.j2
+            dest: "{{ _fallback }}"
+            owner: root
+            group: root
+            mode: "0644"
+          when: _on_dracut_file | length > 0
+
+        - name: Tell dracut to leave the network out of the initramfs
+          ansible.builtin.template:
+            src: dracut-no-network.conf.j2
+            dest: "{{ _conf }}"
+            owner: root
+            group: root
+            mode: "0644"
+          register: _base_dracut_conf
+
+    - name: Warn that the initramfs keeps a network the playbook cannot hand over
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️  The initramfs brings the network up (dracut modules
+          {{ _in_image | intersect(_net_modules) | join(', ') }}), but
+          systemd-networkd does not run this host's links, so the playbook
+          cannot tell which of them depend on it and leaves it in. It takes a
+          DHCP lease on every link before the firewall starts. If every link
+          has its own configuration, add omit_dracutmodules+="
+          {{ _net_modules | join(' ') }} " to a file in /etc/dracut.conf.d and
+          run dracut --regenerate-all --force.
+      when:
+        - _omit | bool
+        - _base_networkd_links.rc | default(1) != 0
+        - _in_image | intersect(_net_modules) | length > 0
+
+    # base_initramfs_network_enabled, or a need found since: the
+    # distribution's initramfs again. The fallback file stays, as links may
+    # use it now.
+    - name: Let dracut include the network again
+      ansible.builtin.file:
+        path: "{{ _conf }}"
+        state: absent
+      register: _base_dracut_conf_removed
+      when: not (_omit | bool)
+
+    # Every installed kernel's image, or the next boot of an older kernel
+    # still brings the network up. Also done while the running image still
+    # has the network, so a run that stopped before this finishes it.
+    - name: Rebuild the initramfs
+      ansible.builtin.command: dracut --regenerate-all --force
+      changed_when: true
+      register: _base_initramfs_rebuilt
+      when: >-
+        (_base_dracut_conf | default({}) is changed)
+        or (_base_dracut_conf_removed | default({}) is changed)
+        or ((_omit | bool) and _base_dracut_conf | default({'skipped': true}) is not skipped
+            and _in_image | intersect(_net_modules) | length > 0)
+
+    - name: Add the initramfs to the reasons to reboot
+      when:
+        - _base_initramfs_rebuilt is changed
+        - not ansible_check_mode
+      block:
+        - name: Create restart-check's list of reasons to reboot
+          ansible.builtin.file:
+            path: /run/restart-check/reboot
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Add the initramfs to them
+          ansible.builtin.copy:
+            dest: /run/restart-check/reboot/initramfs-network
+            content: >
+              the initramfs {{ 'leaves the network out' if _omit | bool else 'brings the network up again' }}
+              from the next boot
+            owner: root
+            group: root
+            mode: "0644"

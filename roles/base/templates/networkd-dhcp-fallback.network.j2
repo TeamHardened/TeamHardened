@@ -1,0 +1,25 @@
+# {{ ansible_managed }} (base role, tasks/initramfs_network.yml)
+#
+# DHCP on every physical link that no other network file configures: the
+# configuration this host's links had from the initramfs
+# (zzzz-dracut-default.network), which no longer brings the network up.
+# Without it, a host whose installer wrote no network file of its own would
+# boot with no network.
+#
+# systemd-networkd uses the first file, by name, that matches a link, so a
+# link that netplan or another file configures (10-netplan-*.network) keeps
+# that configuration. It matches no MAC address, so a VM cloned from an
+# image gets its network too. To give a link a static address, configure it
+# in netplan; once every link has its own file, this one is unused.
+[Match]
+# Kind= is set only on virtual links (bridges, veth, WireGuard, VLANs):
+# those are the container engines' and VPNs' own.
+Kind=!*
+Type=!loopback
+
+[Network]
+DHCP=yes
+
+[DHCPv4]
+# As in the initramfs, so the DHCP server hands out the same lease.
+ClientIdentifier=mac

@@ -287,6 +287,22 @@
       register: _platform
       changed_when: false
 
+    # ---- 9. No network before the real system -----------------------------
+    # Where dracut builds the initramfs: the running kernel's image has no
+    # network modules, and nothing took a DHCP lease in this boot before the
+    # initramfs handed over ("Switching root").
+    - name: Read the initramfs's network modules and this boot's early leases
+      ansible.builtin.shell: | # noqa: command-instead-of-module (a list, which the module cannot give)
+        set -o pipefail
+        command -v lsinitrd > /dev/null || { echo "no dracut"; exit 0; }
+        lsinitrd -m | sed -n '/^dracut modules:/,/^=/p' \
+          | grep -xE 'net-lib|network|network-manager|network-legacy|network-wicked|systemd-networkd|dyn-netconf' | sed 's/^/module /' || true
+        journalctl -b -o short-monotonic --no-pager | awk '/Switching root/{exit} /DHCPv[46] address|dhcp4 \(|dhcp6 \(/{print "lease " $0}' | head -3
+      args:
+        executable: /bin/bash
+      register: _initramfs_net
+      changed_when: false
+
     - name: Remove the probe
       ansible.builtin.file:
         path: "{{ _probe_dir }}"
@@ -375,6 +391,10 @@
                 if _platform.stdout is search('(?m)^socket ') and not (ssh_local_sockets_enabled | default(false) | bool) else [])
              + (['cloud-init still carries out the provider\'s user data']
                 if _platform.stdout is search('"allow_userdata": true') and not (base_platform_commands_enabled | default(false) | bool) else [])
+             + ([('the initramfs brings the network up (a host that needs it to boot keeps it, noted in the run): '
+                   ~ _initramfs_net.stdout_lines | join('; '))]
+                if _initramfs_net.stdout is search('(?m)^(module|lease) ')
+                   and not (base_initramfs_network_enabled | default(false) | bool) else [])
              + ([('neither SELinux nor AppArmor enforces: ' ~ (_mac_line or 'neither is present'))]
                 if not (_mac_line is search('^selinux 1') or _mac_line is search('^apparmor Y [1-9]')) else []) }}
       ansible.builtin.assert:
@@ -386,5 +406,7 @@
           {{ _proc_summary }};
           /tmp {{ _tmp_lines[0] }}; /var/tmp {{ _var_tmp_lines[0] }};
           /var/log {{ _folders.results[1].stdout_lines[0] }};
-          /home {{ _folders.results[2].stdout_lines[0] }}; io_uring refused; clock on {{ _selected | join(', ') }} (NTS);
+          /home {{ _folders.results[2].stdout_lines[0] }}; io_uring refused;
+          {{ 'no dracut initramfs' if _initramfs_net.stdout == 'no dracut' else 'no network before the real system' }};
+          clock on {{ _selected | join(', ') }} (NTS);
           {{ _mac_line }}

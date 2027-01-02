@@ -1,0 +1,14 @@
+# {{ ansible_managed }} (base role, tasks/initramfs_network.yml)
+#
+# Leaves the network out of the initramfs, the small system that starts
+# first and mounts the root disk. This host's root disk is local, so nothing
+# there needs the network; left in, it takes a DHCP lease on every link at
+# each boot, before the firewall exists and whatever address the host is
+# given later. net-lib and systemd-networkd are what every dracut network
+# module depends on; dyn-netconf (Ubuntu) fails without them.
+#
+# ⚠️  Before the host needs the network to boot (Tang/clevis or SSH disk
+# unlock, an iSCSI, NFS or NVMe-over-TCP root), set
+# base_initramfs_network_enabled: true and run the playbook, or remove this
+# file and run: dracut --regenerate-all --force
+omit_dracutmodules+=" net-lib systemd-networkd dyn-netconf network network-manager network-legacy network-wicked "

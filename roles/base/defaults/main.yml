@@ -218,6 +218,18 @@ base_kernel_boot_options_skipped: []
 # Learn: roles/base/README.md#kernel-boot-options
 base_module_signatures_required: true
 
+# §doc base.initramfs-network-setting — No network before the real system starts
+# Whether the initramfs (the small system that starts first and finds the
+# root disk) may bring the network up. Ubuntu's dracut puts a network stack
+# in it that takes a DHCP lease on every link at each boot, before the
+# firewall exists and whatever address the host is given later. false (the
+# default) leaves it out where the root disk is local; a host that needs the
+# network to boot (Tang or SSH disk unlock, iSCSI, NFS or NVMe-over-TCP root,
+# ip= on the kernel's command line) keeps it, with a note on every run.
+# true keeps the distribution's initramfs as it is.
+# Learn: roles/base/README.md#no-network-before-the-real-system
+base_initramfs_network_enabled: false
+
 # §doc base.crypto-policy-setting — No weak algorithms in the crypto policy
 # Rocky Linux and AlmaLinux: the system-wide crypto policy is DEFAULT plus
 # the CIS Benchmark's modules, which take CBC ciphers and SHA-1 and
