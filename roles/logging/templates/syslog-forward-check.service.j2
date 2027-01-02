@@ -1,0 +1,14 @@
+# Managed by Ansible — do not edit manually.
+# Role: logging | Template: syslog-forward-check.service.j2
+# The hourly check that this host's logs reach the remote collector
+# (syslog-forward-check.sh, which says why).
+[Unit]
+Description=Check that the logs reach the remote collector
+After=syslog-ng.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/syslog-forward-check.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=syslog-forward-check

@@ -1,0 +1,117 @@
+#!/bin/bash
+# Managed by Ansible — do not edit manually. Changes will be overwritten.
+# Role: logging | Template: syslog-forward-check.sh.j2
+# Deployed to: /usr/local/sbin/syslog-forward-check.sh
+{# §doc logging.forward-check — An alert when the logs stop reaching the collector #}
+#
+# Notices when this host's logs stop reaching the remote collector, and
+# says so once, when it starts and when it ends. Runs hourly
+# (syslog-forward-check.timer). Forwarding fails quietly otherwise: syslog-ng
+# keeps the lines in its disk queue and retries, so an expired certificate
+# or a collector that is down leaves no trace but a growing queue, until
+# the queue is full and the oldest lines are lost.
+#
+# Two checks:
+#   - delivery: syslog-ng's counters for the collector (queued: waiting,
+#     written: delivered since syslog-ng started). Lines waiting and none
+#     delivered for {{ syslog_forward_stall_hours }} hours (syslog_forward_stall_hours) raise an error;
+#     the first delivery after that, a notice. A quiet host with nothing
+#     queued is fine.
+#   - certificates: the collector's CA{{ ' and this host\'s client certificate' if syslog_mtls_enabled | bool else '' }}, a
+#     warning {{ syslog_cert_warn_days }} days before one expires (syslog_cert_warn_days), an error once
+#     it has: the connection is then refused.
+#
+{% if alert_email_source | default('host') == 'collector' %}
+# Mailed directly (host-alert --direct): this deployment has the collector
+# send the alert emails (alert_email_source: collector), and a stall means
+# the alerts do not reach it either.
+{% endif %}
+# Testing: HOST_ALERT_DRY_RUN=1 prints the alert instead of raising it.
+
+set -euo pipefail
+
+STATE_DIR=/var/lib/syslog-forward-check
+STALL_SECONDS=$(( {{ syslog_forward_stall_hours | int }} * 3600 ))
+WARN_DAYS={{ syslog_cert_warn_days | int }}
+COLLECTOR="{{ syslog_remote_host }}:{{ syslog_remote_port }}"
+DIRECT=({% if alert_email_source | default('host') == 'collector' %}--direct{% endif %})
+
+install -d -m 0700 "$STATE_DIR"
+now=$(date +%s)
+
+alert() { # <severity> <subject>, the report on stdin
+    host-alert "${DIRECT[@]}" --tag syslog-forward --severity "$1" --subject "$2"
+}
+
+# ---- certificates ------------------------------------------------------------
+# Each certificate's state (ok, soon, expired) is kept, so each change is
+# raised once, not every hour.
+check_cert() { # <file> <what it is> <state name>
+    local file=$1 what=$2 name=$3 end end_s days state prev
+    [ -r "$file" ] || return 0
+    end=$(openssl x509 -in "$file" -noout -enddate 2>/dev/null | cut -d= -f2) || return 0
+    [ -n "$end" ] || return 0
+    end_s=$(date -d "$end" +%s)
+    days=$(( (end_s - now) / 86400 ))
+    if [ "$end_s" -le "$now" ]; then state=expired
+    elif [ "$days" -lt "$WARN_DAYS" ]; then state=soon
+    else state=ok; fi
+    prev=$(cat "$STATE_DIR/$name" 2>/dev/null || echo ok)
+    if [ "$state" != "$prev" ]; then
+        case $state in
+            soon) printf '%s\n' \
+                    "The $what ($file) expires on $end, in $days days." \
+                    "When it has, the collector ($COLLECTOR) refuses this host's connection, and its logs stay queued here." \
+                    "Issue a new one (the collector's README, step 1), put it in the vault, and run the playbook with --tags logging." |
+                  alert warning "The $what expires in $days days on {{ server_hostname }}" ;;
+            expired) printf '%s\n' \
+                    "The $what ($file) expired on $end." \
+                    "The collector ($COLLECTOR) refuses this host's connection: its logs stay queued here until it is replaced." \
+                    "Issue a new one (the collector's README, step 1), put it in the vault, and run the playbook with --tags logging." |
+                  alert crit "The $what has expired on {{ server_hostname }}" ;;
+        esac
+        printf '%s' "$state" > "$STATE_DIR/$name"
+    fi
+}
+check_cert /etc/syslog-ng/syslog-ca.pem "log collector's CA certificate" ca
+{% if syslog_mtls_enabled | bool %}
+check_cert /etc/syslog-ng/syslog-client.pem "client certificate for the log collector" client
+{% endif %}
+
+# ---- delivery ----------------------------------------------------------------
+# Without an answer (syslog-ng stopped), nothing to say here: the service
+# failure alert covers a syslog-ng that is down.
+stats=$(syslog-ng-ctl query get 'dst.syslog.d_remote_syslog#0*' 2>/dev/null) || exit 0
+counter() { sed -n "s/.*\.$1=//p" <<< "$stats" | head -1; }
+queued=$(counter queued); written=$(counter written); dropped=$(counter dropped)
+[ -n "$queued" ] && [ -n "$written" ] || exit 0
+
+# State: delivered count last time, when lines last went out (or nothing
+# waited), and whether a stall was raised.
+last_written=-1; last_progress=$now; raised=0
+[ -r "$STATE_DIR/delivery" ] && read -r last_written last_progress raised < "$STATE_DIR/delivery"
+
+# Progress: nothing waiting, or more delivered than last time. The counters
+# start again from 0 when syslog-ng restarts, so a lower count that is not
+# 0 means lines went out since the restart.
+if [ "$queued" -eq 0 ] || [ "$written" -gt "$last_written" ] \
+   || { [ "$written" -lt "$last_written" ] && [ "$written" -gt 0 ]; }; then
+    if [ "$raised" = 1 ]; then
+        printf '%s\n' "Logs reach the collector ($COLLECTOR) again; $queued line(s) still waiting." |
+            alert notice "Logs reach the collector again from {{ server_hostname }}"
+    fi
+    last_progress=$now; raised=0
+elif [ $(( now - last_progress )) -ge "$STALL_SECONDS" ] && [ "$raised" = 0 ]; then
+    hours=$(( (now - last_progress) / 3600 ))
+    {
+        printf 'No log line has reached the collector (%s) for %d hours.\n' "$COLLECTOR" "$hours"
+        printf 'Waiting in the disk queue: %s line(s); lost because the queue was full: %s.\n\n' "$queued" "${dropped:-0}"
+        printf 'Likely causes: the collector is down or unreachable, or refuses this host (an expired\n'
+        printf 'certificate, a client certificate it does not know). The TLS errors, if any:\n'
+        printf '  sudo journalctl -u syslog-ng --since "-%dh" | grep -i -E "tls|certificate|connect"\n' "$hours"
+        printf "The queue: sudo syslog-ng-ctl query get 'dst.syslog.d_remote_syslog#0*'\n"
+        printf 'It drains by itself once the collector accepts the connection again.\n'
+    } | alert err "Logs have not reached the collector for $hours hours from {{ server_hostname }}"
+    raised=1
+fi
+printf '%s %s %s\n' "$written" "$last_progress" "$raised" > "$STATE_DIR/delivery"

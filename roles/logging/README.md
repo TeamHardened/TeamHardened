@@ -52,6 +52,7 @@ Writing to the log needs no privilege, so anyone on the server could write a lin
 | Logs deleted after a break-in | [forwarded to a remote collector](tasks/remote_syslog.yml#L26 "§doc logging.remote") as they are written |
 | The forwarded logs read or forged in transit | [TLS with a verified certificate](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") |
 | Logs lost while the collector is down | [a disk queue](templates/syslog-ng-remote.conf.j2#L20 "§doc logging.remote-tls") |
+| Forwarding that stopped unnoticed (a collector down, an expired certificate) | [an hourly check raises an alert](templates/syslog-forward-check.sh.j2#L5 "§doc logging.forward-check") |
 | A disk filled by logs, or rotation silently stopped | [one logrotate stanza per log](tasks/logrotate.yml#L2 "§doc logging.logrotate"), [each rotated early past its size, checked hourly](tasks/logrotate.yml#L46 "§doc logging.logrotate-hourly"), [checked on every run](../../playbook.yml#L2353 "§doc logging.logrotate-check") |
 | History too short for a late discovery | [a year for the syslog files](tasks/logrotate.yml#L37 "§doc logging.syslog-logrotate") and [for every log this playbook creates](tasks/logrotate.yml#L82 "§doc logging.security-logrotate") |
 | A broken logging configuration stopping all logging | [checked before syslog-ng restarts](tasks/main.yml#L70 "§doc logging.check") |
@@ -198,7 +199,7 @@ By default this server does. To let the remote collector send it instead, set up
 
 - **A run fails on the syslog-ng configuration check:** the running syslog-ng keeps its last good configuration; the error names the file and line. `sudo syslog-ng --check-startup --control=/run/syslog-ng-check.ctl` repeats the check.
 - **Nothing reaches the collector:** `journalctl -u syslog-ng` shows TLS handshake errors; the collector's certificate must name `syslog_remote_host`.
-- **The disk queue keeps growing:** the collector is unreachable; it drains by itself once the connection is back.
+- **The disk queue keeps growing:** the collector is unreachable, or refuses this host (an expired certificate); it drains by itself once the connection is back. [An hourly check](templates/syslog-forward-check.sh.j2#L5 "§doc logging.forward-check") raises an alert once nothing has been delivered for [`syslog_forward_stall_hours`](defaults/main.yml#L42 "§doc logging.forward-check-setting") (6), and a warning 30 days before the collector's CA or this host's client certificate expires.
 - **A run fails on the logrotate check:** two stanzas name the same log; the message names both. Each log has one owner ([the rule](tasks/logrotate.yml#L2 "§doc logging.logrotate")), so remove the extra one.
 
 ## Where it lives in the code

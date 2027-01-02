@@ -716,6 +716,104 @@
       changed_when: false
       failed_when: host_mode.stdout != 'active'
 
+- name: Verify — an alert when the logs stop reaching the collector
+  hosts: all
+  become: true
+  roles:
+    - common
+  vars:
+    forward_vars: &forward_vars
+      server_hostname: "{{ inventory_hostname }}.molecule.test"
+      # TEST-NET-1: nothing answers, so every line stays queued.
+      syslog_remote_host: 192.0.2.1
+      syslog_forward_stall_hours: 0
+      vault_syslog_ca_cert: "{{ forward_ca.content | b64decode }}"
+  tasks:
+    - name: Load the logging role's per-distribution settings
+      ansible.builtin.include_vars: "../../roles/logging/vars/{{ ansible_facts.os_family }}.yml"
+
+    - name: Install openssl, to make the CA (the role installs it too)
+      ansible.builtin.package:
+        name: openssl
+        state: present
+
+    - name: Make a CA certificate for the collector that is not there
+      ansible.builtin.command: >-
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes
+        -keyout /root/forward-ca.key -out /root/forward-ca.pem -days 10 -subj /CN=molecule-collector-ca
+      args:
+        creates: /root/forward-ca.pem
+
+    - name: Read it
+      ansible.builtin.slurp:
+        src: /root/forward-ca.pem
+      register: forward_ca
+
+    - name: Forward to the collector
+      ansible.builtin.include_role:
+        name: logging
+        tasks_from: remote_syslog
+      vars: *forward_vars
+
+    - name: Restart syslog-ng with the forwarding
+      ansible.builtin.meta: flush_handlers
+
+    - name: Queue a line for the collector, then check twice
+      ansible.builtin.shell: |
+        set -eu
+        systemctl restart syslog-ng
+        sleep 2
+        logger -p auth.notice "molecule: a line for the collector"
+        sleep 2
+        echo "== first"; /usr/local/sbin/syslog-forward-check.sh
+        echo "== second"; /usr/local/sbin/syslog-forward-check.sh
+        echo "== third"; /usr/local/sbin/syslog-forward-check.sh
+      environment:
+        HOST_ALERT_DRY_RUN: "1"
+      register: forward_check
+      changed_when: false
+
+    - name: Read the timer
+      ansible.builtin.command: systemctl is-enabled syslog-forward-check.timer
+      register: forward_timer
+      changed_when: false
+      failed_when: false
+
+    # First run: the baseline. Second: queued and none delivered for 0
+    # hours, the stall (the CA expires in 10 days: a warning on the first).
+    # Third: nothing new, nothing raised again.
+    - name: Assert the stall and the certificate are each raised once
+      ansible.builtin.assert:
+        that:
+          - forward_timer.stdout == 'enabled'
+          - forward_check.stdout.split('== second')[0] is search('CA certificate expires in 9 days')
+          - forward_check.stdout.split('== second')[0] is not search('have not reached')
+          - forward_check.stdout.split('== second')[1].split('== third')[0] is search('Logs have not reached the collector')
+          - forward_check.stdout.split('== third')[1] | trim == ''
+        fail_msg: "{{ forward_check.stdout_lines }}"
+
+    - name: Stop forwarding
+      ansible.builtin.include_role:
+        name: logging
+        tasks_from: remote_syslog
+      vars:
+        syslog_remote_host: ""
+
+    - name: Look for the check's files
+      ansible.builtin.shell: |
+        ls /etc/systemd/system/syslog-forward-check.timer /usr/local/sbin/syslog-forward-check.sh \
+           /var/lib/syslog-forward-check /etc/syslog-ng/conf.d/50-remote.conf 2>/dev/null | wc -l
+      register: forward_left
+      changed_when: false
+
+    - name: Assert forwarding off leaves nothing of the check
+      ansible.builtin.assert:
+        that: forward_left.stdout | int == 0
+        fail_msg: "{{ forward_left.stdout }} file(s) left"
+
+    - name: Restart syslog-ng without the forwarding
+      ansible.builtin.meta: flush_handlers
+
 - name: Verify — an unknown alert_level stops the webhook role
   hosts: all
   become: true

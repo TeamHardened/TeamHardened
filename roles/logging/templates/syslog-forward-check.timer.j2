@@ -1,0 +1,13 @@
+# Managed by Ansible — do not edit manually.
+# Role: logging | Template: syslog-forward-check.timer.j2
+# Hourly: a stall is raised once it has lasted syslog_forward_stall_hours.
+[Unit]
+Description=Hourly check that the logs reach the remote collector
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

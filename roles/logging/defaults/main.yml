@@ -38,3 +38,14 @@ syslog_mtls_enabled: false
 # Messages are replayed when connectivity is restored.
 syslog_queue_dir: /var/spool/syslog-ng
 syslog_queue_max_mb: 256 # Max queue size; oldest dropped when full
+
+# §doc logging.forward-check-setting — When a stall is raised
+# The hourly forwarding check (templates/syslog-forward-check.sh.j2) raises
+# an error once lines have waited this many hours with none delivered to
+# the collector, and a warning this many days before the collector's CA or
+# this host's client certificate expires. Shorter than 6 hours raises a
+# collector's routine restart or a short outage; much longer lets the queue
+# (syslog_queue_max_mb) fill on a busy host before anyone hears of it.
+# Learn: roles/logging/README.md#when-something-goes-wrong
+syslog_forward_stall_hours: 6
+syslog_cert_warn_days: 30

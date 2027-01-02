@@ -109,6 +109,48 @@
         mode: "0644"
       notify: Restart syslog-ng
 
+    # Forwarding fails quietly (lines wait in the disk queue), so an hourly
+    # check raises an alert when nothing reaches the collector, or a
+    # certificate is about to expire (templates/syslog-forward-check.sh.j2).
+    # The check reads the certificates' expiry dates with openssl, which a
+    # minimal Rocky or AlmaLinux install lacks; without it those checks
+    # would be skipped without a word.
+    - name: Install openssl for the forwarding check
+      ansible.builtin.package:
+        name: openssl
+        state: present
+
+    - name: Deploy the forwarding check
+      ansible.builtin.template:
+        src: syslog-forward-check.sh.j2
+        dest: /usr/local/sbin/syslog-forward-check.sh
+        owner: root
+        group: root
+        mode: "0750"
+        validate: bash -n %s
+
+    - name: Deploy the forwarding check's systemd units
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - syslog-forward-check.service
+        - syslog-forward-check.timer
+      register: logging_forward_check_units
+
+    # A dry run writes no unit, so a host new to forwarding has no timer to
+    # start yet: starting it waits for the real run.
+    - name: Enable the forwarding check's timer
+      ansible.builtin.systemd:
+        name: syslog-forward-check.timer
+        state: started
+        enabled: true
+        daemon_reload: true
+      when: not (ansible_check_mode and logging_forward_check_units is changed)
+
 # When syslog_remote_host is empty, remove any previously deployed config so
 # a "disable forwarding" change takes immediate effect without leaving an
 # orphaned conf.d file that would cause syslog-ng to attempt connections to
@@ -119,3 +161,22 @@
     state: absent
   when: syslog_remote_host | default('') | length == 0
   notify: Restart syslog-ng
+
+- name: Stop the forwarding check when forwarding is disabled
+  ansible.builtin.systemd:
+    name: syslog-forward-check.timer
+    state: stopped
+    enabled: false
+  failed_when: false # not there on a host that never forwarded
+  when: syslog_remote_host | default('') | length == 0
+
+- name: Remove the forwarding check when forwarding is disabled
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/syslog-forward-check.timer
+    - /etc/systemd/system/syslog-forward-check.service
+    - /usr/local/sbin/syslog-forward-check.sh
+    - /var/lib/syslog-forward-check
+  when: syslog_remote_host | default('') | length == 0
